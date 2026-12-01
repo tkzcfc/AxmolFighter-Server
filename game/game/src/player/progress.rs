@@ -1,6 +1,6 @@
 use protocol::game::{
-    ArmamentSyncReq, ArmamentSyncResp, FashionWearReq, FashionWearResp, PartnerSyncReq,
-    PartnerSyncResp, PetSyncReq, PetSyncResp, SkillSlotsSyncReq, SkillSlotsSyncResp,
+    ArmamentSyncReq, ArmamentSyncResp, FashionWearReq, FashionWearResp, PetSyncReq, PetSyncResp,
+    SkillSlotsSyncReq, SkillSlotsSyncResp,
 };
 use protocol::types::FashionInfo;
 use tracing::warn;
@@ -356,100 +356,6 @@ impl PlayerSessionDelegate {
         self.notify_town_appearance();
 
         PetSyncResp {
-            code: 0,
-            message: String::new(),
-        }
-    }
-
-    pub(crate) async fn handle_partner_sync(&self, req: PartnerSyncReq) -> PartnerSyncResp {
-        let character_id = match self.require_selected_character_id() {
-            Ok(id) => id,
-            Err((code, message)) => {
-                return PartnerSyncResp { code, message };
-            }
-        };
-
-        let mut tx = match self.shared.pool.begin().await {
-            Ok(tx) => tx,
-            Err(e) => {
-                warn!("partner sync begin failed: {}", e);
-                return PartnerSyncResp {
-                    code: -1,
-                    message: "服务器内部错误".to_string(),
-                };
-            }
-        };
-
-        if let Err(e) = sqlx::query("DELETE FROM character_partners WHERE character_id = $1")
-            .bind(character_id)
-            .execute(&mut *tx)
-            .await
-        {
-            warn!("partner sync delete failed: {}", e);
-            return PartnerSyncResp {
-                code: -1,
-                message: "服务器内部错误".to_string(),
-            };
-        }
-
-        for p in &req.partners {
-            if p.config_id <= 0 {
-                continue;
-            }
-            if let Err(e) = sqlx::query(
-                "INSERT INTO character_partners (character_id, config_id, level, star) VALUES ($1, $2, $3, $4)",
-            )
-            .bind(character_id)
-            .bind(p.config_id)
-            .bind(p.level.max(1))
-            .bind(p.star.max(0))
-            .execute(&mut *tx)
-            .await
-            {
-                warn!("partner sync insert failed: {}", e);
-                return PartnerSyncResp {
-                    code: -1,
-                    message: "服务器内部错误".to_string(),
-                };
-            }
-        }
-
-        if let Err(e) = sqlx::query(
-            "UPDATE characters SET active_partner_id = $2, updated_at = NOW() WHERE id = $1",
-        )
-        .bind(character_id)
-        .bind(req.active_partner_id.max(0))
-        .execute(&mut *tx)
-        .await
-        {
-            warn!("active partner update failed: {}", e);
-            return PartnerSyncResp {
-                code: -1,
-                message: "服务器内部错误".to_string(),
-            };
-        }
-
-        if let Err(e) = tx.commit().await {
-            warn!("partner sync commit failed: {}", e);
-            return PartnerSyncResp {
-                code: -1,
-                message: "服务器内部错误".to_string(),
-            };
-        }
-
-        {
-            let mut guard = self.selected_character.lock().unwrap();
-            if let Some(c) = guard.as_mut() {
-                c.partners = req.partners.clone();
-                c.active_partner_id = req.active_partner_id.max(0);
-            }
-            if let Some(c) = guard.clone() {
-                self.shared
-                    .set_selected_character_for_session(self.session_id, c);
-            }
-        }
-
-        PartnerSyncResp {
             code: 0,
             message: String::new(),
         }

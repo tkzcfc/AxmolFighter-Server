@@ -383,7 +383,7 @@ void testStartCarriesAppearance()
 {
     FakeSender sender;
     auto config = makeDuelConfig(15);
-    config.players[0].appearance.set_class_id(3);
+    config.players[0].appearance.set_class_id(2);
     config.players[0].appearance.set_armament_id(55);
     config.players[0].appearance.add_fashions()->set_config_id(900);
     config.players[1].appearance.set_pet_id(17102);
@@ -410,6 +410,18 @@ void testStartCarriesAppearance()
     expect(mugen::sim::net::decodeWorldSetup(start.setup(), setup), "setup decodes");
 }
 
+void testRejectsInvalidClass()
+{
+    FakeSender sender;
+    auto retiredFighter = makeDuelConfig(16);
+    retiredFighter.players[0].classId = 3;
+    expect(battle::BattleRoom::create(sender, retiredFighter) == nullptr, "class 3 rejected");
+
+    auto retiredPartner = makeDuelConfig(17);
+    retiredPartner.players[1].classId = 5;
+    expect(battle::BattleRoom::create(sender, retiredPartner) == nullptr, "class 5 rejected");
+}
+
 }  // namespace
 
 void runBattleRoomTests()
@@ -425,4 +437,5 @@ void runBattleRoomTests()
     testRejoinRejectedAfterEnd();
     testLateReadySlotGetsStartAndSnapshot();
     testStartCarriesAppearance();
+    testRejectsInvalidClass();
 }

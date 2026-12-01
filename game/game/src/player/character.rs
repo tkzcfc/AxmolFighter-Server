@@ -49,12 +49,20 @@ impl PlayerSessionDelegate {
             };
         };
 
+        if !fashion_defaults::is_selectable_class(req.class_id) {
+            return CreateCharacterResp {
+                code: 4,
+                message: "invalid character class".to_string(),
+                character: None,
+            };
+        }
+
         let Some(appearance) =
             fashion_defaults::resolve_create_appearance(req.class_id, req.hair_id, req.clothes_id)
         else {
             return CreateCharacterResp {
                 code: 3,
-                message: "头饰或服饰无效".to_string(),
+                message: "invalid hair or clothes look".to_string(),
                 character: None,
             };
         };

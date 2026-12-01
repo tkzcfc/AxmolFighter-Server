@@ -169,12 +169,6 @@ pub struct CharacterInfo {
     /// 跟随宠物 config_id（0=无）。
     #[prost(int32, tag = "15")]
     pub active_pet_id: i32,
-    /// 伙伴进度。
-    #[prost(message, repeated, tag = "16")]
-    pub partners: ::prost::alloc::vec::Vec<PartnerInfo>,
-    /// 出战伙伴 config_id（0=无）。
-    #[prost(int32, tag = "17")]
-    pub active_partner_id: i32,
 }
 /// 武装实例（武装面板进度）。
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
@@ -210,18 +204,6 @@ pub struct SkillSlotInfo {
 #[allow(clippy::derive_partial_eq_without_eq)]
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct PetInfo {
-    #[prost(int32, tag = "1")]
-    pub config_id: i32,
-    #[prost(int32, tag = "2")]
-    pub level: i32,
-    #[prost(int32, tag = "3")]
-    pub star: i32,
-}
-/// 伙伴实例。
-#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
-#[allow(clippy::derive_partial_eq_without_eq)]
-#[derive(Clone, PartialEq, ::prost::Message)]
-pub struct PartnerInfo {
     #[prost(int32, tag = "1")]
     pub config_id: i32,
     #[prost(int32, tag = "2")]

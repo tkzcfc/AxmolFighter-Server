@@ -78,7 +78,7 @@ inline battle::BattleRoomConfig makeDuelConfig(std::uint32_t battleId)
     challenger.sessionId = 1001;
     challenger.playerId  = 11;
     challenger.name      = "Alice";
-    challenger.classId   = 3;  // Fighter
+    challenger.classId   = 2;  // Ranger
     challenger.slot      = 0;
     challenger.camp      = 2;  // EntityCamp::Our
     challenger.level     = 42;
@@ -88,7 +88,7 @@ inline battle::BattleRoomConfig makeDuelConfig(std::uint32_t battleId)
     target.sessionId = 1002;
     target.playerId  = 22;
     target.name      = "Bob";
-    target.classId   = 5;  // PartnerWind
+    target.classId   = 4;  // Mage
     target.slot      = 1;
     target.camp      = 8;  // EntityCamp::Enemy
     target.level     = 37;

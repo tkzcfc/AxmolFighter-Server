@@ -1,7 +1,7 @@
 #include "battle/BattleRoom.h"
 
+#include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/ReflectedConfig.h"
-#include "mugen/conf/TypeConversions.h"
 #include "mugen/conf/tables/MapTables.h"
 #include "mugen/sim/net/NetCodec.h"
 
@@ -64,10 +64,21 @@ std::unique_ptr<BattleRoom> BattleRoom::create(IBattleSender& sender, const Batt
 
     for (const auto& slot : config.players)
     {
-        const auto cls = static_cast<mugen::CharacterClass>(slot.classId);
+        const auto cls = mugen::character_class::fromId(slot.classId);
+        if (!cls)
+        {
+            spdlog::error("BattleRoom {}: rejected unknown class {}", config.battleId, slot.classId);
+            return nullptr;
+        }
+        const auto roleId = mugen::character_class::defaultRoleId(*cls);
+        if (!roleId)
+        {
+            spdlog::error("BattleRoom {}: no default role for class {}", config.battleId, slot.classId);
+            return nullptr;
+        }
         mugen::sim::PlayerSetup ps;
         ps.slot         = static_cast<uint32_t>(slot.slot);
-        ps.roleId       = mugen::type_conversions::toRoleConfigId(cls);
+        ps.roleId       = *roleId;
         ps.level        = slot.level;
         ps.camp         = slot.camp;
         ps.aiDifficulty = 0;

@@ -65,7 +65,6 @@ impl SessionDelegate for PlayerSessionDelegate {
                 self.handle_skill_slots_sync(req).await.into()
             }
             MessageType::GamePetSyncReq(req) => self.handle_pet_sync(req).await.into(),
-            MessageType::GamePartnerSyncReq(req) => self.handle_partner_sync(req).await.into(),
             other => {
                 warn!("no request handler for session={}", self.session_id);
                 drop(other);

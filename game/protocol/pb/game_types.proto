@@ -126,10 +126,6 @@ message CharacterInfo {
 	repeated PetInfo pets = 14;
 	// 跟随宠物 config_id（0=无）。
 	int32 active_pet_id = 15;
-	// 伙伴进度。
-	repeated PartnerInfo partners = 16;
-	// 出战伙伴 config_id（0=无）。
-	int32 active_partner_id = 17;
 }
 
 
@@ -152,13 +148,6 @@ message SkillSlotInfo {
 
 // 宠物实例。
 message PetInfo {
-	int32 config_id = 1;
-	int32 level = 2;
-	int32 star = 3;
-}
-
-// 伙伴实例。
-message PartnerInfo {
 	int32 config_id = 1;
 	int32 level = 2;
 	int32 star = 3;

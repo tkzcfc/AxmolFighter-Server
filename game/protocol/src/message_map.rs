@@ -39,8 +39,6 @@ pub enum MessageType {
     GameSkillSlotsSyncResp(super::game::SkillSlotsSyncResp),
     GamePetSyncReq(super::game::PetSyncReq),
     GamePetSyncResp(super::game::PetSyncResp),
-    GamePartnerSyncReq(super::game::PartnerSyncReq),
-    GamePartnerSyncResp(super::game::PartnerSyncResp),
     BattleBattleReadyReq(super::battle::BattleReadyReq),
     BattleBattleStartPush(super::battle::BattleStartPush),
     BattleBattleInputPush(super::battle::BattleInputPush),
@@ -265,16 +263,6 @@ impl From<super::game::PetSyncReq> for MessageType {
 impl From<super::game::PetSyncResp> for MessageType {
     fn from(v: super::game::PetSyncResp) -> Self {
         MessageType::GamePetSyncResp(v)
-    }
-}
-impl From<super::game::PartnerSyncReq> for MessageType {
-    fn from(v: super::game::PartnerSyncReq) -> Self {
-        MessageType::GamePartnerSyncReq(v)
-    }
-}
-impl From<super::game::PartnerSyncResp> for MessageType {
-    fn from(v: super::game::PartnerSyncResp) -> Self {
-        MessageType::GamePartnerSyncResp(v)
     }
 }
 impl From<super::battle::BattleReadyReq> for MessageType {
@@ -530,8 +518,6 @@ pub fn get_message_id(message: &MessageType) -> Option<u32> {
         MessageType::GameSkillSlotsSyncResp(_) => Some(1505u32),
         MessageType::GamePetSyncReq(_) => Some(1506u32),
         MessageType::GamePetSyncResp(_) => Some(1507u32),
-        MessageType::GamePartnerSyncReq(_) => Some(1508u32),
-        MessageType::GamePartnerSyncResp(_) => Some(1509u32),
         MessageType::BattleBattleReadyReq(_) => Some(20010u32),
         MessageType::BattleBattleStartPush(_) => Some(20011u32),
         MessageType::BattleBattleInputPush(_) => Some(20012u32),
@@ -719,14 +705,6 @@ pub fn decode_message(message_id: u32, bytes: &[u8]) -> Result<MessageType, Deco
         },
         1507u32 => match super::game::PetSyncResp::decode(bytes) {
             Ok(message) => Ok(MessageType::GamePetSyncResp(message)),
-            Err(err) => Err(err),
-        },
-        1508u32 => match super::game::PartnerSyncReq::decode(bytes) {
-            Ok(message) => Ok(MessageType::GamePartnerSyncReq(message)),
-            Err(err) => Err(err),
-        },
-        1509u32 => match super::game::PartnerSyncResp::decode(bytes) {
-            Ok(message) => Ok(MessageType::GamePartnerSyncResp(message)),
             Err(err) => Err(err),
         },
         20010u32 => match super::battle::BattleReadyReq::decode(bytes) {
@@ -942,8 +920,6 @@ pub fn encode_message(message: &MessageType) -> Option<(u32, Vec<u8>)> {
         MessageType::GameSkillSlotsSyncResp(msg) => Some((1505u32, msg.encode_to_vec())),
         MessageType::GamePetSyncReq(msg) => Some((1506u32, msg.encode_to_vec())),
         MessageType::GamePetSyncResp(msg) => Some((1507u32, msg.encode_to_vec())),
-        MessageType::GamePartnerSyncReq(msg) => Some((1508u32, msg.encode_to_vec())),
-        MessageType::GamePartnerSyncResp(msg) => Some((1509u32, msg.encode_to_vec())),
         MessageType::BattleBattleReadyReq(msg) => Some((20010u32, msg.encode_to_vec())),
         MessageType::BattleBattleStartPush(msg) => Some((20011u32, msg.encode_to_vec())),
         MessageType::BattleBattleInputPush(msg) => Some((20012u32, msg.encode_to_vec())),
@@ -1028,8 +1004,6 @@ pub fn get_message_size(message: &MessageType) -> usize {
         MessageType::GameSkillSlotsSyncResp(msg) => msg.encoded_len(),
         MessageType::GamePetSyncReq(msg) => msg.encoded_len(),
         MessageType::GamePetSyncResp(msg) => msg.encoded_len(),
-        MessageType::GamePartnerSyncReq(msg) => msg.encoded_len(),
-        MessageType::GamePartnerSyncResp(msg) => msg.encoded_len(),
         MessageType::BattleBattleReadyReq(msg) => msg.encoded_len(),
         MessageType::BattleBattleStartPush(msg) => msg.encoded_len(),
         MessageType::BattleBattleInputPush(msg) => msg.encoded_len(),
@@ -1114,8 +1088,6 @@ pub fn encode_raw_message(message: &MessageType, buf: &mut impl BufMut) {
         MessageType::GameSkillSlotsSyncResp(msg) => msg.encode_raw(buf),
         MessageType::GamePetSyncReq(msg) => msg.encode_raw(buf),
         MessageType::GamePetSyncResp(msg) => msg.encode_raw(buf),
-        MessageType::GamePartnerSyncReq(msg) => msg.encode_raw(buf),
-        MessageType::GamePartnerSyncResp(msg) => msg.encode_raw(buf),
         MessageType::BattleBattleReadyReq(msg) => msg.encode_raw(buf),
         MessageType::BattleBattleStartPush(msg) => msg.encode_raw(buf),
         MessageType::BattleBattleInputPush(msg) => msg.encode_raw(buf),
@@ -1201,8 +1173,6 @@ pub fn serialize_to_json(message: &MessageType) -> serde_json::Result<String> {
         MessageType::GameSkillSlotsSyncResp(msg) => serde_json::to_string(&msg),
         MessageType::GamePetSyncReq(msg) => serde_json::to_string(&msg),
         MessageType::GamePetSyncResp(msg) => serde_json::to_string(&msg),
-        MessageType::GamePartnerSyncReq(msg) => serde_json::to_string(&msg),
-        MessageType::GamePartnerSyncResp(msg) => serde_json::to_string(&msg),
         MessageType::BattleBattleReadyReq(msg) => serde_json::to_string(&msg),
         MessageType::BattleBattleStartPush(msg) => serde_json::to_string(&msg),
         MessageType::BattleBattleInputPush(msg) => serde_json::to_string(&msg),

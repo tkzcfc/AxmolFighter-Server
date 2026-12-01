@@ -593,7 +593,7 @@ mod tests {
             battle_instance_id: instance,
             room_id: 30002,
             character_id,
-            class_ids: vec![3, 5],
+            class_ids: vec![2, 4],
         }
     }
 

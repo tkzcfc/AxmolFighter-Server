@@ -47,7 +47,7 @@ struct PlayerSlot
     std::uint32_t sessionId = 0;
     std::int64_t playerId = 0;
     std::string name;
-    // 职业 CharacterClass（1..7）。
+    // 职业 CharacterClass（1/2/4）。未知 id 拒绝入座，不回退。
     std::int32_t classId = 0;
     std::int32_t slot = 0;
     std::int32_t camp = 0;

@@ -438,7 +438,7 @@ mod tests {
             battle_instance_id: 1,
             room_id: PVP_DUEL_ROOM_ID,
             character_id,
-            class_ids: vec![3, 5],
+            class_ids: vec![2, 4],
         }
     }
 
@@ -459,7 +459,7 @@ mod tests {
 
     #[test]
     fn duel_specs_carry_each_players_appearance() {
-        let mut challenger = character(11, "Alice", 3, 42);
+        let mut challenger = character(11, "Alice", 2, 42);
         challenger.active_pet_id = 17102;
         challenger.armament_appearance_id = 55;
         challenger.fashions.push(protocol::types::FashionInfo {
@@ -474,12 +474,12 @@ mod tests {
             worn: false,
             ..Default::default()
         });
-        let target = character(22, "Bob", 5, 37);
+        let target = character(22, "Bob", 4, 37);
 
         let specs = build_duel_player_specs(100, 1000, &challenger, 200, 2000, &target);
 
         let a = specs[0].appearance.as_ref().expect("challenger appearance");
-        assert_eq!(a.class_id, 3);
+        assert_eq!(a.class_id, 2);
         assert_eq!(a.name, "Alice");
         assert_eq!(a.pet_id, 17102);
         assert_eq!(a.armament_id, 55);
@@ -487,26 +487,26 @@ mod tests {
         assert_eq!((a.fashions[0].position, a.fashions[0].config_id), (2, 900));
 
         let b = specs[1].appearance.as_ref().expect("target appearance");
-        assert_eq!(b.class_id, 5);
+        assert_eq!(b.class_id, 4);
         assert_eq!(b.name, "Bob");
         assert!(b.fashions.is_empty());
     }
 
     #[test]
     fn duel_player_specs_assign_slots_camps_and_attributes() {
-        let challenger = character(11, "Alice", 3, 42);
-        let target = character(22, "Bob", 5, 37);
+        let challenger = character(11, "Alice", 2, 42);
+        let target = character(22, "Bob", 4, 37);
 
         let specs = build_duel_player_specs(100, 1000, &challenger, 200, 2000, &target);
 
         assert_eq!(specs.len(), 2);
-        assert_eq!(class_ids_by_slot(&specs), vec![3, 5]);
+        assert_eq!(class_ids_by_slot(&specs), vec![2, 4]);
 
         assert_eq!(specs[0].session_id, 100);
         assert_eq!(specs[0].player_id, 1000);
         assert_eq!(specs[0].character_id, 11);
         assert_eq!(specs[0].name, "Alice");
-        assert_eq!(specs[0].class_id, 3);
+        assert_eq!(specs[0].class_id, 2);
         assert_eq!(specs[0].slot, 0);
         assert_eq!(specs[0].camp, 2);
         assert_ne!(specs[0].camp, specs[1].camp);
@@ -516,7 +516,7 @@ mod tests {
         assert_eq!(specs[1].player_id, 2000);
         assert_eq!(specs[1].character_id, 22);
         assert_eq!(specs[1].name, "Bob");
-        assert_eq!(specs[1].class_id, 5);
+        assert_eq!(specs[1].class_id, 4);
         assert_eq!(specs[1].slot, 1);
         assert_eq!(specs[1].camp, 8);
         assert_eq!(specs[1].level, 37);

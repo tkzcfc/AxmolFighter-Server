@@ -2,8 +2,7 @@ use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
 use protocol::types::{
-    ArmamentInfo, CharacterInfo, DefaultSkin, EquipmentInfo, FashionInfo, PartnerInfo, PetInfo,
-    SkillSlotInfo,
+    ArmamentInfo, CharacterInfo, DefaultSkin, EquipmentInfo, FashionInfo, PetInfo, SkillSlotInfo,
 };
 
 use super::GameShared;
@@ -13,7 +12,7 @@ const POS_HAIR: i32 = 4;
 const POS_SKIN: i32 = 7;
 
 /// id, name, class_id, gender, level, exp, gold,
-/// hair, clothes, skin, armament_appearance_id, active_pet_id, active_partner_id
+/// hair, clothes, skin, armament_appearance_id, active_pet_id
 type CharacterRow = (
     i64,
     String,
@@ -27,7 +26,6 @@ type CharacterRow = (
     i32,
     i32,
     i32,
-    i32,
 );
 
 pub struct CharacterProgress {
@@ -36,8 +34,6 @@ pub struct CharacterProgress {
     pub skill_slots: Vec<SkillSlotInfo>,
     pub pets: Vec<PetInfo>,
     pub active_pet_id: i32,
-    pub partners: Vec<PartnerInfo>,
-    pub active_partner_id: i32,
 }
 
 impl Default for CharacterProgress {
@@ -48,8 +44,6 @@ impl Default for CharacterProgress {
             skill_slots: Vec::new(),
             pets: Vec::new(),
             active_pet_id: 0,
-            partners: Vec::new(),
-            active_partner_id: 0,
         }
     }
 }
@@ -111,8 +105,6 @@ impl GameShared {
             skill_slots: progress.skill_slots,
             pets: progress.pets,
             active_pet_id: progress.active_pet_id,
-            partners: progress.partners,
-            active_partner_id: progress.active_partner_id,
         }
     }
 
@@ -137,15 +129,6 @@ impl GameShared {
 
         let active_pet_id =
             sqlx::query_scalar::<_, i32>("SELECT active_pet_id FROM characters WHERE id = $1")
-                .bind(character_id)
-                .fetch_optional(&self.pool)
-                .await
-                .ok()
-                .flatten()
-                .unwrap_or(0);
-
-        let active_partner_id =
-            sqlx::query_scalar::<_, i32>("SELECT active_partner_id FROM characters WHERE id = $1")
                 .bind(character_id)
                 .fetch_optional(&self.pool)
                 .await
@@ -178,14 +161,6 @@ impl GameShared {
         .await
         .unwrap_or_default();
 
-        let partner_rows = sqlx::query_as::<_, (i32, i32, i32)>(
-            "SELECT config_id, level, star FROM character_partners WHERE character_id = $1 ORDER BY config_id ASC",
-        )
-        .bind(character_id)
-        .fetch_all(&self.pool)
-        .await
-        .unwrap_or_default();
-
         CharacterProgress {
             armaments: arm_rows
                 .into_iter()
@@ -212,22 +187,13 @@ impl GameShared {
                 })
                 .collect(),
             active_pet_id,
-            partners: partner_rows
-                .into_iter()
-                .map(|(config_id, level, star)| PartnerInfo {
-                    config_id,
-                    level,
-                    star,
-                })
-                .collect(),
-            active_partner_id,
         }
     }
 
     pub async fn load_character_by_id(&self, character_id: i64) -> Option<CharacterInfo> {
         let row = sqlx::query_as::<_, CharacterRow>(
             "SELECT id, name, class_id, gender, level, exp, gold, hair_fashion_id, clothes_fashion_id, skin_fashion_id, \
-             armament_appearance_id, active_pet_id, active_partner_id \
+             armament_appearance_id, active_pet_id \
              FROM characters WHERE id = $1",
         )
         .bind(character_id)
@@ -246,7 +212,7 @@ impl GameShared {
     ) -> Result<Vec<CharacterInfo>, sqlx::Error> {
         let rows = sqlx::query_as::<_, CharacterRow>(
             "SELECT id, name, class_id, gender, level, exp, gold, hair_fashion_id, clothes_fashion_id, skin_fashion_id, \
-             armament_appearance_id, active_pet_id, active_partner_id \
+             armament_appearance_id, active_pet_id \
              FROM characters WHERE player_id = $1 ORDER BY id ASC",
         )
         .bind(player_id)
@@ -362,9 +328,6 @@ fn row_to_character(
     }
     if progress.active_pet_id == 0 {
         progress.active_pet_id = row.11;
-    }
-    if progress.active_partner_id == 0 {
-        progress.active_partner_id = row.12;
     }
     GameShared::character_to_proto(
         row.0, row.1, row.2, row.3, row.4, row.5, row.6, row.7, row.8, row.9, fashions,

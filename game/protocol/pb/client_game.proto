@@ -352,7 +352,7 @@ message DuelEndPush {
 }
 
 // [角色养成同步] 1500-1519
-// 装扮穿戴、武装、技能槽、宠物、伙伴进度落库。
+// 装扮穿戴、武装、技能槽、宠物进度落库。
 
 // 保存装扮穿戴（整表替换拥有列表中的 worn 标记；未拥有的 config 会插入）。
 message FashionWearReq {
@@ -407,21 +407,6 @@ message PetSyncReq {
 
 message PetSyncResp {
     enum MsgId { None = 0; Id = 1507; }
-
-    int32 code = 1;
-    string message = 2;
-}
-
-// 同步伙伴进度 + 出战。
-message PartnerSyncReq {
-    enum MsgId { None = 0; Id = 1508; }
-
-    repeated PB.Types.PartnerInfo partners = 1;
-    int32 active_partner_id = 2;
-}
-
-message PartnerSyncResp {
-    enum MsgId { None = 0; Id = 1509; }
 
     int32 code = 1;
     string message = 2;
