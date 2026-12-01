@@ -4,6 +4,7 @@
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/tables/MapTables.h"
 #include "mugen/sim/net/NetCodec.h"
+#include "mugen/sim/role/RoleSpawn.h"
 
 #include <spdlog/spdlog.h>
 
@@ -74,6 +75,13 @@ std::unique_ptr<BattleRoom> BattleRoom::create(IBattleSender& sender, const Batt
         if (!roleId)
         {
             spdlog::error("BattleRoom {}: no default role for class {}", config.battleId, slot.classId);
+            return nullptr;
+        }
+        // 默认角色由职业规则给出，配置中必然存在；等级来自后端角色数据，需在此拒绝没有属性行的等级。
+        if (!mugen::sim::role::rules::heroLevelSupported(conf.get<mugen::conf::battle::RoleDef>(*roleId), slot.level))
+        {
+            spdlog::error("BattleRoom {}: rejected level {} for role {} (no attribute row)",
+                          config.battleId, slot.level, *roleId);
             return nullptr;
         }
         mugen::sim::PlayerSetup ps;

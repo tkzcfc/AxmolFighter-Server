@@ -81,7 +81,7 @@ inline battle::BattleRoomConfig makeDuelConfig(std::uint32_t battleId)
     challenger.classId   = 2;  // Ranger
     challenger.slot      = 0;
     challenger.camp      = 2;  // EntityCamp::Our
-    challenger.level     = 42;
+    challenger.level     = 1;
     config.players.push_back(challenger);
 
     battle::PlayerSlot target;
@@ -91,7 +91,7 @@ inline battle::BattleRoomConfig makeDuelConfig(std::uint32_t battleId)
     target.classId   = 4;  // Mage
     target.slot      = 1;
     target.camp      = 8;  // EntityCamp::Enemy
-    target.level     = 37;
+    target.level     = 2;
     config.players.push_back(target);
 
     return config;
