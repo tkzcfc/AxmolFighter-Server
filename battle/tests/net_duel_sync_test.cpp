@@ -9,7 +9,8 @@
 #include "mugen/render/battle/PoseTrack.h"
 #include "mugen/sim/BattleBootstrap.h"
 #include "mugen/sim/World.h"
-#include "mugen/sim/input/ControlManagerCore.h"
+#include "mugen/sim/input/InputSampler.h"
+#include <optional>
 #include "mugen/sim/net/NetBattleSync.h"
 #include "mugen/sim/net/NetCodec.h"
 #include "mugen/sim/view/WorldView.h"
@@ -336,12 +337,9 @@ public:
         while (m_sync->session().currentFrame() < target && catchUp < kMaxCatchUpFrames &&
                m_sync->session().canAdvance())
         {
-            std::vector<mugen::sim::PlayerCommand> commands;
+            std::optional<mugen::sim::PlayerInput> input;
             if (m_sync->inputReady(localNowMs(now), m_sync->session().currentFrame() + 1))
-                m_control.advance(commands);
-            mugen::sim::PlayerInput input;
-            input.slot     = m_localSlot;
-            input.commands = std::move(commands);
+                input = m_sampler.sample(m_localSlot);
             m_sync->submitLocalInput(m_sync->session().currentFrame() + 1, std::move(input));
             if (!m_sync->session().tick())
                 break;
@@ -391,7 +389,8 @@ public:
         return true;
     }
 
-    void setKey(mugen::sim::ControlKey key, bool pressed) { m_control.setKey(key, pressed); }
+    void setKey(mugen::sim::DirectionKey key, bool pressed) { m_sampler.setDirectionKey(key, pressed); }
+    void setKey(mugen::sim::InputKey key, bool pressed) { m_sampler.setKey(key, pressed); }
 
     // 指定槽位英雄在客户端世界中的水平 / 纵深位置（渲染单位，仅测试度量）。
     std::pair<float, float> heroXZ(std::uint32_t slot) const
@@ -477,7 +476,7 @@ private:
     bool m_started = false;
     bool m_awaitSnapshot = false;
     std::unique_ptr<mugen::sim::net::NetBattleSync> m_sync;
-    mugen::sim::ControlManagerCore m_control;
+    mugen::sim::InputSampler m_sampler;
 };
 
 mugen::sim::TransformComponent heroTransform(const mugen::sim::World& world, std::uint32_t slot)
@@ -575,7 +574,7 @@ void runDuelScenario(const char* label, Micros latencyUs, std::int64_t clockDoma
             clientBefore = heroTransform(clients[0]->sync().session().world(), 0);
             serverBefore = heroTransform(room->authority().world(), 0);
             moveSign     = clientBefore.towardX;
-            clients[0]->setKey(moveSign > 0 ? mugen::sim::ControlKey::Right : mugen::sim::ControlKey::Left, true);
+            clients[0]->setKey(moveSign > 0 ? mugen::sim::DirectionKey::Right : mugen::sim::DirectionKey::Left, true);
         }
     }
 
@@ -646,7 +645,7 @@ void printClientPerf(const char* name, TestClient& client, double seconds)
         perf.frameMsMax);
 }
 
-// 普通攻击连点场景：槽位 0 先朝对手移动进入攻击距离，随后以固定节奏连点 CTR_ATKA；槽位 1 保持空闲。
+// 普通攻击连点场景：槽位 0 先朝对手移动进入攻击距离，随后以固定节奏连点普攻；槽位 1 保持空闲。
 // 因此客户端 0 的错误预测只可能来自本地攻击被服务器改写，客户端 1 的错误预测来自对端攻击。
 void runAttackSpamScenario(const char* label, Micros latencyUs, std::int64_t clockDomainOffsetMs,
                            bool expectLocalAccepted = false, std::int32_t attackerClass = 1, std::int32_t defenderClass = 2)
@@ -691,7 +690,7 @@ void runAttackSpamScenario(const char* label, Micros latencyUs, std::int64_t clo
     PresenterProbe serverProbe;
     bool keyDown          = false;
     Micros lastPress      = 0;
-    mugen::sim::ControlKey approachKey = mugen::sim::ControlKey::Right;
+    mugen::sim::DirectionKey approachKey = mugen::sim::DirectionKey::Right;
 
     for (now = 0; now <= kEndAt; now += 1000)
     {
@@ -749,7 +748,7 @@ void runAttackSpamScenario(const char* label, Micros latencyUs, std::int64_t clo
             approaching = true;
             const auto self   = heroTransform(clients[0]->sync().session().world(), 0);
             const auto target = heroTransform(clients[0]->sync().session().world(), 1);
-            approachKey = target.position.x > self.position.x ? mugen::sim::ControlKey::Right : mugen::sim::ControlKey::Left;
+            approachKey = target.position.x > self.position.x ? mugen::sim::DirectionKey::Right : mugen::sim::DirectionKey::Left;
             clients[0]->setKey(approachKey, true);
         }
         // 进入攻击距离（约 120 单位）后松开方向键开始连点，保证攻击能够命中。
@@ -773,12 +772,12 @@ void runAttackSpamScenario(const char* label, Micros latencyUs, std::int64_t clo
             {
                 keyDown   = true;
                 lastPress = now;
-                clients[0]->setKey(mugen::sim::ControlKey::AttackA, true);
+                clients[0]->setKey(mugen::sim::InputKey::Attack, true);
             }
             else if (keyDown && now - lastPress >= kSpamHold)
             {
                 keyDown = false;
-                clients[0]->setKey(mugen::sim::ControlKey::AttackA, false);
+                clients[0]->setKey(mugen::sim::InputKey::Attack, false);
             }
         }
     }
@@ -1002,13 +1001,13 @@ void runReconnectScenario(const char* label, Micros latencyUs, std::int64_t cloc
         {
             peerPressed = true;
             const auto before = heroTransform(clients[0]->sync().session().world(), 0);
-            clients[0]->setKey(before.towardX > 0 ? mugen::sim::ControlKey::Right : mugen::sim::ControlKey::Left, true);
+            clients[0]->setKey(before.towardX > 0 ? mugen::sim::DirectionKey::Right : mugen::sim::DirectionKey::Left, true);
         }
         if (peerPressed && !peerReleased && now >= kPeerReleaseAt)
         {
             peerReleased = true;
-            clients[0]->setKey(mugen::sim::ControlKey::Right, false);
-            clients[0]->setKey(mugen::sim::ControlKey::Left, false);
+            clients[0]->setKey(mugen::sim::DirectionKey::Right, false);
+            clients[0]->setKey(mugen::sim::DirectionKey::Left, false);
         }
         if (!dropped && now >= kDropAt)
         {
@@ -1033,7 +1032,7 @@ void runReconnectScenario(const char* label, Micros latencyUs, std::int64_t cloc
             const auto self = heroTransform(room->authority().world(), 1);
             rejoinHeroBefore = self.position.x.toFloatForRender();
             rejoinMoveSign   = self.towardX;
-            clients[1]->setKey(rejoinMoveSign > 0 ? mugen::sim::ControlKey::Right : mugen::sim::ControlKey::Left, true);
+            clients[1]->setKey(rejoinMoveSign > 0 ? mugen::sim::DirectionKey::Right : mugen::sim::DirectionKey::Left, true);
         }
     }
 
@@ -1199,9 +1198,9 @@ void runAdaptiveLeadScenario(const char* label, Micros latencyUs, Micros jitterU
         {
             const Micros t     = now + static_cast<Micros>(i) * 130000;
             const bool right   = (t / 600000) % 2 == 0;
-            clients[i]->setKey(mugen::sim::ControlKey::Right, right);
-            clients[i]->setKey(mugen::sim::ControlKey::Left, !right);
-            clients[i]->setKey(mugen::sim::ControlKey::AttackA, (t % 450000) < 60000);
+            clients[i]->setKey(mugen::sim::DirectionKey::Right, right);
+            clients[i]->setKey(mugen::sim::DirectionKey::Left, !right);
+            clients[i]->setKey(mugen::sim::InputKey::Attack, (t % 450000) < 60000);
         }
 
         if (latencyAfterUs >= 0 && !switched && now >= kSwitchAt)
@@ -1521,10 +1520,10 @@ void runMovementScenario(const MovementParams& params)
         if (moveStart < 0)
             moveStart = now;
         advanceScript(now - moveStart);
-        clients[0]->setKey(mugen::sim::ControlKey::Left, (scriptMask & 1) != 0);
-        clients[0]->setKey(mugen::sim::ControlKey::Right, (scriptMask & 2) != 0);
-        clients[0]->setKey(mugen::sim::ControlKey::Up, (scriptMask & 4) != 0);
-        clients[0]->setKey(mugen::sim::ControlKey::Down, (scriptMask & 8) != 0);
+        clients[0]->setKey(mugen::sim::DirectionKey::Left, (scriptMask & 1) != 0);
+        clients[0]->setKey(mugen::sim::DirectionKey::Right, (scriptMask & 2) != 0);
+        clients[0]->setKey(mugen::sim::DirectionKey::Up, (scriptMask & 4) != 0);
+        clients[0]->setKey(mugen::sim::DirectionKey::Down, (scriptMask & 8) != 0);
 
         if (params.latencyAfterUs >= 0 && !switched && now >= kSwitchAt)
         {
@@ -1816,8 +1815,8 @@ RemotePullbackStats runRemotePullbackScenario(Micros oneWayUs, Micros jitterUs, 
             else if (phase >= 2400000 && phase < 3300000)
                 mask = 1;
         }
-        clients[0]->setKey(mugen::sim::ControlKey::Left, (mask & 1) != 0);
-        clients[0]->setKey(mugen::sim::ControlKey::Right, (mask & 2) != 0);
+        clients[0]->setKey(mugen::sim::DirectionKey::Left, (mask & 1) != 0);
+        clients[0]->setKey(mugen::sim::DirectionKey::Right, (mask & 2) != 0);
 
         if (!markTaken && now >= kScriptStart)
         {

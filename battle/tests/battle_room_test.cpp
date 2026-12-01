@@ -9,7 +9,7 @@
 #include "battle/IBattleSender.h"
 
 #include "mugen/sim/World.h"
-#include "mugen/sim/input/ControlManagerCore.h"
+#include "mugen/sim/input/InputSampler.h"
 #include "mugen/sim/net/NetCodec.h"
 #include "mugen/sim/view/WorldView.h"
 
@@ -22,17 +22,16 @@ namespace
 {
 using namespace battle_test;
 
-// 构造单帧输入：槽位 0 带一条 CTR_WALK + UpRight 命令。
+// 构造单帧输入：槽位 0 方向 UpRight 并点按普攻。
 PB::Battle::BattleInputPush makeInput(std::uint32_t battleId, std::uint32_t frame, bool withCommand)
 {
     mugen::sim::PlayerInput input;
     input.slot = 0;
     if (withCommand)
     {
-        mugen::sim::PlayerCommand command;
-        command.controlEvent = mugen::ControlEvent::CTR_WALK;
-        command.quadrant     = mugen::sim::ControlQuadrant::UpRight;
-        input.commands.push_back(command);
+        input.direction = mugen::sim::InputDirection::UpRight;
+        input.pressed   = mugen::sim::InputKey::Attack;
+        input.released  = mugen::sim::InputKey::Attack;
     }
 
     PB::Battle::BattleInputPush push;
@@ -89,14 +88,47 @@ void testReadyFlowAndFrames()
             {
                 sawFrame1 = true;
                 for (const auto& player : frameInput.players)
-                    if (player.slot == 0 && !player.commands.empty() &&
-                        player.commands[0].controlEvent == mugen::ControlEvent::CTR_WALK)
+                    if (player.slot == 0 && player.direction == mugen::sim::InputDirection::UpRight &&
+                        player.pressed == mugen::sim::InputKey::Attack)
                         sawWalkCommand = true;
             }
         }
     }
     expect(sawFrame1, "confirmed frame 1 broadcast");
-    expect(sawWalkCommand, "submitted walk command round-trips into frame 1");
+    expect(sawWalkCommand, "submitted input round-trips into frame 1");
+
+    // 违反边沿不变式的输入（按下但未按住、也未松开）在解码边界被拒绝，不进入确认帧。
+    {
+        mugen::sim::PlayerInput invalid;
+        invalid.slot    = 0;
+        invalid.pressed = mugen::sim::InputKey::Hotbar1;
+        PB::Battle::BattleInputPush push;
+        push.set_battle_id(1);
+        const std::uint32_t badFrame = static_cast<std::uint32_t>(room->authority().currentFrame()) + 1;
+        auto* f                      = push.add_inputs();
+        f->set_frame(badFrame);
+        f->set_input(mugen::sim::net::encodePlayerInput(invalid));
+        mugen::sim::PlayerInput decoded;
+        expect(!mugen::sim::net::decodePlayerInput(f->input(), decoded), "invalid input fails to decode");
+        sender.frames.clear();
+        room->submitInput(1001, push);
+        room->tick(0.1f);
+        bool sawBadFrame   = false;
+        bool rejectedEdges = true;
+        for (const auto& framePush : sender.frames)
+            for (const auto& confirmed : framePush.frames())
+            {
+                mugen::sim::FrameInput frameInput;
+                if (!mugen::sim::net::decodeFrameInput(confirmed.input(), frameInput) || frameInput.frame != badFrame)
+                    continue;
+                sawBadFrame = true;
+                for (const auto& player : frameInput.players)
+                    if (player.slot == 0 && player.pressed != mugen::sim::InputKey::None)
+                        rejectedEdges = false;
+            }
+        expect(sawBadFrame, "frame after the invalid input is broadcast");
+        expect(rejectedEdges, "invalid input is rejected instead of being applied");
+    }
 }
 
 void testSurrenderForfeit()
@@ -181,7 +213,7 @@ void testManagerRouting()
     expect(manager.findRoomBySession(1001) == nullptr, "session routing cleared after destroy");
 }
 
-// 帮助：按槽位构造一帧输入（经 ControlManagerCore 产生跑动命令）。
+// 帮助：按槽位构造一帧输入（经 InputSampler 采样跑动方向）。
 PB::Battle::BattleInputPush makeRunInput(const battle::BattleRoom& room, std::uint32_t battleId, std::uint32_t slot,
                                          std::uint32_t frame)
 {
@@ -189,11 +221,9 @@ PB::Battle::BattleInputPush makeRunInput(const battle::BattleRoom& room, std::ui
     const auto& world = room.authority().world();
     const auto entity = mugen::sim::view::playerEntity(world, slot);
     const int toward  = world.ecs().get<mugen::sim::TransformComponent>(entity).towardX;
-    mugen::sim::ControlManagerCore control;
-    control.setKey(toward > 0 ? mugen::sim::ControlKey::Right : mugen::sim::ControlKey::Left, true);
-    mugen::sim::PlayerInput input;
-    input.slot = slot;
-    control.advance(input.commands);
+    mugen::sim::InputSampler sampler;
+    sampler.setDirectionKey(toward > 0 ? mugen::sim::DirectionKey::Right : mugen::sim::DirectionKey::Left, true);
+    const mugen::sim::PlayerInput input = sampler.sample(slot);
 
     PB::Battle::BattleInputPush push;
     push.set_battle_id(battleId);
