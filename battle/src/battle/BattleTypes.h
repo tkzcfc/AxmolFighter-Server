@@ -1,6 +1,7 @@
 #pragma once
 
 #include "game_types.pb.h"
+#include "mugen/sim/WorldSetup.h"
 
 #include <cstdint>
 #include <string>
@@ -25,8 +26,8 @@ enum class BattleEndReason : int32_t
     Abort = 4,
 };
 
-// 广播帧的毫秒数，与 mugen::sim::kLogicDtMs 对齐并取整 33。
-inline constexpr std::uint32_t kBattleFrameMs = 33;
+// 广播与墙钟调度沿用整数毫秒间隔；从共享模拟帧时长截断以保持现有节奏。
+inline constexpr std::uint32_t kBattleFrameMs = static_cast<std::uint32_t>(mugen::sim::kLogicDtMs.toInt());
 // 客户端输入领先量（BattleStartPush.input_delay_frames）的初始值与建议下限；客户端会按
 // 服务器反馈的输入到达富余帧数自适应调大，上限由 mugen::sim::net::kMaxInputLead 约束。
 inline constexpr std::uint32_t kInputDelayFrames = 4;
