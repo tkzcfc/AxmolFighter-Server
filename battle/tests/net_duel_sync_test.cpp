@@ -661,6 +661,8 @@ void runAttackSpamScenario(const char* label, Micros latencyUs, std::int64_t clo
     auto config = makeDuelConfig(300);
     config.players[0].classId = attackerClass;
     config.players[1].classId = defenderClass;
+    setDefaultLoadout(config.players[0]);
+    setDefaultLoadout(config.players[1]);
     auto room = battle::BattleRoom::create(sender, config);
     expect(room != nullptr, "room created for attack spam scenario");
     if (!room)

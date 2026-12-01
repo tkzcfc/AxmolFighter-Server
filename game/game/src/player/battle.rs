@@ -2,12 +2,13 @@ use protocol::battle_internal::{BattleCreateReq, BattleRejoinReq};
 use protocol::game::*;
 use protocol::gateway_internal::{BindServiceReq, UnbindServiceReq};
 use protocol::message_map::MessageType;
-use protocol::types::BattlePlayerSpec;
+use protocol::types::{BattlePlayerSpec, CharacterInfo, SkillSlotInfo};
 use tracing::warn;
 
 use crate::game_shared::ActivePlayerBattle;
 use crate::player::town::town_appearance_from_character;
 use crate::player::PlayerSessionDelegate;
+use crate::tables::{CharacterClassId, GameTables};
 use backend_framework::server_source::ServerSource;
 use backend_framework::service_id::SERVICE_ID_BATTLE;
 
@@ -148,13 +149,14 @@ impl PlayerSessionDelegate {
         let random_seed = self.shared.next_random_seed();
 
         let players = build_duel_player_specs(
+            &self.shared.tables,
             pending.challenger_session,
             pending.challenger_player_id,
             &challenger_char,
             pending.target_session,
             pending.target_player_id,
             &target_char,
-        );
+        )?;
         let class_ids = class_ids_by_slot(&players);
 
         let create_req = MessageType::BattleInternalBattleCreateReq(BattleCreateReq {
@@ -385,42 +387,70 @@ fn class_ids_by_slot(players: &[BattlePlayerSpec]) -> Vec<i32> {
 /// 构造 1v1 决斗的玩家描述：挑战者槽位 0（阵营 2=Our），目标槽位 1（阵营 8=Enemy）。
 /// 双方必须分属互相敌对的阵营位（Our / Enemy），中立阵营的特效无法命中，战斗世界引导会拒绝。
 fn build_duel_player_specs(
+    tables: &GameTables,
     challenger_session: u32,
     challenger_player_id: i64,
-    challenger: &protocol::types::CharacterInfo,
+    challenger: &CharacterInfo,
     target_session: u32,
     target_player_id: i64,
-    target: &protocol::types::CharacterInfo,
-) -> Vec<BattlePlayerSpec> {
-    vec![
-        BattlePlayerSpec {
-            session_id: challenger_session,
-            player_id: challenger_player_id,
-            character_id: challenger.character_id,
-            name: challenger.name.clone(),
-            class_id: challenger.class_id,
-            slot: 0,
-            camp: 2,
-            level: challenger.level,
-            appearance: Some(town_appearance_from_character(challenger)),
-        },
-        BattlePlayerSpec {
-            session_id: target_session,
-            player_id: target_player_id,
-            character_id: target.character_id,
-            name: target.name.clone(),
-            class_id: target.class_id,
-            slot: 1,
-            camp: 8,
-            level: target.level,
-            appearance: Some(town_appearance_from_character(target)),
-        },
-    ]
+    target: &CharacterInfo,
+) -> Result<Vec<BattlePlayerSpec>, String> {
+    Ok(vec![
+        battle_player_spec(tables, challenger_session, challenger_player_id, challenger, 0, 2)?,
+        battle_player_spec(tables, target_session, target_player_id, target, 1, 8)?,
+    ])
+}
+
+fn battle_player_spec(
+    tables: &GameTables,
+    session_id: u32,
+    player_id: i64,
+    character: &CharacterInfo,
+    slot: i32,
+    camp: i32,
+) -> Result<BattlePlayerSpec, String> {
+    // 目前没有转职数据，当前职业就是创角职业的基础职业。
+    let profession = tables
+        .base_profession(CharacterClassId(character.class_id))
+        .ok_or_else(|| format!("class {} has no base profession", character.class_id))?;
+    Ok(BattlePlayerSpec {
+        session_id,
+        player_id,
+        character_id: character.character_id,
+        name: character.name.clone(),
+        class_id: character.class_id,
+        slot,
+        camp,
+        level: character.level,
+        appearance: Some(town_appearance_from_character(character)),
+        profession_id: profession.0,
+        hotbar: battle_hotbar(tables, profession, &character.skill_slots)?,
+    })
+}
+
+/// 进战斗的装配栏：有保存记录则用保存的（空栏位不下发）；从未保存过则用职业的默认装配。
+/// 保存记录里只有空栏位时也是玩家的选择，按空装配下发，不回退默认装配。
+fn battle_hotbar(
+    tables: &GameTables,
+    profession: crate::tables::ProfessionId,
+    saved: &[SkillSlotInfo],
+) -> Result<Vec<SkillSlotInfo>, String> {
+    if saved.is_empty() {
+        return tables
+            .default_hotbar(profession)
+            .map(<[SkillSlotInfo]>::to_vec)
+            .ok_or_else(|| format!("profession {} has no default loadout", profession.0));
+    }
+    Ok(saved.iter().filter(|s| s.leaf_id != 0).cloned().collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tables() -> GameTables {
+        crate::tables::tests::sample_tables()
+    }
 
     fn character(id: i64, name: &str, class_id: i32, level: i32) -> protocol::types::CharacterInfo {
         protocol::types::CharacterInfo {
@@ -476,7 +506,7 @@ mod tests {
         });
         let target = character(22, "Bob", 4, 37);
 
-        let specs = build_duel_player_specs(100, 1000, &challenger, 200, 2000, &target);
+        let specs = build_duel_player_specs(&tables(), 100, 1000, &challenger, 200, 2000, &target).unwrap();
 
         let a = specs[0].appearance.as_ref().expect("challenger appearance");
         assert_eq!(a.class_id, 2);
@@ -497,7 +527,7 @@ mod tests {
         let challenger = character(11, "Alice", 2, 42);
         let target = character(22, "Bob", 4, 37);
 
-        let specs = build_duel_player_specs(100, 1000, &challenger, 200, 2000, &target);
+        let specs = build_duel_player_specs(&tables(), 100, 1000, &challenger, 200, 2000, &target).unwrap();
 
         assert_eq!(specs.len(), 2);
         assert_eq!(class_ids_by_slot(&specs), vec![2, 4]);
@@ -520,5 +550,44 @@ mod tests {
         assert_eq!(specs[1].slot, 1);
         assert_eq!(specs[1].camp, 8);
         assert_eq!(specs[1].level, 37);
+    }
+
+    fn slot(slot: i32, leaf_id: i32) -> SkillSlotInfo {
+        SkillSlotInfo { slot, leaf_id }
+    }
+
+    #[test]
+    fn duel_specs_use_base_profession_and_default_loadout_when_nothing_saved() {
+        let challenger = character(11, "Alice", 2, 42);
+        let target = character(22, "Bob", 4, 37);
+
+        let specs = build_duel_player_specs(&tables(), 100, 1000, &challenger, 200, 2000, &target).unwrap();
+
+        assert_eq!(specs[0].profession_id, 2);
+        assert_eq!(specs[0].hotbar, vec![slot(2, 200)]);
+        assert_eq!(specs[1].profession_id, 4);
+        assert_eq!(specs[1].hotbar, vec![slot(1, 400), slot(2, 401), slot(3, 402)]);
+    }
+
+    #[test]
+    fn duel_specs_use_saved_hotbar_without_empty_slots() {
+        let mut challenger = character(11, "Alice", 1, 42);
+        challenger.skill_slots = vec![slot(1, 0), slot(2, 900), slot(3, 0)];
+        let mut target = character(22, "Bob", 4, 37);
+        target.skill_slots = vec![slot(1, 0), slot(2, 0), slot(3, 0)];
+
+        let specs = build_duel_player_specs(&tables(), 100, 1000, &challenger, 200, 2000, &target).unwrap();
+
+        assert_eq!(specs[0].profession_id, 1);
+        assert_eq!(specs[0].hotbar, vec![slot(2, 900)]);
+        assert!(specs[1].hotbar.is_empty(), "an all-empty saved hotbar stays empty");
+    }
+
+    #[test]
+    fn duel_specs_reject_class_without_base_profession() {
+        let challenger = character(11, "Alice", 3, 42);
+        let target = character(22, "Bob", 4, 37);
+
+        assert!(build_duel_player_specs(&tables(), 100, 1000, &challenger, 200, 2000, &target).is_err());
     }
 }

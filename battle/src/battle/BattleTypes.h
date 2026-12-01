@@ -53,6 +53,10 @@ struct PlayerSlot
     std::int32_t slot = 0;
     std::int32_t camp = 0;
     std::int32_t level = 1;
+    // 当前职业（profession 表 id），建房时由 loadout::validate 校验，不回退默认装配。
+    std::int32_t professionId = 0;
+    // 装配栏原始条目（slot 为 HotbarSlotId，leaf_id 0 为空）；只列出非空栏位，建房时展开为按栏位顺序的稠密数组。
+    std::vector<PB::Types::SkillSlotInfo> hotbar;
     // 外观，仅随 BattleStartPush 原样转发给客户端，不进入模拟。
     PB::Types::TownAppearance appearance;
     bool ready = false;

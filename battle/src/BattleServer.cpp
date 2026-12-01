@@ -241,6 +241,8 @@ battle::SerializedMessagePtr BattleServer::onBattleCreate(const battle::BackendF
         slot.slot      = player.slot();
         slot.camp      = player.camp();
         slot.level     = player.level();
+        slot.professionId = player.profession_id();
+        slot.hotbar.assign(player.hotbar().begin(), player.hotbar().end());
         slot.appearance = player.appearance();
         config.players.push_back(slot);
     }

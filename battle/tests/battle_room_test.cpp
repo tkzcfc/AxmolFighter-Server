@@ -422,6 +422,82 @@ void testRejectsInvalidClass()
     expect(battle::BattleRoom::create(sender, retiredPartner) == nullptr, "class 5 rejected");
 }
 
+// 游戏服下发的默认装配被接受，并按 hotbar_slot 表顺序展开进 WorldSetup。
+void testAcceptsDefaultLoadout()
+{
+    FakeSender sender;
+    const auto config = makeDuelConfig(18);
+    auto room = battle::BattleRoom::create(sender, config);
+    expect(room != nullptr, "default loadout accepted");
+    if (!room)
+        return;
+    room->markReady(1001);
+    room->markReady(1002);
+    room->tick(0.016f);
+    expect(!sender.starts.empty(), "start push sent for default loadout room");
+    if (sender.starts.empty())
+        return;
+    mugen::sim::WorldSetup setup;
+    expect(mugen::sim::net::decodeWorldSetup(sender.starts[0].setup(), setup), "default loadout setup decodes");
+    const auto slotCount = mugen::conf::Config::instance().table<mugen::conf::HotbarSlotConfig>().size();
+    expect(setup.players.size() == 2, "default loadout setup has two players");
+    for (std::size_t i = 0; i < setup.players.size(); ++i)
+    {
+        const auto& player = setup.players[i];
+        const auto expected = mugen::loadout::defaultSetup(player.roleId);
+        expect(player.professionId == expected.professionId, "profession copied from spec");
+        expect(player.hotbarLeafIds.size() == slotCount, "hotbar is dense with hotbar_slot row count");
+        expect(player.hotbarLeafIds == expected.hotbarLeafIds, "hotbar placed by HotbarSlotId");
+    }
+}
+
+// 非法装配在建房边界被拒绝，不回退默认装配。
+void testRejectsBadLoadout()
+{
+    FakeSender sender;
+
+    auto unknownProfession = makeDuelConfig(19);
+    unknownProfession.players[0].professionId = 9999;
+    expect(battle::BattleRoom::create(sender, unknownProfession) == nullptr, "unknown profession rejected");
+
+    auto mismatchedProfession = makeDuelConfig(20);
+    mismatchedProfession.players[0].professionId = mismatchedProfession.players[1].professionId;
+    expect(battle::BattleRoom::create(sender, mismatchedProfession) == nullptr,
+           "profession of another class rejected");
+
+    // 法师的条目不在游侠的已学会条目中。
+    auto unlearnedLeaf = makeDuelConfig(21);
+    expect(!unlearnedLeaf.players[0].hotbar.empty() && !unlearnedLeaf.players[1].hotbar.empty(),
+           "default loadouts have hotbar entries");
+    unlearnedLeaf.players[0].hotbar[0].set_leaf_id(unlearnedLeaf.players[1].hotbar[0].leaf_id());
+    expect(battle::BattleRoom::create(sender, unlearnedLeaf) == nullptr, "unlearned leaf rejected");
+
+    auto duplicateSlot = makeDuelConfig(22);
+    PB::Types::SkillSlotInfo repeated = duplicateSlot.players[0].hotbar[0];
+    duplicateSlot.players[0].hotbar.push_back(repeated);
+    expect(battle::BattleRoom::create(sender, duplicateSlot) == nullptr, "duplicate hotbar slot id rejected");
+
+    const auto slotCount =
+        static_cast<std::int32_t>(mugen::conf::Config::instance().table<mugen::conf::HotbarSlotConfig>().size());
+    auto outOfRangeSlot = makeDuelConfig(23);
+    PB::Types::SkillSlotInfo beyond;
+    beyond.set_slot(slotCount + 1);
+    beyond.set_leaf_id(0);
+    outOfRangeSlot.players[1].hotbar.push_back(beyond);
+    expect(battle::BattleRoom::create(sender, outOfRangeSlot) == nullptr, "out-of-range hotbar slot id rejected");
+
+    auto zeroSlot = makeDuelConfig(24);
+    PB::Types::SkillSlotInfo none;
+    none.set_slot(0);
+    zeroSlot.players[1].hotbar.push_back(none);
+    expect(battle::BattleRoom::create(sender, zeroSlot) == nullptr, "hotbar slot id 0 rejected");
+
+    auto duplicateLeaf = makeDuelConfig(25);
+    expect(duplicateLeaf.players[0].hotbar.size() >= 2, "default loadout has two hotbar entries");
+    duplicateLeaf.players[0].hotbar[1].set_leaf_id(duplicateLeaf.players[0].hotbar[0].leaf_id());
+    expect(battle::BattleRoom::create(sender, duplicateLeaf) == nullptr, "duplicate hotbar leaf rejected");
+}
+
 }  // namespace
 
 void runBattleRoomTests()
@@ -438,4 +514,6 @@ void runBattleRoomTests()
     testLateReadySlotGetsStartAndSnapshot();
     testStartCarriesAppearance();
     testRejectsInvalidClass();
+    testAcceptsDefaultLoadout();
+    testRejectsBadLoadout();
 }

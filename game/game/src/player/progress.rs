@@ -199,6 +199,14 @@ impl PlayerSessionDelegate {
             }
         };
 
+        // 条目是否学会、是否主动由 battle 服建房时校验；这里只校验栏位与重复。
+        if let Err(err) = self.shared.tables.validate_hotbar(&req.slots) {
+            return SkillSlotsSyncResp {
+                code: err.code(),
+                message: err.message().to_string(),
+            };
+        }
+
         let mut tx = match self.shared.pool.begin().await {
             Ok(tx) => tx,
             Err(e) => {
@@ -228,7 +236,7 @@ impl PlayerSessionDelegate {
             )
             .bind(character_id)
             .bind(s.slot)
-            .bind(s.leaf_id.max(0))
+            .bind(s.leaf_id)
             .execute(&mut *tx)
             .await
             {

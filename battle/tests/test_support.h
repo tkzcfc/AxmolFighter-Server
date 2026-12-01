@@ -5,6 +5,11 @@
 #include "battle/BattleTypes.h"
 #include "battle/IBattleSender.h"
 
+#include "mugen/conf/CharacterClassRules.h"
+#include "mugen/conf/ReflectedConfig.h"
+#include "mugen/conf/tables/LoadoutTables.h"
+#include "mugen/sim/skill/LoadoutRules.h"
+
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -66,6 +71,25 @@ inline void expect(bool cond, const char* what)
     }
 }
 
+// 按 classId 的默认角色写入默认装配，形状与游戏服下发的 spec 一致：只列出非空栏位，slot 为 HotbarSlotId。
+inline void setDefaultLoadout(battle::PlayerSlot& player)
+{
+    const auto roleId = mugen::character_class::defaultRoleId(*mugen::character_class::fromId(player.classId));
+    const auto setup  = mugen::loadout::defaultSetup(*roleId);
+    const auto& slots = mugen::conf::Config::instance().table<mugen::conf::HotbarSlotConfig>();
+    player.professionId = static_cast<std::int32_t>(setup.professionId);
+    player.hotbar.clear();
+    for (std::size_t i = 0; i < setup.hotbarLeafIds.size(); ++i)
+    {
+        if (setup.hotbarLeafIds[i] == 0)
+            continue;
+        PB::Types::SkillSlotInfo entry;
+        entry.set_slot(static_cast<std::int32_t>(slots[i].id));
+        entry.set_leaf_id(setup.hotbarLeafIds[i]);
+        player.hotbar.push_back(entry);
+    }
+}
+
 inline battle::BattleRoomConfig makeDuelConfig(std::uint32_t battleId)
 {
     battle::BattleRoomConfig config;
@@ -93,6 +117,9 @@ inline battle::BattleRoomConfig makeDuelConfig(std::uint32_t battleId)
     target.camp      = 8;  // EntityCamp::Enemy
     target.level     = 2;
     config.players.push_back(target);
+
+    for (auto& player : config.players)
+        setDefaultLoadout(player);
 
     return config;
 }

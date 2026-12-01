@@ -324,7 +324,7 @@ mod tests {
             .connect_lazy("postgres://test:test@127.0.0.1/test")
             .unwrap();
         let session = BackendSession::new(SERVICE_ID_GAME, 1);
-        let shared = GameShared::new(pool, session);
+        let shared = GameShared::new(pool, std::sync::Arc::new(crate::tables::tests::sample_tables()), session);
         PlayerSessionDelegate::new(42, shared)
     }
 

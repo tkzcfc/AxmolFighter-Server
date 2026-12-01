@@ -1,0 +1,420 @@
+//! 游戏服读取的配置表（`AxmolFighter-Config/table/*.lua` 源表）。
+//!
+//! 只加载游戏服自身需要的规则数据：装配栏位、职业、默认装配。启动时一次性加载并校验，
+//! 任何不合法的数据直接让启动失败，不回退默认值。条目是否学会、是否主动等依赖技能配置的
+//! 校验由 battle 服负责，这里不读技能表。
+
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+use anyhow::{Context, bail, ensure};
+use mlua::{Lua, Table};
+use protocol::types::SkillSlotInfo;
+
+/// 装配栏位 id（hotbar_slot 表 id）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct HotbarSlotId(pub i32);
+
+/// 职业 id（profession 表 id），与创角职业 class_id 是不同的概念。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ProfessionId(pub i32);
+
+/// 创角职业 id（characters.class_id）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CharacterClassId(pub i32);
+
+/// profession 表的一行。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProfessionRow {
+    pub id: ProfessionId,
+    pub base_class_id: CharacterClassId,
+    /// 上一级职业；基础职业为 None（表中写 0）。
+    pub parent: Option<ProfessionId>,
+}
+
+/// default_loadout 表的一行；`hotbar_leaf_ids` 按 hotbar_slot 表的行顺序排列，0 表示空栏位。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DefaultLoadoutRow {
+    pub profession_id: ProfessionId,
+    pub hotbar_leaf_ids: Vec<i32>,
+}
+
+#[derive(Debug)]
+pub struct GameTables {
+    hotbar_slots: Vec<HotbarSlotId>,
+    base_professions: HashMap<CharacterClassId, ProfessionId>,
+    /// 职业 → 默认装配（只含非空栏位，按栏位顺序）。
+    default_loadouts: HashMap<ProfessionId, Vec<SkillSlotInfo>>,
+}
+
+impl GameTables {
+    /// 从源表目录加载 `hotbar_slot.lua`、`profession.lua`、`default_loadout.lua`。
+    pub fn load(dir: &Path) -> anyhow::Result<Self> {
+        let lua = Lua::new();
+
+        let hotbar_slots = eval_rows(&lua, dir, "hotbar_slot")?
+            .iter()
+            .map(|row| Ok(HotbarSlotId(row.get::<i32>("id")?)))
+            .collect::<anyhow::Result<Vec<_>>>()
+            .context("hotbar_slot")?;
+
+        let professions = eval_rows(&lua, dir, "profession")?
+            .iter()
+            .map(|row| {
+                let parent = row.get::<i32>("parentProfessionId")?;
+                Ok(ProfessionRow {
+                    id: ProfessionId(row.get::<i32>("id")?),
+                    base_class_id: CharacterClassId(row.get::<i32>("baseClassId")?),
+                    parent: (parent != 0).then_some(ProfessionId(parent)),
+                })
+            })
+            .collect::<anyhow::Result<Vec<_>>>()
+            .context("profession")?;
+
+        let loadouts = eval_rows(&lua, dir, "default_loadout")?
+            .iter()
+            .map(|row| {
+                let leaf_ids: Table = row.get("hotbarLeafIds")?;
+                Ok(DefaultLoadoutRow {
+                    profession_id: ProfessionId(row.get::<i32>("id")?),
+                    hotbar_leaf_ids: leaf_ids
+                        .sequence_values::<i32>()
+                        .collect::<mlua::Result<Vec<_>>>()?,
+                })
+            })
+            .collect::<anyhow::Result<Vec<_>>>()
+            .context("default_loadout")?;
+
+        Self::from_rows(hotbar_slots, professions, loadouts)
+            .with_context(|| format!("invalid config tables in {}", dir.display()))
+    }
+
+    /// 由已解析的表行构建并校验。
+    pub fn from_rows(
+        hotbar_slots: Vec<HotbarSlotId>,
+        professions: Vec<ProfessionRow>,
+        loadouts: Vec<DefaultLoadoutRow>,
+    ) -> anyhow::Result<Self> {
+        ensure!(!hotbar_slots.is_empty(), "hotbar_slot table is empty");
+        let mut seen_slots = HashSet::new();
+        for slot in &hotbar_slots {
+            ensure!(slot.0 > 0, "hotbar_slot id {} must be positive", slot.0);
+            ensure!(
+                seen_slots.insert(*slot),
+                "duplicate hotbar_slot id {}",
+                slot.0
+            );
+        }
+
+        let by_id: HashMap<ProfessionId, ProfessionRow> =
+            professions.iter().map(|p| (p.id, *p)).collect();
+        ensure!(by_id.len() == professions.len(), "duplicate profession id");
+        let mut base_professions = HashMap::new();
+        for p in &professions {
+            match p.parent {
+                None => {
+                    if base_professions.insert(p.base_class_id, p.id).is_some() {
+                        bail!(
+                            "class {} has more than one base profession",
+                            p.base_class_id.0
+                        );
+                    }
+                }
+                Some(parent) => {
+                    let Some(parent_row) = by_id.get(&parent) else {
+                        bail!("profession {} has unknown parent {}", p.id.0, parent.0);
+                    };
+                    ensure!(
+                        parent_row.base_class_id == p.base_class_id,
+                        "profession {} and its parent {} have different baseClassId",
+                        p.id.0,
+                        parent.0
+                    );
+                }
+            }
+        }
+
+        let mut default_loadouts = HashMap::new();
+        for row in loadouts {
+            let id = row.profession_id.0;
+            ensure!(
+                by_id.contains_key(&row.profession_id),
+                "default_loadout {id} has no profession"
+            );
+            ensure!(
+                row.hotbar_leaf_ids.len() == hotbar_slots.len(),
+                "default_loadout {id} has {} entries, expected {}",
+                row.hotbar_leaf_ids.len(),
+                hotbar_slots.len()
+            );
+            let hotbar: Vec<SkillSlotInfo> = hotbar_slots
+                .iter()
+                .zip(&row.hotbar_leaf_ids)
+                .filter(|(_, leaf_id)| **leaf_id != 0)
+                .map(|(slot, leaf_id)| SkillSlotInfo {
+                    slot: slot.0,
+                    leaf_id: *leaf_id,
+                })
+                .collect();
+            validate_hotbar_entries(&hotbar_slots, &hotbar)
+                .map_err(|e| anyhow::anyhow!("default_loadout {id}: {}", e.message()))?;
+            if default_loadouts.insert(row.profession_id, hotbar).is_some() {
+                bail!("duplicate default_loadout {id}");
+            }
+        }
+
+        Ok(Self {
+            hotbar_slots,
+            base_professions,
+            default_loadouts,
+        })
+    }
+
+    pub fn hotbar_slots(&self) -> &[HotbarSlotId] {
+        &self.hotbar_slots
+    }
+
+    /// 创角职业对应的基础职业（parentProfessionId 为 0 的那一行）。
+    pub fn base_profession(&self, class_id: CharacterClassId) -> Option<ProfessionId> {
+        self.base_professions.get(&class_id).copied()
+    }
+
+    /// 职业的默认装配（只含非空栏位）；该职业没有默认装配时返回 None。
+    pub fn default_hotbar(&self, profession_id: ProfessionId) -> Option<&[SkillSlotInfo]> {
+        self.default_loadouts.get(&profession_id).map(Vec::as_slice)
+    }
+
+    /// 校验客户端上报的装配栏绑定。
+    pub fn validate_hotbar(&self, entries: &[SkillSlotInfo]) -> Result<(), HotbarError> {
+        validate_hotbar_entries(&self.hotbar_slots, entries)
+    }
+}
+
+/// 装配栏绑定不合法的原因。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HotbarError {
+    /// 栏位不是 hotbar_slot 表中的 id。
+    UnknownSlot,
+    /// 同一栏位出现多次。
+    DuplicateSlot,
+    /// 条目 id 为负数。
+    InvalidLeafId,
+    /// 同一非空条目装在多个栏位。
+    DuplicateLeaf,
+}
+
+impl HotbarError {
+    /// 对客户端的错误码，与 progress 同步接口的其它错误码（-1/2/401）不冲突。
+    pub const fn code(self) -> i32 {
+        match self {
+            Self::UnknownSlot => 3,
+            Self::DuplicateSlot => 4,
+            Self::InvalidLeafId => 5,
+            Self::DuplicateLeaf => 6,
+        }
+    }
+
+    pub const fn message(self) -> &'static str {
+        match self {
+            Self::UnknownSlot => "unknown hotbar slot",
+            Self::DuplicateSlot => "duplicate hotbar slot",
+            Self::InvalidLeafId => "invalid skill leaf id",
+            Self::DuplicateLeaf => "duplicate skill leaf in hotbar",
+        }
+    }
+}
+
+fn validate_hotbar_entries(
+    slots: &[HotbarSlotId],
+    entries: &[SkillSlotInfo],
+) -> Result<(), HotbarError> {
+    let mut seen_slots = HashSet::new();
+    let mut seen_leaves = HashSet::new();
+    for entry in entries {
+        let slot = HotbarSlotId(entry.slot);
+        if !slots.contains(&slot) {
+            return Err(HotbarError::UnknownSlot);
+        }
+        if !seen_slots.insert(slot) {
+            return Err(HotbarError::DuplicateSlot);
+        }
+        if entry.leaf_id < 0 {
+            return Err(HotbarError::InvalidLeafId);
+        }
+        if entry.leaf_id != 0 && !seen_leaves.insert(entry.leaf_id) {
+            return Err(HotbarError::DuplicateLeaf);
+        }
+    }
+    Ok(())
+}
+
+fn eval_rows(lua: &Lua, dir: &Path, name: &str) -> anyhow::Result<Vec<Table>> {
+    let path = dir.join(format!("{name}.lua"));
+    let source = std::fs::read_to_string(&path)
+        .with_context(|| format!("failed to read {}", path.display()))?;
+    let table: Table = lua
+        .load(source)
+        .set_name(format!("@{}", path.display()))
+        .eval()
+        .with_context(|| format!("failed to evaluate {}", path.display()))?;
+    table
+        .sequence_values::<Table>()
+        .collect::<mlua::Result<Vec<_>>>()
+        .with_context(|| format!("{} must return an array of rows", path.display()))
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// 测试用的小表：3 个栏位；基础职业 1/2/4，转职 11（无默认装配）。
+    pub(crate) fn sample_tables() -> GameTables {
+        GameTables::from_rows(
+            vec![HotbarSlotId(1), HotbarSlotId(2), HotbarSlotId(3)],
+            vec![
+                ProfessionRow {
+                    id: ProfessionId(1),
+                    base_class_id: CharacterClassId(1),
+                    parent: None,
+                },
+                ProfessionRow {
+                    id: ProfessionId(11),
+                    base_class_id: CharacterClassId(1),
+                    parent: Some(ProfessionId(1)),
+                },
+                ProfessionRow {
+                    id: ProfessionId(2),
+                    base_class_id: CharacterClassId(2),
+                    parent: None,
+                },
+                ProfessionRow {
+                    id: ProfessionId(4),
+                    base_class_id: CharacterClassId(4),
+                    parent: None,
+                },
+            ],
+            vec![
+                DefaultLoadoutRow {
+                    profession_id: ProfessionId(1),
+                    hotbar_leaf_ids: vec![100, 0, 300],
+                },
+                DefaultLoadoutRow {
+                    profession_id: ProfessionId(2),
+                    hotbar_leaf_ids: vec![0, 200, 0],
+                },
+                DefaultLoadoutRow {
+                    profession_id: ProfessionId(4),
+                    hotbar_leaf_ids: vec![400, 401, 402],
+                },
+            ],
+        )
+        .unwrap()
+    }
+
+    fn slot(slot: i32, leaf_id: i32) -> SkillSlotInfo {
+        SkillSlotInfo { slot, leaf_id }
+    }
+
+    #[test]
+    fn base_profession_is_the_parentless_row_of_the_class() {
+        let t = sample_tables();
+        assert_eq!(
+            t.base_profession(CharacterClassId(1)),
+            Some(ProfessionId(1))
+        );
+        assert_eq!(
+            t.base_profession(CharacterClassId(4)),
+            Some(ProfessionId(4))
+        );
+        assert_eq!(t.base_profession(CharacterClassId(3)), None);
+    }
+
+    #[test]
+    fn default_hotbar_skips_empty_slots_in_slot_order() {
+        let t = sample_tables();
+        assert_eq!(
+            t.default_hotbar(ProfessionId(1)).unwrap(),
+            &[slot(1, 100), slot(3, 300)]
+        );
+        assert!(t.default_hotbar(ProfessionId(11)).is_none());
+    }
+
+    #[test]
+    fn validate_hotbar_accepts_partial_and_empty_entries() {
+        let t = sample_tables();
+        assert_eq!(t.validate_hotbar(&[]), Ok(()));
+        assert_eq!(
+            t.validate_hotbar(&[slot(1, 100), slot(2, 0), slot(3, 0)]),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn validate_hotbar_rejects_bad_entries() {
+        let t = sample_tables();
+        assert_eq!(
+            t.validate_hotbar(&[slot(0, 100)]),
+            Err(HotbarError::UnknownSlot)
+        );
+        assert_eq!(
+            t.validate_hotbar(&[slot(4, 100)]),
+            Err(HotbarError::UnknownSlot)
+        );
+        assert_eq!(
+            t.validate_hotbar(&[slot(1, 100), slot(1, 200)]),
+            Err(HotbarError::DuplicateSlot)
+        );
+        assert_eq!(
+            t.validate_hotbar(&[slot(2, -1)]),
+            Err(HotbarError::InvalidLeafId)
+        );
+        assert_eq!(
+            t.validate_hotbar(&[slot(1, 100), slot(2, 100)]),
+            Err(HotbarError::DuplicateLeaf)
+        );
+    }
+
+    #[test]
+    fn from_rows_rejects_inconsistent_tables() {
+        let base = |id, class| ProfessionRow {
+            id: ProfessionId(id),
+            base_class_id: CharacterClassId(class),
+            parent: None,
+        };
+        let slots = || vec![HotbarSlotId(1), HotbarSlotId(2)];
+        assert!(GameTables::from_rows(vec![], vec![], vec![]).is_err());
+        assert!(
+            GameTables::from_rows(vec![HotbarSlotId(1), HotbarSlotId(1)], vec![], vec![]).is_err()
+        );
+        assert!(GameTables::from_rows(slots(), vec![base(1, 1), base(2, 1)], vec![]).is_err());
+        let orphan = ProfessionRow {
+            parent: Some(ProfessionId(9)),
+            ..base(11, 1)
+        };
+        assert!(GameTables::from_rows(slots(), vec![base(1, 1), orphan], vec![]).is_err());
+        let wrong_len = DefaultLoadoutRow {
+            profession_id: ProfessionId(1),
+            hotbar_leaf_ids: vec![100],
+        };
+        assert!(GameTables::from_rows(slots(), vec![base(1, 1)], vec![wrong_len]).is_err());
+        let dup_leaf = DefaultLoadoutRow {
+            profession_id: ProfessionId(1),
+            hotbar_leaf_ids: vec![100, 100],
+        };
+        assert!(GameTables::from_rows(slots(), vec![base(1, 1)], vec![dup_leaf]).is_err());
+    }
+
+    /// 仓库里的真实源表必须能通过加载与校验。
+    #[test]
+    fn repository_tables_load() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../AxmolFighter-Config/table");
+        let t = GameTables::load(&dir).unwrap();
+        assert!(!t.hotbar_slots().is_empty());
+        for class_id in [1, 2, 4] {
+            let profession = t
+                .base_profession(CharacterClassId(class_id))
+                .unwrap_or_else(|| panic!("class {class_id} has no base profession"));
+            assert!(t.default_hotbar(profession).is_some());
+        }
+    }
+}

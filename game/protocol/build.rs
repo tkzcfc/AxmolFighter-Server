@@ -5,7 +5,7 @@ use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::env::set_var;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::{env, fs};
 
 #[derive(Debug)]
@@ -20,27 +20,20 @@ const ANNOTATION_PREFIX: &str = "//@build_automatically_generate_message_id@";
 // https://docs.rs/prost-build/latest/prost_build/
 fn main() -> io::Result<()> {
     let profile = env::var("PROFILE").unwrap();
+    // release 构建直接使用已提交的 src/*.rs，不重新生成；debug 构建每次都按 pb/*.proto 重新生成。
     if profile == "release" {
+        println!("cargo:warning=release profile: skipping protobuf regeneration, using checked-in src/*.rs");
         return Ok(());
     }
-    // github访问太慢了,windows直接用下载好的
-    if cfg!(windows) {
-        unsafe {
-            set_var("PROTOC", "bin/protoc.exe");
-        }
-    } else {
-        // macOS/Linux: use AxmolFighter-Tools/protoc when PROTOC unset.
-        if env::var_os("PROTOC").is_none() {
-            let tools_protoc = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../../AxmolFighter-Tools/protoc/bin/protoc");
-            if tools_protoc.exists() {
-                unsafe {
-                    set_var("PROTOC", tools_protoc);
-                }
-            } else {
-                return Ok(());
-            }
-        }
+    // 需要重新生成时必须找到 protoc；找不到直接失败，避免静默沿用过期的生成代码。
+    let protoc = resolve_protoc().unwrap_or_else(|searched| {
+        panic!(
+            "protoc not found; set PROTOC, run AxmolFighter-Tools/protoc/run_proto_gen.ps1 to download it, or put protoc on PATH. Searched: {}",
+            searched
+        )
+    });
+    unsafe {
+        set_var("PROTOC", protoc);
     }
 
     // 需要导出的协议文件列表
@@ -109,6 +102,59 @@ fn main() -> io::Result<()> {
     }
 
     Ok(())
+}
+
+// 与 run_proto_gen.ps1 一致的 protoc 版本与平台目录：AxmolFighter-Tools/protoc/bin/<版本>/<平台>/protoc[.exe]。
+const PROTOC_VERSION: &str = "21.12";
+
+/// 按 protoc 发布包命名规则给出当前构建主机的平台目录名（win64 / osx-aarch_64 / linux-x86_64 ...）。
+fn protoc_platform_key() -> Option<String> {
+    let arch = match env::consts::ARCH {
+        "x86_64" => "x86_64",
+        "aarch64" => "aarch_64",
+        _ => return None,
+    };
+    match env::consts::OS {
+        "windows" if arch == "x86_64" => Some("win64".to_string()),
+        "macos" => Some(format!("osx-{arch}")),
+        "linux" => Some(format!("linux-{arch}")),
+        _ => None,
+    }
+}
+
+/// 查找顺序与 run_proto_gen.ps1 相同：PROTOC 环境变量 → Tools 目录中的当前平台二进制 → PATH。
+/// 找不到时返回已搜索位置的描述。
+fn resolve_protoc() -> Result<PathBuf, String> {
+    println!("cargo:rerun-if-env-changed=PROTOC");
+    if let Some(path) = env::var_os("PROTOC") {
+        return Ok(PathBuf::from(path));
+    }
+    let file_name = if cfg!(windows) { "protoc.exe" } else { "protoc" };
+    let mut searched = Vec::new();
+    match protoc_platform_key() {
+        Some(platform) => {
+            let tools_protoc = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../AxmolFighter-Tools/protoc/bin")
+                .join(PROTOC_VERSION)
+                .join(&platform)
+                .join(file_name);
+            if tools_protoc.is_file() {
+                return Ok(tools_protoc);
+            }
+            searched.push(tools_protoc.display().to_string());
+        }
+        None => searched.push(format!("(no bundled protoc for host {}-{})", env::consts::OS, env::consts::ARCH)),
+    }
+    if let Some(paths) = env::var_os("PATH") {
+        for dir in env::split_paths(&paths) {
+            let candidate = dir.join(file_name);
+            if candidate.is_file() {
+                return Ok(candidate);
+            }
+        }
+    }
+    searched.push(format!("{file_name} on PATH"));
+    Err(searched.join(", "))
 }
 
 /// Converts a `camelCase` or `SCREAMING_SNAKE_CASE` identifier to a `lower_snake` case Rust field

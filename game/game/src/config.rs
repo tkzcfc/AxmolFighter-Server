@@ -1,5 +1,5 @@
 use serde::Deserialize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// 游戏服配置
 #[derive(Debug, Deserialize)]
@@ -7,6 +7,7 @@ pub struct GameConfig {
     pub server: ServerSection,
     pub gateway: GatewaySection,
     pub database: DatabaseSection,
+    pub tables: TablesSection,
 }
 
 /// 服务器自身配置
@@ -44,10 +45,22 @@ fn default_max_connections() -> u32 {
     10
 }
 
+/// 配置表目录
+#[derive(Debug, Deserialize)]
+pub struct TablesSection {
+    /// Lua 源表目录；相对路径按配置文件所在目录解析，与启动时的工作目录无关
+    pub dir: PathBuf,
+}
+
 impl GameConfig {
     pub fn load<P: AsRef<Path>>(path: P) -> anyhow::Result<Self> {
+        let path = path.as_ref();
         let content = std::fs::read_to_string(path)?;
-        let config: Self = toml::from_str(&content)?;
+        let mut config: Self = toml::from_str(&content)?;
+        if config.tables.dir.is_relative() {
+            let base = path.parent().unwrap_or(Path::new(""));
+            config.tables.dir = base.join(&config.tables.dir);
+        }
         Ok(config)
     }
 }

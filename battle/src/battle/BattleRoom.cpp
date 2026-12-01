@@ -2,12 +2,15 @@
 
 #include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/ReflectedConfig.h"
+#include "mugen/conf/tables/LoadoutTables.h"
 #include "mugen/conf/tables/MapTables.h"
 #include "mugen/sim/net/NetCodec.h"
 #include "mugen/sim/role/RoleSpawn.h"
+#include "mugen/sim/skill/LoadoutRules.h"
 
 #include <spdlog/spdlog.h>
 
+#include <algorithm>
 #include <chrono>
 #include <utility>
 
@@ -39,6 +42,65 @@ std::pair<int32_t, int32_t> resolveStageAndCopy(int32_t roomId)
         }
     }
     return {stageId, copyId};
+}
+
+// 把 spec 中按 HotbarSlotId 列出的装配栏条目展开为按 hotbar_slot 表顺序的稠密数组（0 为空）。
+// 栏位 id 必须在表内且不重复；违反时返回 false，并在 badSlot 中给出出错的栏位 id。
+bool buildHotbarLeafIds(const std::vector<PB::Types::SkillSlotInfo>& entries,
+                        std::vector<int32_t>& out,
+                        int32_t& badSlot)
+{
+    const auto& slots = mugen::conf::Config::instance().table<mugen::conf::HotbarSlotConfig>();
+    out.assign(slots.size(), 0);
+    std::vector<bool> seen(slots.size(), false);
+    for (const auto& entry : entries)
+    {
+        const auto it = std::find_if(slots.begin(), slots.end(), [&](const mugen::conf::HotbarSlotConfig& row) {
+            return row.id == static_cast<mugen::conf::HotbarSlotId>(entry.slot());
+        });
+        if (it == slots.end())
+        {
+            badSlot = entry.slot();
+            return false;
+        }
+        const auto index = static_cast<size_t>(it - slots.begin());
+        if (seen[index])
+        {
+            badSlot = entry.slot();
+            return false;
+        }
+        seen[index] = true;
+        out[index]  = entry.leaf_id();
+    }
+    return true;
+}
+
+// 定位校验错误所在的栏位 HotbarSlotId：逐栏错误取第一处违规栏位（逐个放入前缀重新校验），整体错误返回 0。
+int32_t invalidHotbarSlot(const mugen::sim::PlayerSetup& setup, mugen::loadout::LoadoutError error)
+{
+    switch (error)
+    {
+    case mugen::loadout::LoadoutError::Ok:
+    case mugen::loadout::LoadoutError::UnknownProfession:
+    case mugen::loadout::LoadoutError::ProfessionClassMismatch:
+    case mugen::loadout::LoadoutError::HotbarLengthMismatch:
+        return 0;
+    case mugen::loadout::LoadoutError::LeafNotLearned:
+    case mugen::loadout::LoadoutError::LeafNotActive:
+    case mugen::loadout::LoadoutError::LeafIsBasicAction:
+    case mugen::loadout::LoadoutError::DuplicateLeaf:
+        break;
+    }
+    const auto& slots = mugen::conf::Config::instance().table<mugen::conf::HotbarSlotConfig>();
+    mugen::sim::PlayerSetup prefix = setup;
+    std::fill(prefix.hotbarLeafIds.begin(), prefix.hotbarLeafIds.end(), 0);
+    for (size_t i = 0; i < setup.hotbarLeafIds.size(); ++i)
+    {
+        prefix.hotbarLeafIds[i] = setup.hotbarLeafIds[i];
+        if (mugen::loadout::validate(prefix) != mugen::loadout::LoadoutError::Ok)
+            return static_cast<int32_t>(slots[i].id);
+    }
+    return 0;
 }
 }  // namespace
 
@@ -91,6 +153,22 @@ std::unique_ptr<BattleRoom> BattleRoom::create(IBattleSender& sender, const Batt
         ps.camp         = slot.camp;
         ps.aiDifficulty = 0;
         ps.isAi         = false;
+        ps.professionId = static_cast<mugen::conf::ProfessionId>(slot.professionId);
+        int32_t badSlot = 0;
+        if (!buildHotbarLeafIds(slot.hotbar, ps.hotbarLeafIds, badSlot))
+        {
+            spdlog::error("BattleRoom {}: player slot {} rejected hotbar slot id {} (out of range or duplicate)",
+                          config.battleId, slot.slot, badSlot);
+            return nullptr;
+        }
+        // 战斗服是装配的权威校验点：非法装配拒绝建房，不回退默认装配。
+        if (const auto error = mugen::loadout::validate(ps); error != mugen::loadout::LoadoutError::Ok)
+        {
+            spdlog::error("BattleRoom {}: player slot {} rejected loadout: {} (profession {}, hotbar slot {})",
+                          config.battleId, slot.slot, mugen::loadout::toString(error), slot.professionId,
+                          invalidHotbarSlot(ps, error));
+            return nullptr;
+        }
         setup.players.push_back(ps);
     }
 

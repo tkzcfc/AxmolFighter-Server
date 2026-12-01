@@ -120,7 +120,7 @@ message CharacterInfo {
 	repeated ArmamentInfo armaments = 11;
 	// 当前武装外观 config_id（0=无）。
 	int32 armament_appearance_id = 12;
-	// 技能槽绑定。
+	// 已保存的装配栏绑定（按 HotbarSlotId）。
 	repeated SkillSlotInfo skill_slots = 13;
 	// 宠物进度。
 	repeated PetInfo pets = 14;
@@ -139,10 +139,11 @@ message ArmamentInfo {
 	int32 skill_id = 6;
 }
 
-// 技能槽绑定。
+// 装配栏位绑定。
 message SkillSlotInfo {
-	// EnumSkillSlot 数值。
+	// HotbarSlotId（hotbar_slot 表 id，从 1 开始）。
 	int32 slot = 1;
+	// 技能条目 id（skill_leaf 表 id），0 表示栏位为空。
 	int32 leaf_id = 2;
 }
 
@@ -270,6 +271,11 @@ message BattlePlayerSpec {
 	int32 level = 8;
 	// 外观（仅表现层，battle 服原样转给客户端，不参与模拟）。
 	TownAppearance appearance = 9;
+	// 当前职业 id（profession 表 id）。
+	int32 profession_id = 10;
+	// 装配栏：每项一个 HotbarSlotId 及其技能条目；未出现的栏位为空。
+	// 条目是否学会、是否主动等依赖配置的校验由 battle 服负责。
+	repeated SkillSlotInfo hotbar = 11;
 }
 
 // 单场战斗结束时单个玩家的结果。

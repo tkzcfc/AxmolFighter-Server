@@ -5,7 +5,7 @@ Clients connect only to the gateway.
 | Service | Lang | service_id | Notes |
 |---|---|---|---|
 | gateway | Rust | — | Clients on :17000, internal services on :17100. Config: `game/gateway/gateway.toml` |
-| game | Rust | 0 | PostgreSQL (`postgres:123456@127.0.0.1:5432/axmol_fighter`). Config: `game/game/game.toml` |
+| game | Rust | 0 | PostgreSQL (`postgres:123456@127.0.0.1:5432/axmol_fighter`). Config: `game/game/game.toml` (`[tables] dir` points at `AxmolFighter-Config/table`; at startup `game/src/tables.rs` loads `hotbar_slot` / `profession` / `default_loadout` via mlua) |
 | battle | C++20 | 1 | `battle/`. Compiles the client's `AxmolFighter-Client/Source/mugen` (`mugen::sim`) with `RUNTIME_IN_AXMOL=0` |
 | town | Rust | 2 | Config: `game/town/town.toml` (gateway + `[sync]` movement/AOI) |
 
@@ -37,4 +37,5 @@ Clients connect only to the gateway.
 - It runs on a single yasio thread. **No coroutines or concurrencpp, and no while/sleep loops**; use yasio timers.
 - `framework/` holds `BackendCodec`, `GatewayClient`, `RpcManager` and `BackendSession`. `protocol/` is generated code.
 - Logs go through spdlog to `logs/battle_server.log`, in English.
+- Battle server is the authority for loadouts: `BattleRoom` expands `BattlePlayerSpec.hotbar` into `PlayerSetup.hotbarLeafIds` and rejects the room if `mugen::loadout::validate` fails. The game service only checks slot ids and duplicates (`SkillSlotsSyncReq` error codes 3–6).
 - It reads assets from `../AxmolFighter-Client/Content`, so the Client submodule must be present.

@@ -4,8 +4,10 @@ mod config;
 mod error_code;
 mod game_shared;
 mod player;
+mod tables;
 
 use std::env;
+use std::sync::Arc;
 use std::time::Duration;
 
 use backend_framework::bootstrap::{BackendConfig, spawn_backend, wait_for_shutdown_signal};
@@ -15,6 +17,7 @@ use tracing::info;
 
 use crate::config::GameConfig;
 use crate::game_shared::GameShared;
+use crate::tables::GameTables;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -38,6 +41,9 @@ async fn main() -> anyhow::Result<()> {
         config.server.instance_id, config.gateway.addr
     );
 
+    let tables = Arc::new(GameTables::load(&config.tables.dir)?);
+    info!("config tables loaded from {}", config.tables.dir.display());
+
     // 连接数据库
     info!("connecting to database...");
     let pool = PgPoolOptions::new()
@@ -60,7 +66,7 @@ async fn main() -> anyhow::Result<()> {
             gateway_addr: config.gateway.addr.clone(),
             reconnect_interval: Duration::from_secs(config.gateway.reconnect_interval),
         },
-        move |session, _shutdown| GameShared::new(pool, session),
+        move |session, _shutdown| GameShared::new(pool, tables, session),
     );
 
     info!("game server started");

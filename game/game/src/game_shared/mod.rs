@@ -18,6 +18,7 @@ use backend_framework::session::BackendSession;
 use backend_framework::session_delegate::SessionDelegate;
 
 use crate::player::PlayerSessionDelegate;
+use crate::tables::GameTables;
 
 // 数据访问和业务辅助函数（next_battle_id、DB 查询、max_character_count 等）
 mod data;
@@ -57,6 +58,7 @@ pub(crate) struct PendingDuel {
 pub struct GameShared {
     pub session: Arc<BackendSession>,
     pub pool: PgPool,
+    pub tables: Arc<GameTables>,
     pub account_sessions: Mutex<HashMap<i64, u32>>,
     battle_sessions: Mutex<HashMap<u32, BattleSessionState>>,
     battle_instance_sessions: Mutex<HashMap<u32, HashSet<u32>>>,
@@ -71,7 +73,7 @@ pub struct GameShared {
 }
 
 impl GameShared {
-    pub fn new(pool: PgPool, session: Arc<BackendSession>) -> Arc<Self> {
+    pub fn new(pool: PgPool, tables: Arc<GameTables>, session: Arc<BackendSession>) -> Arc<Self> {
         let seed_init = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos() as u64)
@@ -80,6 +82,7 @@ impl GameShared {
             let s = Self {
                 session,
                 pool,
+                tables,
                 account_sessions: Mutex::new(HashMap::new()),
                 battle_sessions: Mutex::new(HashMap::new()),
                 battle_instance_sessions: Mutex::new(HashMap::new()),
@@ -584,7 +587,11 @@ mod tests {
         let pool = PgPoolOptions::new()
             .connect_lazy("postgres://test:test@127.0.0.1/test")
             .unwrap();
-        GameShared::new(pool, BackendSession::new(SERVICE_ID_GAME, 1))
+        GameShared::new(
+            pool,
+            Arc::new(crate::tables::tests::sample_tables()),
+            BackendSession::new(SERVICE_ID_GAME, 1),
+        )
     }
 
     fn battle(battle_id: u32, instance: u32, character_id: i64) -> ActivePlayerBattle {

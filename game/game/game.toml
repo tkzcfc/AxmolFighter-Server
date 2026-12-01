@@ -8,3 +8,7 @@ reconnect_interval = 3
 [database]
 url = "postgres://postgres:123456@10.0.1.164:15432/axmol_fighter"
 max_connections = 10
+
+[tables]
+# Lua 源表目录（相对本文件所在目录）
+dir = "../../../AxmolFighter-Config/table"

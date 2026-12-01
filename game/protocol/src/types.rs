@@ -160,7 +160,7 @@ pub struct CharacterInfo {
     /// 当前武装外观 config_id（0=无）。
     #[prost(int32, tag = "12")]
     pub armament_appearance_id: i32,
-    /// 技能槽绑定。
+    /// 已保存的装配栏绑定（按 HotbarSlotId）。
     #[prost(message, repeated, tag = "13")]
     pub skill_slots: ::prost::alloc::vec::Vec<SkillSlotInfo>,
     /// 宠物进度。
@@ -188,14 +188,15 @@ pub struct ArmamentInfo {
     #[prost(int32, tag = "6")]
     pub skill_id: i32,
 }
-/// 技能槽绑定。
+/// 装配栏位绑定。
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
 #[allow(clippy::derive_partial_eq_without_eq)]
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct SkillSlotInfo {
-    /// EnumSkillSlot 数值。
+    /// HotbarSlotId（hotbar_slot 表 id，从 1 开始）。
     #[prost(int32, tag = "1")]
     pub slot: i32,
+    /// 技能条目 id（skill_leaf 表 id），0 表示栏位为空。
     #[prost(int32, tag = "2")]
     pub leaf_id: i32,
 }
@@ -362,6 +363,13 @@ pub struct BattlePlayerSpec {
     /// 外观（仅表现层，battle 服原样转给客户端，不参与模拟）。
     #[prost(message, optional, tag = "9")]
     pub appearance: ::core::option::Option<TownAppearance>,
+    /// 当前职业 id（profession 表 id）。
+    #[prost(int32, tag = "10")]
+    pub profession_id: i32,
+    /// 装配栏：每项一个 HotbarSlotId 及其技能条目；未出现的栏位为空。
+    /// 条目是否学会、是否主动等依赖配置的校验由 battle 服负责。
+    #[prost(message, repeated, tag = "11")]
+    pub hotbar: ::prost::alloc::vec::Vec<SkillSlotInfo>,
 }
 /// 单场战斗结束时单个玩家的结果。
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
