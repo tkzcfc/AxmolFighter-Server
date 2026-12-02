@@ -15,6 +15,7 @@ pub struct BackendConfig {
     pub instance_id: u32,
     pub gateway_addr: String,
     pub reconnect_interval: Duration,
+    pub auth_token: String,
 }
 
 /// 启动后的运行时句柄。
@@ -72,6 +73,7 @@ where
         config.service_id,
         config.instance_id,
         config.reconnect_interval,
+        config.auth_token,
         shutdown.clone(),
     );
 

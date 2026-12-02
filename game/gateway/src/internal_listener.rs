@@ -15,6 +15,7 @@ use bytes::{Bytes, BytesMut};
 use tokio::sync::Mutex;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
+use subtle::ConstantTimeEq;
 use tracing::{debug, info, warn};
 
 use base::net::{WriterMessage, session_delegate::SessionDelegate};
@@ -29,12 +30,14 @@ use crate::server_registry::{RegisterResult, service_id_from_wire};
 
 // 注册成功
 const SERVER_REG_OK: u32 = 0;
-// 注册失败,同一个服务向网关发送了两次不同的注册请求
-const SERVER_REG_ERR_INSTANCE_ALREADY_REGISTERED: u32 = 1;
-// 注册失败,可能是服务配置重复了
-const SERVER_REG_ERR_SESSION_ALREADY_REGISTERED: u32 = 2;
+// 注册失败,同一连接更换注册身份
+const SERVER_REG_ERR_SESSION_ALREADY_REGISTERED: u32 = 1;
+// 注册失败,服务实例已被其他连接注册
+const SERVER_REG_ERR_INSTANCE_ALREADY_REGISTERED: u32 = 2;
 // 注册失败,service_id 超出网关支持的范围(u8)
 const SERVER_REG_ERR_INVALID_SERVICE_ID: u32 = 3;
+// 注册失败,auth_token 不匹配
+const SERVER_REG_ERR_AUTH: u32 = 4;
 
 // 转发失败,目标 service_id 超出范围
 const FORWARD_ERR_INVALID_SERVICE_ID: u32 = 4;
@@ -393,6 +396,25 @@ impl InternalDelegate {
                     );
                     return Ok(());
                 };
+
+                if !auth_token_matches(&req.auth_token, &self.ctx.config.gateway.auth_token) {
+                    warn!(
+                        "rejected register with invalid auth_token from internal session {}",
+                        self.session_id
+                    );
+                    let resp = ServerRegResp {
+                        code: SERVER_REG_ERR_AUTH,
+                        servers: Vec::new(),
+                    };
+                    let data = self.encode_control_frame(
+                        MessageType::GatewayInternalServerRegResp(resp),
+                        serial,
+                        0,
+                    );
+                    let _ = tx.send(WriterMessage::Send(data, true));
+                    let _ = tx.send(WriterMessage::Close);
+                    return Ok(());
+                }
 
                 let Some(service_id) = service_id_from_wire(req.service_id) else {
                     warn!(
@@ -777,6 +799,10 @@ impl InternalDelegate {
     }
 }
 
+fn auth_token_matches(provided: &str, expected: &str) -> bool {
+    provided.as_bytes().ct_eq(expected.as_bytes()).into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -827,6 +853,7 @@ mod tests {
                 client_listen: "127.0.0.1:0".to_string(),
                 internal_listen: "127.0.0.1:0".to_string(),
                 client_auth_timeout_secs: 30,
+                auth_token: "test-token".to_string(),
             },
             route: vec![],
         })
@@ -899,6 +926,7 @@ mod tests {
                 load_score: 0,
                 accepting_bindings: true,
                 load_message: String::new(),
+                auth_token: "test-token".to_string(),
             },
         ))
         .unwrap();
@@ -929,12 +957,58 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn register_with_invalid_auth_token_is_rejected() {
+        let ctx = test_context();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let mut delegate = InternalDelegate::new(ctx.clone());
+        delegate.session_id = 9001;
+        delegate.tx = Some(tx);
+
+        let (msg_id, payload) = encode_message(&MessageType::GatewayInternalServerRegReq(
+            ::protocol::gateway_internal::ServerRegReq {
+                service_id: 0,
+                instance_id: 1,
+                load_score: 0,
+                accepting_bindings: true,
+                load_message: String::new(),
+                auth_token: "wrong-token".to_string(),
+            },
+        ))
+        .unwrap();
+        delegate
+            .handle_internal(
+                BACKEND_CMD_CONTROL,
+                msg_id as u16,
+                -1,
+                0,
+                Bytes::from(payload),
+            )
+            .await
+            .unwrap();
+
+        assert!(delegate.registered.is_none());
+        assert!(ctx.registry.list_all().is_empty());
+        let WriterMessage::Send(data, _) = rx.try_recv().unwrap() else {
+            panic!("expected register response");
+        };
+        let mut buf = BytesMut::from(data.as_ref());
+        let frame = try_extract_backend_frame(&mut buf).unwrap().unwrap();
+        assert!(matches!(
+            decode_message(frame.msg_id as u32, &frame.payload).unwrap(),
+            MessageType::GatewayInternalServerRegResp(resp)
+                if resp.code == SERVER_REG_ERR_AUTH
+        ));
+        assert!(matches!(rx.try_recv(), Ok(WriterMessage::Close)));
+    }
+
+    #[tokio::test]
     async fn unbind_service_request_replies_with_response() {
         let ctx = GatewayContext::new(GatewayConfig {
             gateway: GatewaySection {
                 client_listen: "127.0.0.1:0".to_string(),
                 internal_listen: "127.0.0.1:0".to_string(),
                 client_auth_timeout_secs: 30,
+                auth_token: "test-token".to_string(),
             },
             route: vec![],
         });

@@ -15,7 +15,7 @@ impl PlayerSessionDelegate {
         let Some(account_id) = self.account_id() else {
             return FetchCharacterListResp {
                 code: 401,
-                message: "请先登录".to_string(),
+                message: "please log in first".to_string(),
                 characters: vec![],
             };
         };
@@ -30,7 +30,7 @@ impl PlayerSessionDelegate {
                 warn!("fetch character list failed: {}", e);
                 FetchCharacterListResp {
                     code: -1,
-                    message: "服务器内部错误".to_string(),
+                    message: "internal server error".to_string(),
                     characters: vec![],
                 }
             }
@@ -44,7 +44,7 @@ impl PlayerSessionDelegate {
         let Some(account_id) = self.account_id() else {
             return CreateCharacterResp {
                 code: 401,
-                message: "请先登录".to_string(),
+                message: "please log in first".to_string(),
                 character: None,
             };
         };
@@ -71,7 +71,7 @@ impl PlayerSessionDelegate {
             Ok(v) => i64::from(v),
             Err(e) => {
                 warn!("query max_character_count failed: {}", e);
-                return Self::create_character_error(-1, "服务器内部错误");
+                return Self::create_character_error(-1, "internal server error");
             }
         };
 
@@ -85,16 +85,16 @@ impl PlayerSessionDelegate {
                 character: Some(character),
             },
             Ok(CreateOutcome::LimitReached) => {
-                Self::create_character_error(2, "角色数量已达上限")
+                Self::create_character_error(2, "character limit reached")
             }
             Err(e) => {
                 if let Some(db_err) = e.as_database_error()
                     && db_err.is_unique_violation()
                 {
-                    return Self::create_character_error(1, "角色名已存在");
+                    return Self::create_character_error(1, "character name already exists");
                 }
                 warn!("create character failed: {}", e);
-                Self::create_character_error(-1, "服务器内部错误")
+                Self::create_character_error(-1, "internal server error")
             }
         }
     }
@@ -185,7 +185,7 @@ impl PlayerSessionDelegate {
         let Some(account_id) = self.account_id() else {
             return SelectCharacterResp {
                 code: 401,
-                message: "请先登录".to_string(),
+                message: "please log in first".to_string(),
                 character: None,
                 inventory: None,
                 rejoin: None,
@@ -205,7 +205,7 @@ impl PlayerSessionDelegate {
             Ok(None) => {
                 return SelectCharacterResp {
                     code: 2,
-                    message: "角色不存在或不属于当前账号".to_string(),
+                    message: "character not found or not owned by this account".to_string(),
                     character: None,
                     inventory: None,
                     rejoin: None,
@@ -215,7 +215,7 @@ impl PlayerSessionDelegate {
                 warn!("select character query failed: {}", e);
                 return SelectCharacterResp {
                     code: -1,
-                    message: "服务器内部错误".to_string(),
+                    message: "internal server error".to_string(),
                     character: None,
                     inventory: None,
                     rejoin: None,
@@ -234,7 +234,7 @@ impl PlayerSessionDelegate {
             Ok(None) => {
                 return SelectCharacterResp {
                     code: 2,
-                    message: "角色不存在或不属于当前账号".to_string(),
+                    message: "character not found or not owned by this account".to_string(),
                     character: None,
                     inventory: None,
                     rejoin: None,
@@ -299,7 +299,7 @@ impl PlayerSessionDelegate {
     fn select_character_internal_error() -> SelectCharacterResp {
         SelectCharacterResp {
             code: -1,
-            message: "服务器内部错误".to_string(),
+            message: "internal server error".to_string(),
             character: None,
             inventory: None,
             rejoin: None,

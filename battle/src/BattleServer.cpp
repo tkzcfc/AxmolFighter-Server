@@ -37,6 +37,7 @@ bool BattleServer::init(const BattleServerConfig& config)
     backendConfig.instanceId = m_config.instanceId;
     backendConfig.gatewayHost = m_config.gatewayHost;
     backendConfig.gatewayPort = m_config.gatewayPort;
+    backendConfig.authToken = m_config.authToken;
     backendConfig.initialLoadScore = 0;
     backendConfig.initialAcceptingBindings = m_config.maxBattles > 0 && m_config.maxSessions > 0;
     backendConfig.initialLoadMessage = backendConfig.initialAcceptingBindings
@@ -98,9 +99,9 @@ battle::SerializedMessagePtr BattleServer::onServerRequest(battle::BackendClient
                   frame.serial);
 
     if (frame.msgId == PB::BattleInternal::BattleCreateReq::Id)
-        return onBattleCreate(frame);
+        return onBattleCreate(source, frame);
     if (frame.msgId == PB::BattleInternal::BattleRejoinReq::Id)
-        return onBattleRejoin(frame);
+        return onBattleRejoin(source, frame);
     if (frame.msgId == PB::BattleInternal::BattleCancelReq::Id)
         return onBattleCancel(source, frame);
 
@@ -224,8 +225,16 @@ void BattleServer::onClientPush(battle::BackendClient& client,
     }
 }
 
-battle::SerializedMessagePtr BattleServer::onBattleCreate(const battle::BackendFrame& frame)
+battle::SerializedMessagePtr BattleServer::onBattleCreate(battle::ServerSource source,
+                                                         const battle::BackendFrame& frame)
 {
+    if (source.serviceId != battle::kServiceIdGame)
+    {
+        spdlog::warn("Rejected BattleCreateReq from service_id={} instance_id={}",
+                     source.serviceId, source.instanceId);
+        return makeBattleCreateResp(8, "source is not game", 0);
+    }
+
     PB::BattleInternal::BattleCreateReq req;
     if (!battle::parsePayload(req, frame.payload))
         return makeBattleCreateResp(1, "invalid BattleCreateReq", 0);
@@ -273,9 +282,19 @@ battle::SerializedMessagePtr BattleServer::onBattleCreate(const battle::BackendF
     return makeBattleCreateResp(7, "invalid battle setup", 0);
 }
 
-battle::SerializedMessagePtr BattleServer::onBattleRejoin(const battle::BackendFrame& frame)
+battle::SerializedMessagePtr BattleServer::onBattleRejoin(battle::ServerSource source,
+                                                         const battle::BackendFrame& frame)
 {
     PB::BattleInternal::BattleRejoinResp resp;
+    if (source.serviceId != battle::kServiceIdGame)
+    {
+        resp.set_code(4);
+        resp.set_message("source is not game");
+        spdlog::warn("Rejected BattleRejoinReq from service_id={} instance_id={}",
+                     source.serviceId, source.instanceId);
+        return battle::makeSerializedMessage(resp);
+    }
+
     PB::BattleInternal::BattleRejoinReq req;
     if (!battle::parsePayload(req, frame.payload))
     {

@@ -175,6 +175,7 @@ mod tests {
                 client_listen: "127.0.0.1:0".to_string(),
                 internal_listen: "127.0.0.1:0".to_string(),
                 client_auth_timeout_secs: 30,
+                auth_token: "test-token".to_string(),
             },
             route: vec![],
         })

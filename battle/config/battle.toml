@@ -13,3 +13,4 @@ content_root = "../../AxmolFighter-Client/Content"
 # 不重连：与 gateway 断开或 game 下线时进程退出，由外部守护进程重启。
 host = "127.0.0.1"
 port = 17100
+auth_token = "axmol-dev-internal-token"

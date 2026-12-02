@@ -9,8 +9,10 @@
 #include "battle/IBattleSender.h"
 
 #include "mugen/sim/World.h"
+#include "mugen/sim/BattleBootstrap.h"
 #include "mugen/sim/input/InputSampler.h"
 #include "mugen/sim/net/LockstepAuthority.h"
+#include "mugen/sim/net/NetBattleSync.h"
 #include "mugen/sim/net/NetCodec.h"
 #include "mugen/sim/view/WorldView.h"
 
@@ -729,6 +731,157 @@ void testResyncCooldown()
     expect(countTo(sender.snapshotTo, 1001) == 2, "resync allowed again after cooldown");
 }
 
+// 同一冗余窗口含过期按下和较新的松开；只发送客户端真实保留的最近六帧，不人工重提旧帧。
+void testMixedAgeRedundantInputBatch()
+{
+    using namespace mugen::sim;
+    using namespace mugen::sim::net;
+    FakeSender sender;
+    auto room = battle::BattleRoom::create(sender, makeDuelConfig(63));
+    room->markReady(1001);
+    room->markReady(1002);
+    room->tick(0.016f);
+    while (room->authority().currentFrame() < 20)
+        room->tick(0.033f);
+    expect(room->authority().currentFrame() == 20, "mixed-age batch arrives at authority frame 20");
+    WorldSetup setup;
+    expect(decodeWorldSetup(sender.starts[0].setup(), setup), "decode mixed-age client setup");
+    World world;
+    expect(!bootstrapBattle(world, setup).empty(), "bootstrap redundant-input client");
+    NetBattleSync sync(0, 2, {});
+    sync.start(std::move(world), 1000, 1000);
+    InputSampler sampler;
+    auto sample = [&](uint64_t frame) {
+        if (frame == 7 || frame == 13)
+            sampler.setKey(InputKey::Attack, true);
+        if (frame == 10 || frame == 16)
+            sampler.setKey(InputKey::Attack, false);
+        sync.submitLocalInput(frame, sampler.sample(0));
+    };
+    auto resend = [&] {
+        std::vector<std::pair<uint64_t, PlayerInput>> pending;
+        sync.collectPendingInputs(pending);
+        PB::Battle::BattleInputPush push;
+        push.set_battle_id(63);
+        for (const auto& [frame, input] : pending)
+        {
+            auto* encoded = push.add_inputs();
+            encoded->set_frame(static_cast<std::uint32_t>(frame));
+            encoded->set_input(encodePlayerInput(input));
+        }
+        room->submitInput(1001, push);
+        return pending;
+    };
+    for (uint64_t frame = 1; frame <= 12; ++frame)
+        sample(frame);
+    const auto firstBatch = resend();
+    expect(firstBatch.size() == 6 && firstBatch.front().first == 7 && firstBatch.back().first == 12,
+           "real resend ring contains source frames 7 through 12");
+    expect(!room->authority().needsInput(0, 12), "entire mixed-age batch accepted before any authority advance");
+    room->tick(0.034f);
+    expect(room->authority().inputStats(0).lateInputs == 6, "all six first arrivals counted exactly once");
+    expect(room->authority().inputStats(0).droppedInputs == 2, "stale press and unreplayable release drop only edges");
+    for (uint64_t frame = 13; frame <= 24; ++frame)
+    {
+        sample(frame);
+        const auto pending = resend();
+        expect(pending.size() == 6 && pending.front().first == frame - 5,
+               "old mixed-age sources leave the bounded resend ring");
+        expect(!room->authority().needsInput(0, frame), "later source frame accepted without retrying its predecessor");
+        room->tick(0.034f);
+    }
+    const auto& worldState = room->authority().world();
+    const auto hero = worldState.ecs().singleton<PlayerSlots>().entities.at(0);
+    expect(worldState.ecs().get<PlayerInputStateComponent>(hero).held == InputKey::None,
+           "client release baseline stays live after original sources leave resend history");
+}
+
+// 对账重同步也会丢弃本地待发输入：服务端已收的未来帧不能继续占用帧号或施加旧边沿。
+void testDesyncResyncRebasesAcceptedFutureInputs()
+{
+    using namespace mugen::sim;
+    using namespace mugen::sim::net;
+    FakeSender sender;
+    auto room = battle::BattleRoom::create(sender, makeDuelConfig(64));
+    room->markReady(1001);
+    room->markReady(1002);
+    room->tick(0.016f);
+    tickFor(*room, 0.2f);
+    const auto snapshotFrame = room->authority().currentFrame();
+    WorldSetup setup;
+    expect(decodeWorldSetup(sender.starts[0].setup(), setup), "decode desync client setup");
+    World world;
+    expect(!bootstrapBattle(world, setup).empty(), "bootstrap desync client");
+    NetBattleSync sync(0, 2, {});
+    sync.start(std::move(world), 1000, 1000);
+    InputSampler sampler;
+    sampler.setKey(InputKey::Attack, true);
+    PB::Battle::BattleInputPush future;
+    future.set_battle_id(64);
+    for (uint64_t frame = snapshotFrame + 1; frame <= snapshotFrame + 10; ++frame)
+    {
+        if (frame == snapshotFrame + 10)
+            sampler.setDirectionKey(DirectionKey::Right, true);
+        const auto input = sampler.sample(0);
+        sync.submitLocalInput(frame, input);
+        auto* encoded = future.add_inputs();
+        encoded->set_frame(static_cast<std::uint32_t>(frame));
+        encoded->set_input(encodePlayerInput(input));
+    }
+    room->submitInput(1001, future);
+    expect(!room->authority().needsInput(0, snapshotFrame + 10), "authority already accepted beyond snapshot frame");
+    auto peerInput = makeRunInput(*room, 64, 1, static_cast<std::uint32_t>(snapshotFrame + 10));
+    room->submitInput(1002, peerInput);
+    PB::Battle::BattleResyncReq req;
+    req.set_battle_id(64);
+    room->handleResync(1001, req);
+    expect(sender.snapshots.size() == 1 && sender.snapshots.back().frame() == snapshotFrame,
+           "desync sends current snapshot without reconnecting");
+    expect(room->authority().needsInput(0, snapshotFrame + 1), "snapshot reopens next source frame");
+    expect(!room->authority().needsInput(1, snapshotFrame + 10), "snapshot leaves peer submission chain intact");
+    mugen::ByteBuffer snapshot;
+    for (const char byte : sender.snapshots.back().world())
+        snapshot.writeByte(static_cast<std::uint8_t>(byte));
+    snapshot.writeFinish();
+    expect(sync.resync(snapshotFrame, snapshot, sampler), "client resync resets sampler to snapshot held state");
+    std::vector<std::pair<uint64_t, PlayerInput>> pending;
+    sync.collectPendingInputs(pending);
+    expect(pending.empty(), "client discards all pre-snapshot pending input");
+    sampler.setDirectionKey(DirectionKey::Right, false);
+    for (uint64_t frame = snapshotFrame + 1; frame <= snapshotFrame + 12; ++frame)
+    {
+        if (frame == snapshotFrame + 2)
+            sampler.setKey(InputKey::Attack, false);
+        const auto input = sampler.sample(0);
+        if (frame == snapshotFrame + 1)
+            expect(input.pressed == InputKey::Attack, "still-held physical key presses against snapshot baseline");
+        sync.submitLocalInput(frame, input);
+        PB::Battle::BattleInputPush push;
+        push.set_battle_id(64);
+        auto* encoded = push.add_inputs();
+        encoded->set_frame(static_cast<std::uint32_t>(frame));
+        encoded->set_input(encodePlayerInput(input));
+        room->submitInput(1001, push);
+        expect(!room->authority().needsInput(0, frame), "resampled input accepted below former future watermark");
+        while (room->authority().currentFrame() < frame)
+            room->tick(0.033f);
+        for (const auto& confirmed : sender.frames.back().frames())
+        {
+            FrameInput decoded;
+            expect(decodeFrameInput(confirmed.input(), decoded), "decode post-resync authority frame");
+            for (const auto& player : decoded.players)
+                sync.confirmInput(decoded.frame, player.slot, player);
+        }
+        expect(sync.session().advanceTo(frame), "client advances after desync resync");
+        expect(sync.session().hash() == room->authority().world().hash(), "post-resync client hash matches authority");
+    }
+    const auto& current = room->authority().world();
+    const auto hero = current.ecs().singleton<PlayerSlots>().entities.at(0);
+    expect(current.ecs().get<PlayerInputStateComponent>(hero).held == InputKey::None &&
+               current.ecs().get<PlayerInputStateComponent>(hero).direction == InputDirection::Neutral,
+           "pre-snapshot future held keys and direction never return");
+}
+
 // 权威哈希只保留最近窗口；不可信的客户端哈希对账只查已记录哈希。
 void testHashWindowBounded()
 {
@@ -795,6 +948,8 @@ void runBattleRoomTests()
     testManagerRejectsDuplicateBattle();
     testManagerCapacityAndSessionChecks();
     testResyncCooldown();
+    testMixedAgeRedundantInputBatch();
+    testDesyncResyncRebasesAcceptedFutureInputs();
     testHashWindowBounded();
     testFinalFramesSentBeforeEnd();
 }

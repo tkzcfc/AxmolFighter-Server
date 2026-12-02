@@ -45,6 +45,9 @@ pub struct GatewaySection {
     /// 断线重连间隔（秒）。
     #[serde(default = "default_reconnect_interval")]
     pub reconnect_interval: u64,
+    /// Shared secret sent as ServerRegReq.auth_token.
+    #[serde(default = "default_auth_token")]
+    pub auth_token: String,
 }
 
 fn default_gateway_addr() -> String {
@@ -53,6 +56,10 @@ fn default_gateway_addr() -> String {
 
 fn default_reconnect_interval() -> u64 {
     3
+}
+
+fn default_auth_token() -> String {
+    "axmol-dev-internal-token".to_string()
 }
 
 /// 城镇同步（移动校验 / 广播 / AOI）配置。
@@ -108,6 +115,7 @@ impl Default for GatewaySection {
         Self {
             addr: default_gateway_addr(),
             reconnect_interval: default_reconnect_interval(),
+            auth_token: default_auth_token(),
         }
     }
 }

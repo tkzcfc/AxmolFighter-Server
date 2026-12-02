@@ -36,6 +36,7 @@ PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORIT
 PROTOBUF_CONSTEXPR ServerRegReq::ServerRegReq(
     ::_pbi::ConstantInitialized): _impl_{
     /*decltype(_impl_.load_message_)*/{&::_pbi::fixed_address_empty_string, ::_pbi::ConstantInitialized{}}
+  , /*decltype(_impl_.auth_token_)*/{&::_pbi::fixed_address_empty_string, ::_pbi::ConstantInitialized{}}
   , /*decltype(_impl_.service_id_)*/0u
   , /*decltype(_impl_.instance_id_)*/0u
   , /*decltype(_impl_.load_score_)*/0u
@@ -1428,6 +1429,7 @@ ServerRegReq::ServerRegReq(const ServerRegReq& from)
   ServerRegReq* const _this = this; (void)_this;
   new (&_impl_) Impl_{
       decltype(_impl_.load_message_){}
+    , decltype(_impl_.auth_token_){}
     , decltype(_impl_.service_id_){}
     , decltype(_impl_.instance_id_){}
     , decltype(_impl_.load_score_){}
@@ -1443,6 +1445,14 @@ ServerRegReq::ServerRegReq(const ServerRegReq& from)
     _this->_impl_.load_message_.Set(from._internal_load_message(), 
       _this->GetArenaForAllocation());
   }
+  _impl_.auth_token_.InitDefault();
+  #ifdef PROTOBUF_FORCE_COPY_DEFAULT_STRING
+    _impl_.auth_token_.Set("", GetArenaForAllocation());
+  #endif // PROTOBUF_FORCE_COPY_DEFAULT_STRING
+  if (!from._internal_auth_token().empty()) {
+    _this->_impl_.auth_token_.Set(from._internal_auth_token(), 
+      _this->GetArenaForAllocation());
+  }
   ::memcpy(&_impl_.service_id_, &from._impl_.service_id_,
     static_cast<size_t>(reinterpret_cast<char*>(&_impl_.accepting_bindings_) -
     reinterpret_cast<char*>(&_impl_.service_id_)) + sizeof(_impl_.accepting_bindings_));
@@ -1455,6 +1465,7 @@ inline void ServerRegReq::SharedCtor(
   (void)is_message_owned;
   new (&_impl_) Impl_{
       decltype(_impl_.load_message_){}
+    , decltype(_impl_.auth_token_){}
     , decltype(_impl_.service_id_){0u}
     , decltype(_impl_.instance_id_){0u}
     , decltype(_impl_.load_score_){0u}
@@ -1464,6 +1475,10 @@ inline void ServerRegReq::SharedCtor(
   _impl_.load_message_.InitDefault();
   #ifdef PROTOBUF_FORCE_COPY_DEFAULT_STRING
     _impl_.load_message_.Set("", GetArenaForAllocation());
+  #endif // PROTOBUF_FORCE_COPY_DEFAULT_STRING
+  _impl_.auth_token_.InitDefault();
+  #ifdef PROTOBUF_FORCE_COPY_DEFAULT_STRING
+    _impl_.auth_token_.Set("", GetArenaForAllocation());
   #endif // PROTOBUF_FORCE_COPY_DEFAULT_STRING
 }
 
@@ -1479,6 +1494,7 @@ ServerRegReq::~ServerRegReq() {
 inline void ServerRegReq::SharedDtor() {
   GOOGLE_DCHECK(GetArenaForAllocation() == nullptr);
   _impl_.load_message_.Destroy();
+  _impl_.auth_token_.Destroy();
 }
 
 void ServerRegReq::SetCachedSize(int size) const {
@@ -1492,6 +1508,7 @@ void ServerRegReq::Clear() {
   (void) cached_has_bits;
 
   _impl_.load_message_.ClearToEmpty();
+  _impl_.auth_token_.ClearToEmpty();
   ::memset(&_impl_.service_id_, 0, static_cast<size_t>(
       reinterpret_cast<char*>(&_impl_.accepting_bindings_) -
       reinterpret_cast<char*>(&_impl_.service_id_)) + sizeof(_impl_.accepting_bindings_));
@@ -1540,6 +1557,16 @@ const char* ServerRegReq::_InternalParse(const char* ptr, ::_pbi::ParseContext* 
       case 5:
         if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 42)) {
           auto str = _internal_mutable_load_message();
+          ptr = ::_pbi::InlineGreedyStringParser(str, ptr, ctx);
+          CHK_(ptr);
+          CHK_(::_pbi::VerifyUTF8(str, nullptr));
+        } else
+          goto handle_unusual;
+        continue;
+      // string auth_token = 6;
+      case 6:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 50)) {
+          auto str = _internal_mutable_auth_token();
           ptr = ::_pbi::InlineGreedyStringParser(str, ptr, ctx);
           CHK_(ptr);
           CHK_(::_pbi::VerifyUTF8(str, nullptr));
@@ -1609,6 +1636,16 @@ uint8_t* ServerRegReq::_InternalSerialize(
         5, this->_internal_load_message(), target);
   }
 
+  // string auth_token = 6;
+  if (!this->_internal_auth_token().empty()) {
+    ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::VerifyUtf8String(
+      this->_internal_auth_token().data(), static_cast<int>(this->_internal_auth_token().length()),
+      ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::SERIALIZE,
+      "PB.GatewayInternal.ServerRegReq.auth_token");
+    target = stream->WriteStringMaybeAliased(
+        6, this->_internal_auth_token(), target);
+  }
+
   if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
     target = stream->WriteRaw(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).data(),
         static_cast<int>(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size()), target);
@@ -1630,6 +1667,13 @@ size_t ServerRegReq::ByteSizeLong() const {
     total_size += 1 +
       ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::StringSize(
         this->_internal_load_message());
+  }
+
+  // string auth_token = 6;
+  if (!this->_internal_auth_token().empty()) {
+    total_size += 1 +
+      ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::StringSize(
+        this->_internal_auth_token());
   }
 
   // uint32 service_id = 1;
@@ -1676,6 +1720,9 @@ void ServerRegReq::MergeFrom(const ServerRegReq& from) {
   if (!from._internal_load_message().empty()) {
     _this->_internal_set_load_message(from._internal_load_message());
   }
+  if (!from._internal_auth_token().empty()) {
+    _this->_internal_set_auth_token(from._internal_auth_token());
+  }
   if (from._internal_service_id() != 0) {
     _this->_internal_set_service_id(from._internal_service_id());
   }
@@ -1710,6 +1757,10 @@ void ServerRegReq::InternalSwap(ServerRegReq* other) {
   ::PROTOBUF_NAMESPACE_ID::internal::ArenaStringPtr::InternalSwap(
       &_impl_.load_message_, lhs_arena,
       &other->_impl_.load_message_, rhs_arena
+  );
+  ::PROTOBUF_NAMESPACE_ID::internal::ArenaStringPtr::InternalSwap(
+      &_impl_.auth_token_, lhs_arena,
+      &other->_impl_.auth_token_, rhs_arena
   );
   ::PROTOBUF_NAMESPACE_ID::internal::memswap<
       PROTOBUF_FIELD_OFFSET(ServerRegReq, _impl_.accepting_bindings_)

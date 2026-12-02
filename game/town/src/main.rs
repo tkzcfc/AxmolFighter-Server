@@ -57,6 +57,7 @@ async fn main() -> anyhow::Result<()> {
             instance_id,
             gateway_addr,
             reconnect_interval,
+            auth_token: config.gateway.auth_token.clone(),
         },
         move |session, shutdown| {
             Arc::new(TownDelegate::new(session, shutdown, instance_id, sync, tables))

@@ -18,6 +18,8 @@ pub struct GatewaySection {
     pub internal_listen: String,
     #[serde(default = "default_client_auth_timeout_secs")]
     pub client_auth_timeout_secs: u64,
+    /// Shared secret compared against ServerRegReq.auth_token.
+    pub auth_token: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -37,6 +39,9 @@ impl GatewayConfig {
     }
 
     fn validate(&self) -> anyhow::Result<()> {
+        if self.gateway.auth_token.is_empty() {
+            anyhow::bail!("gateway.auth_token must not be empty");
+        }
         for entry in &self.route {
             if entry.range[0] > entry.range[1] {
                 anyhow::bail!(

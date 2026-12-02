@@ -1,8 +1,9 @@
-use argon2::Argon2;
 use argon2::password_hash::rand_core::OsRng;
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
+use argon2::{Algorithm, Argon2, Params, Version};
 use protocol::game::*;
 use protocol::types::*;
+use tokio::sync::Semaphore;
 use tracing::{info, warn};
 
 use crate::player::PlayerSessionDelegate;
@@ -14,10 +15,24 @@ const MAX_NICKNAME_BYTES: usize = 64;
 /// 密码字节上限：argon2 的耗时随输入增长，限制长度防止超长密码拖垮服务。
 const MAX_PASSWORD_BYTES: usize = 128;
 
+/// Argon2id v19: 19 MiB memory, 2 iterations, 1 lane.
+const ARGON2_M_KIB: u32 = 19_456;
+const ARGON2_T_COST: u32 = 2;
+const ARGON2_P_COST: u32 = 1;
+
+const LOGIN_INVALID_CREDENTIALS: &str = "invalid account or password";
+const INTERNAL_ERROR: &str = "internal server error";
+
+fn password_hasher() -> Argon2<'static> {
+    let params = Params::new(ARGON2_M_KIB, ARGON2_T_COST, ARGON2_P_COST, None)
+        .expect("argon2 params are valid");
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
+}
+
 /// 生成 argon2 PHC 字符串（含随机盐）。CPU 密集，调用方放到阻塞线程池执行。
 fn hash_password(password: &str) -> Result<String, argon2::password_hash::Error> {
     let salt = SaltString::generate(&mut OsRng);
-    Ok(Argon2::default()
+    Ok(password_hasher()
         .hash_password(password.as_bytes(), &salt)?
         .to_string())
 }
@@ -25,11 +40,26 @@ fn hash_password(password: &str) -> Result<String, argon2::password_hash::Error>
 /// 校验密码。`Err` 表示库里保存的哈希本身不合法（数据损坏），与“密码错误”区分开。
 fn verify_password(password: &str, stored_hash: &str) -> Result<bool, argon2::password_hash::Error> {
     let parsed = PasswordHash::new(stored_hash)?;
-    match Argon2::default().verify_password(password.as_bytes(), &parsed) {
+    match password_hasher().verify_password(password.as_bytes(), &parsed) {
         Ok(()) => Ok(true),
         Err(argon2::password_hash::Error::Password) => Ok(false),
         Err(e) => Err(e),
     }
+}
+
+/// Dummy PHC hash used when the account is missing, so login timing matches a real verify.
+pub(crate) fn generate_dummy_password_hash() -> String {
+    hash_password("timing-dummy")
+        .expect("dummy argon2 hash can be generated at startup")
+}
+
+/// Concurrent argon2 hashing cap: twice the available CPU count.
+pub(crate) fn argon2_semaphore() -> Semaphore {
+    let permits = std::thread::available_parallelism()
+        .map(|n| n.get().saturating_mul(2))
+        .unwrap_or(2)
+        .max(1);
+    Semaphore::new(permits)
 }
 
 fn validate_credentials(account: &str, password: &str) -> Result<(), &'static str> {
@@ -62,6 +92,20 @@ fn register_error(code: i32, message: &str) -> RegisterResp {
 }
 
 impl PlayerSessionDelegate {
+    async fn run_password_work<T, F>(&self, work: F) -> Result<T, tokio::task::JoinError>
+    where
+        T: Send + 'static,
+        F: FnOnce() -> T + Send + 'static,
+    {
+        let _permit = self
+            .shared
+            .argon2_limiter
+            .acquire()
+            .await
+            .expect("argon2 semaphore is never closed");
+        tokio::task::spawn_blocking(work).await
+    }
+
     pub(crate) async fn handle_login(&self, req: LoginReq) -> LoginResp {
         info!(
             "login request from session={}: account={}",
@@ -81,26 +125,34 @@ impl PlayerSessionDelegate {
 
         let (player_id, stored_hash, nickname) = match login_result {
             Ok(Some(row)) => row,
-            Ok(None) => return login_error(2, "账号不存在"),
+            Ok(None) => {
+                let password = req.password.clone();
+                let dummy_hash = self.shared.dummy_password_hash.clone();
+                let _ = self
+                    .run_password_work(move || verify_password(&password, &dummy_hash))
+                    .await;
+                return login_error(1, LOGIN_INVALID_CREDENTIALS);
+            }
             Err(e) => {
                 warn!("database error during login: {}", e);
-                return login_error(-1, "服务器内部错误");
+                return login_error(-1, INTERNAL_ERROR);
             }
         };
 
         let password = req.password.clone();
-        let verified =
-            tokio::task::spawn_blocking(move || verify_password(&password, &stored_hash)).await;
+        let verified = self
+            .run_password_work(move || verify_password(&password, &stored_hash))
+            .await;
         match verified {
             Ok(Ok(true)) => {}
-            Ok(Ok(false)) => return login_error(1, "密码错误"),
+            Ok(Ok(false)) => return login_error(1, LOGIN_INVALID_CREDENTIALS),
             Ok(Err(e)) => {
                 warn!("stored password hash of account {} is invalid: {}", player_id, e);
-                return login_error(-1, "服务器内部错误");
+                return login_error(-1, INTERNAL_ERROR);
             }
             Err(e) => {
                 warn!("password verification task failed: {}", e);
-                return login_error(-1, "服务器内部错误");
+                return login_error(-1, INTERNAL_ERROR);
             }
         }
 
@@ -108,7 +160,7 @@ impl PlayerSessionDelegate {
             Ok(v) => v,
             Err(e) => {
                 warn!("query max_character_count failed during login: {}", e);
-                return login_error(-1, "服务器内部错误");
+                return login_error(-1, INTERNAL_ERROR);
             }
         };
 
@@ -146,16 +198,15 @@ impl PlayerSessionDelegate {
         }
 
         let password = req.password.clone();
-        let password_hash = match tokio::task::spawn_blocking(move || hash_password(&password)).await
-        {
+        let password_hash = match self.run_password_work(move || hash_password(&password)).await {
             Ok(Ok(hash)) => hash,
             Ok(Err(e)) => {
                 warn!("password hashing failed: {}", e);
-                return register_error(-1, "服务器内部错误");
+                return register_error(-1, INTERNAL_ERROR);
             }
             Err(e) => {
                 warn!("password hashing task failed: {}", e);
-                return register_error(-1, "服务器内部错误");
+                return register_error(-1, INTERNAL_ERROR);
             }
         };
 
@@ -177,10 +228,10 @@ impl PlayerSessionDelegate {
                 if let Some(db_err) = e.as_database_error()
                     && db_err.is_unique_violation()
                 {
-                    return register_error(1, "账号已存在");
+                    return register_error(1, "account already exists");
                 }
                 warn!("database error during register: {}", e);
-                register_error(-1, "服务器内部错误")
+                register_error(-1, INTERNAL_ERROR)
             }
         }
     }
@@ -194,6 +245,7 @@ mod tests {
     fn password_hash_round_trip() {
         let hash = hash_password("secret").unwrap();
         assert_ne!(hash, "secret", "plaintext must never be stored");
+        assert!(hash.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"));
         assert!(verify_password("secret", &hash).unwrap());
         assert!(!verify_password("wrong", &hash).unwrap());
     }
@@ -210,5 +262,12 @@ mod tests {
         assert!(validate_credentials("a", "").is_err());
         assert!(validate_credentials("a", &"x".repeat(MAX_PASSWORD_BYTES + 1)).is_err());
         assert!(validate_credentials(&"a".repeat(MAX_ACCOUNT_BYTES + 1), "p").is_err());
+    }
+
+    #[test]
+    fn dummy_hash_is_valid_phc() {
+        let hash = generate_dummy_password_hash();
+        assert!(hash.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"));
+        assert!(PasswordHash::new(&hash).is_ok());
     }
 }

@@ -310,7 +310,7 @@ void BattleRoom::submitInput(std::uint32_t sessionId, const PB::Battle::BattleIn
 
     for (const auto& frame : push.inputs())
     {
-        // 客户端每次都冗余重发最近若干帧输入，已收到过的帧（以及超前过多、落出回溯窗口的帧）解码前直接跳过。
+        // 冗余重发、倒序和过度超前的帧在解码前跳过；过旧但递增的帧仍用于接续客户端电平链。
         if (!m_authority->needsInput(static_cast<uint32_t>(slot->slot), frame.frame()))
             continue;
         mugen::sim::PlayerInput input;
@@ -370,6 +370,8 @@ void BattleRoom::handleResync(std::uint32_t sessionId, const PB::Battle::BattleR
 
 void BattleRoom::sendWorldSnapshot(std::uint32_t sessionId)
 {
+    const auto* slot = findSlot(sessionId);
+    m_authority->rebaseSlot(static_cast<std::uint32_t>(slot->slot));
     std::string world;
     m_authority->serializeWorld(world);
 

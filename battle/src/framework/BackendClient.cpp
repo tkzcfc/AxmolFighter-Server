@@ -290,6 +290,7 @@ void BackendClient::sendRegisterReq()
     req.set_load_score(m_config.initialLoadScore > 100 ? 100 : m_config.initialLoadScore);
     req.set_accepting_bindings(m_config.initialAcceptingBindings);
     req.set_load_message(m_config.initialLoadMessage);
+    req.set_auth_token(m_config.authToken);
 
     std::string payload;
     if (!req.SerializeToString(&payload))

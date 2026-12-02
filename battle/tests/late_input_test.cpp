@@ -136,8 +136,8 @@ void invalidSteps(const WorldSetup& config)
     expect(authority.needsInput(0, 1), "invalid input does not consume the source frame");
     for (int i = 0; i < 20; ++i)
         authority.step();
-    expect(!authority.submitInput(0, 20 - kMaxLateCarryFrames, tap(InputDirection::Down, InputKey::Attack)),
-           "twelve-frame late edges are dropped");
+    expect(authority.submitInput(0, 20 - kMaxLateCarryFrames, tap(InputDirection::Down, InputKey::Attack)),
+           "twelve-frame late input is accepted as state only");
     const auto frame = authority.step();
     expect(frame.players[0].lateSteps.empty() && frame.players[0].pressed == InputKey::None,
            "stale input carries state without steps or edges");

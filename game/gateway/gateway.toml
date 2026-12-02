@@ -2,6 +2,8 @@
 client_listen = "0.0.0.0:17000"
 # 内部端口只给同机后端服务连接，默认不对外暴露；跨机部署时显式改成内网地址。
 internal_listen = "127.0.0.1:17100"
+# Shared secret for ServerRegReq.auth_token. Reaching 17100 is not enough to register.
+auth_token = "axmol-dev-internal-token"
 
 # 游戏服 id为 0，协议范围 1-19999
 [[route]]

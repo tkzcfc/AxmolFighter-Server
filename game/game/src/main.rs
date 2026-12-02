@@ -65,6 +65,7 @@ async fn main() -> anyhow::Result<()> {
             instance_id: config.server.instance_id,
             gateway_addr: config.gateway.addr.clone(),
             reconnect_interval: Duration::from_secs(config.gateway.reconnect_interval),
+            auth_token: config.gateway.auth_token.clone(),
         },
         move |session, _shutdown| GameShared::new(pool, tables, session),
     );

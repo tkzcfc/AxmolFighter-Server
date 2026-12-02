@@ -25,6 +25,7 @@ pub struct GatewayClient {
     service_id: u32,
     instance_id: u32,
     reconnect_interval: Duration,
+    auth_token: String,
     shutdown: CancellationToken,
 }
 
@@ -34,6 +35,7 @@ impl GatewayClient {
         service_id: u32,
         instance_id: u32,
         reconnect_interval: Duration,
+        auth_token: String,
         shutdown: CancellationToken,
     ) -> Self {
         Self {
@@ -41,6 +43,7 @@ impl GatewayClient {
             service_id,
             instance_id,
             reconnect_interval,
+            auth_token,
             shutdown,
         }
     }
@@ -170,6 +173,7 @@ impl GatewayClient {
             load_score: 0,
             accepting_bindings: true,
             load_message: String::new(),
+            auth_token: self.auth_token.clone(),
         });
         let (reg_msg_id, reg_payload) = encode_message(&reg_msg)
             .ok_or_else(|| anyhow::anyhow!("failed to encode register message"))?;

@@ -1,4 +1,6 @@
 mod account;
+
+pub(crate) use account::{argon2_semaphore, generate_dummy_password_hash};
 mod battle;
 mod character;
 mod fashion_defaults;

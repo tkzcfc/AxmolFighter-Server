@@ -28,6 +28,8 @@ message ServerRegReq {
     bool accepting_bindings = 4;
     // 负载或健康状态说明。
     string load_message = 5;
+    // 与 gateway 配置一致的内部注册共享密钥。
+    string auth_token = 6;
 }
 
 // 网关返回服务注册结果。
@@ -35,7 +37,7 @@ message ServerRegResp {
     enum MsgId { None = 0; Id = 101; }
 
     // 注册结果：0 成功；1 同一连接更换注册身份；2 服务实例已被其他连接注册；
-    // 3 service_id 超出网关支持的 u8 范围（0–255）。
+    // 3 service_id 超出网关支持的 u8 范围（0–255）；4 auth_token 不匹配。
     uint32 code = 1;
     // 网关当前已知的其他服务实例。
     repeated ServiceEndpoint servers = 2;

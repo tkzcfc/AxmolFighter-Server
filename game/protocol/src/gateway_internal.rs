@@ -31,6 +31,9 @@ pub struct ServerRegReq {
     /// 负载或健康状态说明。
     #[prost(string, tag = "5")]
     pub load_message: ::prost::alloc::string::String,
+    /// 与 gateway 配置一致的内部注册共享密钥。
+    #[prost(string, tag = "6")]
+    pub auth_token: ::prost::alloc::string::String,
 }
 /// Nested message and enum types in `ServerRegReq`.
 pub mod server_reg_req {
@@ -81,7 +84,7 @@ pub mod server_reg_req {
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ServerRegResp {
     /// 注册结果：0 成功；1 同一连接更换注册身份；2 服务实例已被其他连接注册；
-    /// 3 service_id 超出网关支持的 u8 范围（0–255）。
+    /// 3 service_id 超出网关支持的 u8 范围（0–255）；4 auth_token 不匹配。
     #[prost(uint32, tag = "1")]
     pub code: u32,
     /// 网关当前已知的其他服务实例。

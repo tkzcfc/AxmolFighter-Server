@@ -17,6 +17,7 @@ struct BattleServerConfig
     std::uint32_t instanceId = 1;
     std::string gatewayHost = "127.0.0.1";
     int gatewayPort = 17100;
+    std::string authToken;
     int tickRate = 30;
     std::uint32_t maxBattles = 100;
     std::uint32_t maxSessions = 200;
@@ -71,8 +72,8 @@ public:
     void sendResult(const PB::BattleInternal::BattleResultReq& req) override;
 
 private:
-    battle::SerializedMessagePtr onBattleCreate(const battle::BackendFrame& frame);
-    battle::SerializedMessagePtr onBattleRejoin(const battle::BackendFrame& frame);
+    battle::SerializedMessagePtr onBattleCreate(battle::ServerSource source, const battle::BackendFrame& frame);
+    battle::SerializedMessagePtr onBattleRejoin(battle::ServerSource source, const battle::BackendFrame& frame);
     battle::SerializedMessagePtr onBattleCancel(battle::ServerSource source, const battle::BackendFrame& frame);
     battle::SerializedMessagePtr makeBattleCreateResp(std::int32_t code,
                                                       const std::string& message,

@@ -77,6 +77,8 @@ BattleServerConfig loadBattleServerConfig(const std::string& path)
                 config.gatewayHost = stripQuotes(value);
             else if (key == "port")
                 config.gatewayPort = std::stoi(value);
+            else if (key == "auth_token")
+                config.authToken = stripQuotes(value);
         }
     }
 

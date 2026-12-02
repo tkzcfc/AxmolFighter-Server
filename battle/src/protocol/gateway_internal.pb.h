@@ -728,6 +728,7 @@ class ServerRegReq final :
 
   enum : int {
     kLoadMessageFieldNumber = 5,
+    kAuthTokenFieldNumber = 6,
     kServiceIdFieldNumber = 1,
     kInstanceIdFieldNumber = 2,
     kLoadScoreFieldNumber = 3,
@@ -745,6 +746,20 @@ class ServerRegReq final :
   const std::string& _internal_load_message() const;
   inline PROTOBUF_ALWAYS_INLINE void _internal_set_load_message(const std::string& value);
   std::string* _internal_mutable_load_message();
+  public:
+
+  // string auth_token = 6;
+  void clear_auth_token();
+  const std::string& auth_token() const;
+  template <typename ArgT0 = const std::string&, typename... ArgT>
+  void set_auth_token(ArgT0&& arg0, ArgT... args);
+  std::string* mutable_auth_token();
+  PROTOBUF_NODISCARD std::string* release_auth_token();
+  void set_allocated_auth_token(std::string* auth_token);
+  private:
+  const std::string& _internal_auth_token() const;
+  inline PROTOBUF_ALWAYS_INLINE void _internal_set_auth_token(const std::string& value);
+  std::string* _internal_mutable_auth_token();
   public:
 
   // uint32 service_id = 1;
@@ -792,6 +807,7 @@ class ServerRegReq final :
   typedef void DestructorSkippable_;
   struct Impl_ {
     ::PROTOBUF_NAMESPACE_ID::internal::ArenaStringPtr load_message_;
+    ::PROTOBUF_NAMESPACE_ID::internal::ArenaStringPtr auth_token_;
     uint32_t service_id_;
     uint32_t instance_id_;
     uint32_t load_score_;
@@ -3573,6 +3589,56 @@ inline void ServerRegReq::set_allocated_load_message(std::string* load_message) 
   }
 #endif // PROTOBUF_FORCE_COPY_DEFAULT_STRING
   // @@protoc_insertion_point(field_set_allocated:PB.GatewayInternal.ServerRegReq.load_message)
+}
+
+// string auth_token = 6;
+inline void ServerRegReq::clear_auth_token() {
+  _impl_.auth_token_.ClearToEmpty();
+}
+inline const std::string& ServerRegReq::auth_token() const {
+  // @@protoc_insertion_point(field_get:PB.GatewayInternal.ServerRegReq.auth_token)
+  return _internal_auth_token();
+}
+template <typename ArgT0, typename... ArgT>
+inline PROTOBUF_ALWAYS_INLINE
+void ServerRegReq::set_auth_token(ArgT0&& arg0, ArgT... args) {
+ 
+ _impl_.auth_token_.Set(static_cast<ArgT0 &&>(arg0), args..., GetArenaForAllocation());
+  // @@protoc_insertion_point(field_set:PB.GatewayInternal.ServerRegReq.auth_token)
+}
+inline std::string* ServerRegReq::mutable_auth_token() {
+  std::string* _s = _internal_mutable_auth_token();
+  // @@protoc_insertion_point(field_mutable:PB.GatewayInternal.ServerRegReq.auth_token)
+  return _s;
+}
+inline const std::string& ServerRegReq::_internal_auth_token() const {
+  return _impl_.auth_token_.Get();
+}
+inline void ServerRegReq::_internal_set_auth_token(const std::string& value) {
+  
+  _impl_.auth_token_.Set(value, GetArenaForAllocation());
+}
+inline std::string* ServerRegReq::_internal_mutable_auth_token() {
+  
+  return _impl_.auth_token_.Mutable(GetArenaForAllocation());
+}
+inline std::string* ServerRegReq::release_auth_token() {
+  // @@protoc_insertion_point(field_release:PB.GatewayInternal.ServerRegReq.auth_token)
+  return _impl_.auth_token_.Release();
+}
+inline void ServerRegReq::set_allocated_auth_token(std::string* auth_token) {
+  if (auth_token != nullptr) {
+    
+  } else {
+    
+  }
+  _impl_.auth_token_.SetAllocated(auth_token, GetArenaForAllocation());
+#ifdef PROTOBUF_FORCE_COPY_DEFAULT_STRING
+  if (_impl_.auth_token_.IsDefault()) {
+    _impl_.auth_token_.Set("", GetArenaForAllocation());
+  }
+#endif // PROTOBUF_FORCE_COPY_DEFAULT_STRING
+  // @@protoc_insertion_point(field_set_allocated:PB.GatewayInternal.ServerRegReq.auth_token)
 }
 
 // -------------------------------------------------------------------

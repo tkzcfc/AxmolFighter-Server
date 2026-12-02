@@ -8,6 +8,7 @@ use protocol::battle_internal::BattleResultReq;
 use protocol::gateway_internal::{KickSessionReq, UnbindServiceReq};
 use protocol::message_map::MessageType;
 use sqlx::PgPool;
+use tokio::sync::Semaphore;
 use tracing::{debug, info, warn};
 
 use backend_framework::delegate::BackendDelegate;
@@ -17,7 +18,7 @@ use backend_framework::service_id::{SERVICE_ID_BATTLE, SERVICE_ID_TOWN};
 use backend_framework::session::BackendSession;
 use backend_framework::session_delegate::SessionDelegate;
 
-use crate::player::PlayerSessionDelegate;
+use crate::player::{argon2_semaphore, generate_dummy_password_hash, PlayerSessionDelegate};
 use crate::tables::GameTables;
 
 // 数据访问和业务辅助函数（battle id 序列、DB 查询、max_character_count 等）
@@ -102,6 +103,8 @@ pub struct GameShared {
     town_instance_sessions: Mutex<HashMap<u32, HashSet<u32>>>,
     pending_duels: Mutex<HashMap<u32, PendingDuel>>,
     selected_characters: Mutex<HashMap<u32, protocol::types::CharacterInfo>>,
+    pub dummy_password_hash: String,
+    pub argon2_limiter: Semaphore,
     self_weak: OnceLock<Weak<Self>>,
     random_seed_counter: AtomicU64,
 }
@@ -127,6 +130,8 @@ impl GameShared {
                 town_instance_sessions: Mutex::new(HashMap::new()),
                 pending_duels: Mutex::new(HashMap::new()),
                 selected_characters: Mutex::new(HashMap::new()),
+                dummy_password_hash: generate_dummy_password_hash(),
+                argon2_limiter: argon2_semaphore(),
                 self_weak: OnceLock::new(),
                 random_seed_counter: AtomicU64::new(seed_init.max(1)),
             };
