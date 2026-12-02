@@ -20,10 +20,12 @@ use tracing::{debug, info, warn};
 use base::net::{WriterMessage, session_delegate::SessionDelegate};
 
 use crate::bind_manager::BindRequester;
-use crate::codec::{encode_backend_frame, encode_client_frame, try_extract_backend_frame};
+use crate::codec::{
+    encode_backend_frame, encode_client_frame, response_serial, try_extract_backend_frame,
+};
 use crate::context::GatewayContext;
 use crate::frame_cmd::*;
-use crate::server_registry::RegisterResult;
+use crate::server_registry::{RegisterResult, service_id_from_wire};
 
 // 注册成功
 const SERVER_REG_OK: u32 = 0;
@@ -31,6 +33,18 @@ const SERVER_REG_OK: u32 = 0;
 const SERVER_REG_ERR_INSTANCE_ALREADY_REGISTERED: u32 = 1;
 // 注册失败,可能是服务配置重复了
 const SERVER_REG_ERR_SESSION_ALREADY_REGISTERED: u32 = 2;
+// 注册失败,service_id 超出网关支持的范围(u8)
+const SERVER_REG_ERR_INVALID_SERVICE_ID: u32 = 3;
+
+// 转发失败,目标 service_id 超出范围
+const FORWARD_ERR_INVALID_SERVICE_ID: u32 = 4;
+
+// 解绑失败,service_id 超出范围
+const UNBIND_ERR_INVALID_SERVICE_ID: u32 = 1;
+
+const SERVER_REG_REQ_MSG_ID: u16 = ::protocol::gateway_internal::server_reg_req::MsgId::Id as u16;
+const SERVER_PONG_RESP_MSG_ID: u16 =
+    ::protocol::gateway_internal::server_pong_resp::MsgId::Id as u16;
 
 // 心跳间隔时间
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
@@ -98,6 +112,12 @@ impl InternalDelegate {
         }
     }
 
+    fn close(&self) {
+        if let Some(tx) = &self.tx {
+            let _ = tx.send(WriterMessage::Close);
+        }
+    }
+
     fn service_visible_to_session(
         &self,
         session_id: u32,
@@ -156,9 +176,15 @@ impl InternalDelegate {
     }
 
     fn reply_control_error_if_request(&self, serial: i32, code: u32, message: &str) {
-        if serial == 0 {
+        let Some(response_serial) = response_serial(serial) else {
+            if serial != 0 {
+                warn!(
+                    "internal session {} sent non-request serial {}, ignoring error reply",
+                    self.session_id, serial
+                );
+            }
             return;
-        }
+        };
 
         let Some(tx) = &self.tx else {
             warn!(
@@ -168,7 +194,6 @@ impl InternalDelegate {
             return;
         };
 
-        let response_serial = if serial < 0 { -serial } else { serial };
         let resp = MessageType::GatewayClientGatewayErrorResp(GatewayErrorResp {
             code,
             message: message.to_string(),
@@ -299,6 +324,19 @@ impl SessionDelegate for InternalDelegate {
         let session_id = u32::from_be_bytes([frame[7], frame[8], frame[9], frame[10]]);
         let payload = frame.slice(11..);
 
+        // 未完成注册的连接只允许发注册请求和心跳回包；其余帧(尤其是发往客户端的业务帧)
+        // 一律视为非法连接直接断开，避免任何能连上内部端口的进程向客户端注入消息。
+        let pre_registration_allowed = cmd == BACKEND_CMD_CONTROL
+            && (msg_id == SERVER_REG_REQ_MSG_ID || msg_id == SERVER_PONG_RESP_MSG_ID);
+        if self.registered.is_none() && !pre_registration_allowed {
+            warn!(
+                "internal session {} sent cmd={} msg_id={} before registration, closing",
+                self.session_id, cmd, msg_id
+            );
+            self.close();
+            return Ok(());
+        }
+
         // 后端回客户端的业务包，网关只按 session 转回去。
         if cmd == BACKEND_CMD_BUSINESS {
             let client_data = encode_client_frame(CMD_BUSINESS, msg_id, serial, &payload);
@@ -347,13 +385,31 @@ impl InternalDelegate {
                     "received register request service_id={} instance_id={} from internal session {}",
                     req.service_id, req.instance_id, self.session_id
                 );
-                let service_id = req.service_id as u8;
                 let Some(tx) = self.tx.clone() else {
                     // 这种情况理论上不应该发生，因为注册请求来自连接的服务实例，而连接成功的前提是 writer 已经准备好。
                     warn!(
                         "register requested before writer is ready, internal session {}",
                         self.session_id
                     );
+                    return Ok(());
+                };
+
+                let Some(service_id) = service_id_from_wire(req.service_id) else {
+                    warn!(
+                        "rejected register with out-of-range service_id={} from internal session {}",
+                        req.service_id, self.session_id
+                    );
+                    let resp = ServerRegResp {
+                        code: SERVER_REG_ERR_INVALID_SERVICE_ID,
+                        servers: Vec::new(),
+                    };
+                    let data = self.encode_control_frame(
+                        MessageType::GatewayInternalServerRegResp(resp),
+                        serial,
+                        0,
+                    );
+                    let _ = tx.send(WriterMessage::Send(data, true));
+                    let _ = tx.send(WriterMessage::Close);
                     return Ok(());
                 };
 
@@ -561,30 +617,44 @@ impl InternalDelegate {
 
             MessageType::GatewayInternalUnbindServiceReq(req) => {
                 let session_id = req.session_id;
-                let service_id = req.service_id;
-                let instance_id = self.ctx.router.unbind_service(session_id, service_id as u8);
-                debug!(
-                    "unbound session {} from service_id={}",
-                    session_id, service_id
-                );
-                if let Some(instance_id) = instance_id {
-                    self.send_service_status_to_session(
-                        session_id,
-                        service_id as u8,
-                        instance_id,
-                        false,
-                    );
-                }
-                if serial < 0 {
+                let (code, message) = match service_id_from_wire(req.service_id) {
+                    Some(service_id) => {
+                        let instance_id = self.ctx.router.unbind_service(session_id, service_id);
+                        debug!(
+                            "unbound session {} from service_id={}",
+                            session_id, service_id
+                        );
+                        if let Some(instance_id) = instance_id {
+                            self.send_service_status_to_session(
+                                session_id,
+                                service_id,
+                                instance_id,
+                                false,
+                            );
+                        }
+                        (0, String::new())
+                    }
+                    None => {
+                        warn!(
+                            "rejected unbind with out-of-range service_id={} from internal session {}",
+                            req.service_id, self.session_id
+                        );
+                        (
+                            UNBIND_ERR_INVALID_SERVICE_ID,
+                            "invalid service id".to_string(),
+                        )
+                    }
+                };
+                if let Some(response_serial) = response_serial(serial) {
                     let resp = MessageType::GatewayInternalUnbindServiceResp(
                         protocol::gateway_internal::UnbindServiceResp {
                             session_id,
-                            service_id,
-                            code: 0,
-                            message: String::new(),
+                            service_id: req.service_id,
+                            code,
+                            message,
                         },
                     );
-                    let data = self.encode_control_frame(resp, -serial, 0);
+                    let data = self.encode_control_frame(resp, response_serial, 0);
                     if let Some(tx) = &self.tx {
                         let _ = tx.send(WriterMessage::Send(data, true));
                     }
@@ -595,14 +665,14 @@ impl InternalDelegate {
                 self.ctx.sessions.kick(req.session_id);
                 self.ctx.router.cleanup_session(req.session_id);
                 debug!("kicked session {}", req.session_id);
-                if serial < 0 {
+                if let Some(response_serial) = response_serial(serial) {
                     let resp = MessageType::GatewayInternalKickSessionRsp(
                         protocol::gateway_internal::KickSessionRsp {
                             session_id: req.session_id,
                             code: 0,
                         },
                     );
-                    let data = self.encode_control_frame(resp, -serial, 0);
+                    let data = self.encode_control_frame(resp, response_serial, 0);
                     if let Some(tx) = &self.tx {
                         let _ = tx.send(WriterMessage::Send(data, true));
                     }
@@ -635,7 +705,18 @@ impl InternalDelegate {
             return;
         };
 
-        let target_service_id = req.target_service_id as u8;
+        let Some(target_service_id) = service_id_from_wire(req.target_service_id) else {
+            warn!(
+                "rejected forward with out-of-range target service_id={} from internal session {}",
+                req.target_service_id, self.session_id
+            );
+            self.reply_control_error_if_request(
+                serial,
+                FORWARD_ERR_INVALID_SERVICE_ID,
+                "invalid target service id",
+            );
+            return;
+        };
         let selected = if req.target_instance_id >= 0 {
             let instance_id = req.target_instance_id as u32;
             self.ctx
@@ -738,6 +819,113 @@ mod tests {
 
         assert!(!heartbeat.timed_out(start + Duration::from_secs(14), HEARTBEAT_TIMEOUT));
         assert!(heartbeat.timed_out(start + Duration::from_secs(15), HEARTBEAT_TIMEOUT));
+    }
+
+    fn test_context() -> GatewayContext {
+        GatewayContext::new(GatewayConfig {
+            gateway: GatewaySection {
+                client_listen: "127.0.0.1:0".to_string(),
+                internal_listen: "127.0.0.1:0".to_string(),
+                client_auth_timeout_secs: 30,
+            },
+            route: vec![],
+        })
+    }
+
+    fn inbound_backend_frame(cmd: u8, msg_id: u16, serial: i32, session_id: u32) -> Bytes {
+        let mut buf = BytesMut::with_capacity(11);
+        buf.extend_from_slice(&[cmd]);
+        buf.extend_from_slice(&msg_id.to_be_bytes());
+        buf.extend_from_slice(&serial.to_be_bytes());
+        buf.extend_from_slice(&session_id.to_be_bytes());
+        buf.freeze()
+    }
+
+    #[tokio::test]
+    async fn unregistered_business_frame_is_dropped_and_closed() {
+        let ctx = test_context();
+        let (client_tx, mut client_rx) = mpsc::unbounded_channel();
+        ctx.sessions.add(42, client_tx);
+
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let mut delegate = InternalDelegate::new(ctx.clone());
+        delegate.session_id = 9001;
+        delegate.tx = Some(tx);
+
+        delegate
+            .on_recv_frame(inbound_backend_frame(BACKEND_CMD_BUSINESS, 200, 0, 42))
+            .await
+            .unwrap();
+
+        assert!(client_rx.try_recv().is_err());
+        assert!(matches!(rx.try_recv(), Ok(WriterMessage::Close)));
+    }
+
+    #[tokio::test]
+    async fn registered_business_frame_is_forwarded() {
+        let ctx = test_context();
+        let (client_tx, mut client_rx) = mpsc::unbounded_channel();
+        ctx.sessions.add(42, client_tx);
+
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let mut delegate = InternalDelegate::new(ctx.clone());
+        delegate.session_id = 9001;
+        delegate.tx = Some(tx);
+        delegate.registered = Some((0, 1));
+
+        delegate
+            .on_recv_frame(inbound_backend_frame(BACKEND_CMD_BUSINESS, 200, 3, 42))
+            .await
+            .unwrap();
+
+        assert!(matches!(
+            client_rx.try_recv(),
+            Ok(WriterMessage::Send(_, _))
+        ));
+    }
+
+    #[tokio::test]
+    async fn register_with_out_of_range_service_id_is_rejected() {
+        let ctx = test_context();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let mut delegate = InternalDelegate::new(ctx.clone());
+        delegate.session_id = 9001;
+        delegate.tx = Some(tx);
+
+        let (msg_id, payload) = encode_message(&MessageType::GatewayInternalServerRegReq(
+            ::protocol::gateway_internal::ServerRegReq {
+                service_id: 256,
+                instance_id: 1,
+                load_score: 0,
+                accepting_bindings: true,
+                load_message: String::new(),
+            },
+        ))
+        .unwrap();
+        delegate
+            .handle_internal(
+                BACKEND_CMD_CONTROL,
+                msg_id as u16,
+                -1,
+                0,
+                Bytes::from(payload),
+            )
+            .await
+            .unwrap();
+
+        assert!(delegate.registered.is_none());
+        assert!(ctx.registry.list_all().is_empty());
+        let WriterMessage::Send(data, _) = rx.try_recv().unwrap() else {
+            panic!("expected register response");
+        };
+        let mut buf = BytesMut::from(data.as_ref());
+        let frame = try_extract_backend_frame(&mut buf).unwrap().unwrap();
+        assert!(matches!(
+            decode_message(frame.msg_id as u32, &frame.payload).unwrap(),
+            MessageType::GatewayInternalServerRegResp(resp)
+                if resp.code == SERVER_REG_ERR_INVALID_SERVICE_ID
+        ));
+        assert!(matches!(rx.try_recv(), Ok(WriterMessage::Close)));
     }
 
     #[tokio::test]

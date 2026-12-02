@@ -98,6 +98,32 @@ struct BattleRejoinRespDefaultTypeInternal {
   };
 };
 PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 BattleRejoinRespDefaultTypeInternal _BattleRejoinResp_default_instance_;
+PROTOBUF_CONSTEXPR BattleCancelReq::BattleCancelReq(
+    ::_pbi::ConstantInitialized): _impl_{
+    /*decltype(_impl_.battle_id_)*/0u
+  , /*decltype(_impl_._cached_size_)*/{}} {}
+struct BattleCancelReqDefaultTypeInternal {
+  PROTOBUF_CONSTEXPR BattleCancelReqDefaultTypeInternal()
+      : _instance(::_pbi::ConstantInitialized{}) {}
+  ~BattleCancelReqDefaultTypeInternal() {}
+  union {
+    BattleCancelReq _instance;
+  };
+};
+PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 BattleCancelReqDefaultTypeInternal _BattleCancelReq_default_instance_;
+PROTOBUF_CONSTEXPR BattleCancelResp::BattleCancelResp(
+    ::_pbi::ConstantInitialized): _impl_{
+    /*decltype(_impl_.code_)*/0
+  , /*decltype(_impl_._cached_size_)*/{}} {}
+struct BattleCancelRespDefaultTypeInternal {
+  PROTOBUF_CONSTEXPR BattleCancelRespDefaultTypeInternal()
+      : _instance(::_pbi::ConstantInitialized{}) {}
+  ~BattleCancelRespDefaultTypeInternal() {}
+  union {
+    BattleCancelResp _instance;
+  };
+};
+PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 BattleCancelRespDefaultTypeInternal _BattleCancelResp_default_instance_;
 }  // namespace BattleInternal
 }  // namespace PB
 namespace PB {
@@ -391,6 +417,122 @@ constexpr BattleRejoinResp_MsgId BattleRejoinResp::Id;
 constexpr BattleRejoinResp_MsgId BattleRejoinResp::MsgId_MIN;
 constexpr BattleRejoinResp_MsgId BattleRejoinResp::MsgId_MAX;
 constexpr int BattleRejoinResp::MsgId_ARRAYSIZE;
+#endif  // (__cplusplus < 201703) && (!defined(_MSC_VER) || (_MSC_VER >= 1900 && _MSC_VER < 1912))
+bool BattleCancelReq_MsgId_IsValid(int value) {
+  switch (value) {
+    case 0:
+    case 60005:
+      return true;
+    default:
+      return false;
+  }
+}
+
+static ::PROTOBUF_NAMESPACE_ID::internal::ExplicitlyConstructed<std::string> BattleCancelReq_MsgId_strings[2] = {};
+
+static const char BattleCancelReq_MsgId_names[] =
+  "Id"
+  "None";
+
+static const ::PROTOBUF_NAMESPACE_ID::internal::EnumEntry BattleCancelReq_MsgId_entries[] = {
+  { {BattleCancelReq_MsgId_names + 0, 2}, 60005 },
+  { {BattleCancelReq_MsgId_names + 2, 4}, 0 },
+};
+
+static const int BattleCancelReq_MsgId_entries_by_number[] = {
+  1, // 0 -> None
+  0, // 60005 -> Id
+};
+
+const std::string& BattleCancelReq_MsgId_Name(
+    BattleCancelReq_MsgId value) {
+  static const bool dummy =
+      ::PROTOBUF_NAMESPACE_ID::internal::InitializeEnumStrings(
+          BattleCancelReq_MsgId_entries,
+          BattleCancelReq_MsgId_entries_by_number,
+          2, BattleCancelReq_MsgId_strings);
+  (void) dummy;
+  int idx = ::PROTOBUF_NAMESPACE_ID::internal::LookUpEnumName(
+      BattleCancelReq_MsgId_entries,
+      BattleCancelReq_MsgId_entries_by_number,
+      2, value);
+  return idx == -1 ? ::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString() :
+                     BattleCancelReq_MsgId_strings[idx].get();
+}
+bool BattleCancelReq_MsgId_Parse(
+    ::PROTOBUF_NAMESPACE_ID::ConstStringParam name, BattleCancelReq_MsgId* value) {
+  int int_value;
+  bool success = ::PROTOBUF_NAMESPACE_ID::internal::LookUpEnumValue(
+      BattleCancelReq_MsgId_entries, 2, name, &int_value);
+  if (success) {
+    *value = static_cast<BattleCancelReq_MsgId>(int_value);
+  }
+  return success;
+}
+#if (__cplusplus < 201703) && (!defined(_MSC_VER) || (_MSC_VER >= 1900 && _MSC_VER < 1912))
+constexpr BattleCancelReq_MsgId BattleCancelReq::None;
+constexpr BattleCancelReq_MsgId BattleCancelReq::Id;
+constexpr BattleCancelReq_MsgId BattleCancelReq::MsgId_MIN;
+constexpr BattleCancelReq_MsgId BattleCancelReq::MsgId_MAX;
+constexpr int BattleCancelReq::MsgId_ARRAYSIZE;
+#endif  // (__cplusplus < 201703) && (!defined(_MSC_VER) || (_MSC_VER >= 1900 && _MSC_VER < 1912))
+bool BattleCancelResp_MsgId_IsValid(int value) {
+  switch (value) {
+    case 0:
+    case 60006:
+      return true;
+    default:
+      return false;
+  }
+}
+
+static ::PROTOBUF_NAMESPACE_ID::internal::ExplicitlyConstructed<std::string> BattleCancelResp_MsgId_strings[2] = {};
+
+static const char BattleCancelResp_MsgId_names[] =
+  "Id"
+  "None";
+
+static const ::PROTOBUF_NAMESPACE_ID::internal::EnumEntry BattleCancelResp_MsgId_entries[] = {
+  { {BattleCancelResp_MsgId_names + 0, 2}, 60006 },
+  { {BattleCancelResp_MsgId_names + 2, 4}, 0 },
+};
+
+static const int BattleCancelResp_MsgId_entries_by_number[] = {
+  1, // 0 -> None
+  0, // 60006 -> Id
+};
+
+const std::string& BattleCancelResp_MsgId_Name(
+    BattleCancelResp_MsgId value) {
+  static const bool dummy =
+      ::PROTOBUF_NAMESPACE_ID::internal::InitializeEnumStrings(
+          BattleCancelResp_MsgId_entries,
+          BattleCancelResp_MsgId_entries_by_number,
+          2, BattleCancelResp_MsgId_strings);
+  (void) dummy;
+  int idx = ::PROTOBUF_NAMESPACE_ID::internal::LookUpEnumName(
+      BattleCancelResp_MsgId_entries,
+      BattleCancelResp_MsgId_entries_by_number,
+      2, value);
+  return idx == -1 ? ::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString() :
+                     BattleCancelResp_MsgId_strings[idx].get();
+}
+bool BattleCancelResp_MsgId_Parse(
+    ::PROTOBUF_NAMESPACE_ID::ConstStringParam name, BattleCancelResp_MsgId* value) {
+  int int_value;
+  bool success = ::PROTOBUF_NAMESPACE_ID::internal::LookUpEnumValue(
+      BattleCancelResp_MsgId_entries, 2, name, &int_value);
+  if (success) {
+    *value = static_cast<BattleCancelResp_MsgId>(int_value);
+  }
+  return success;
+}
+#if (__cplusplus < 201703) && (!defined(_MSC_VER) || (_MSC_VER >= 1900 && _MSC_VER < 1912))
+constexpr BattleCancelResp_MsgId BattleCancelResp::None;
+constexpr BattleCancelResp_MsgId BattleCancelResp::Id;
+constexpr BattleCancelResp_MsgId BattleCancelResp::MsgId_MIN;
+constexpr BattleCancelResp_MsgId BattleCancelResp::MsgId_MAX;
+constexpr int BattleCancelResp::MsgId_ARRAYSIZE;
 #endif  // (__cplusplus < 201703) && (!defined(_MSC_VER) || (_MSC_VER >= 1900 && _MSC_VER < 1912))
 
 // ===================================================================
@@ -1747,6 +1889,366 @@ std::string BattleRejoinResp::GetTypeName() const {
 }
 
 
+// ===================================================================
+
+class BattleCancelReq::_Internal {
+ public:
+};
+
+BattleCancelReq::BattleCancelReq(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                         bool is_message_owned)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite(arena, is_message_owned) {
+  SharedCtor(arena, is_message_owned);
+  // @@protoc_insertion_point(arena_constructor:PB.BattleInternal.BattleCancelReq)
+}
+BattleCancelReq::BattleCancelReq(const BattleCancelReq& from)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite() {
+  BattleCancelReq* const _this = this; (void)_this;
+  new (&_impl_) Impl_{
+      decltype(_impl_.battle_id_){}
+    , /*decltype(_impl_._cached_size_)*/{}};
+
+  _internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+  _this->_impl_.battle_id_ = from._impl_.battle_id_;
+  // @@protoc_insertion_point(copy_constructor:PB.BattleInternal.BattleCancelReq)
+}
+
+inline void BattleCancelReq::SharedCtor(
+    ::_pb::Arena* arena, bool is_message_owned) {
+  (void)arena;
+  (void)is_message_owned;
+  new (&_impl_) Impl_{
+      decltype(_impl_.battle_id_){0u}
+    , /*decltype(_impl_._cached_size_)*/{}
+  };
+}
+
+BattleCancelReq::~BattleCancelReq() {
+  // @@protoc_insertion_point(destructor:PB.BattleInternal.BattleCancelReq)
+  if (auto *arena = _internal_metadata_.DeleteReturnArena<std::string>()) {
+  (void)arena;
+    return;
+  }
+  SharedDtor();
+}
+
+inline void BattleCancelReq::SharedDtor() {
+  GOOGLE_DCHECK(GetArenaForAllocation() == nullptr);
+}
+
+void BattleCancelReq::SetCachedSize(int size) const {
+  _impl_._cached_size_.Set(size);
+}
+
+void BattleCancelReq::Clear() {
+// @@protoc_insertion_point(message_clear_start:PB.BattleInternal.BattleCancelReq)
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  _impl_.battle_id_ = 0u;
+  _internal_metadata_.Clear<std::string>();
+}
+
+const char* BattleCancelReq::_InternalParse(const char* ptr, ::_pbi::ParseContext* ctx) {
+#define CHK_(x) if (PROTOBUF_PREDICT_FALSE(!(x))) goto failure
+  while (!ctx->Done(&ptr)) {
+    uint32_t tag;
+    ptr = ::_pbi::ReadTag(ptr, &tag);
+    switch (tag >> 3) {
+      // uint32 battle_id = 1;
+      case 1:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 8)) {
+          _impl_.battle_id_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint32(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      default:
+        goto handle_unusual;
+    }  // switch
+  handle_unusual:
+    if ((tag == 0) || ((tag & 7) == 4)) {
+      CHK_(ptr);
+      ctx->SetLastTag(tag);
+      goto message_done;
+    }
+    ptr = UnknownFieldParse(
+        tag,
+        _internal_metadata_.mutable_unknown_fields<std::string>(),
+        ptr, ctx);
+    CHK_(ptr != nullptr);
+  }  // while
+message_done:
+  return ptr;
+failure:
+  ptr = nullptr;
+  goto message_done;
+#undef CHK_
+}
+
+uint8_t* BattleCancelReq::_InternalSerialize(
+    uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const {
+  // @@protoc_insertion_point(serialize_to_array_start:PB.BattleInternal.BattleCancelReq)
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  // uint32 battle_id = 1;
+  if (this->_internal_battle_id() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt32ToArray(1, this->_internal_battle_id(), target);
+  }
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    target = stream->WriteRaw(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).data(),
+        static_cast<int>(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size()), target);
+  }
+  // @@protoc_insertion_point(serialize_to_array_end:PB.BattleInternal.BattleCancelReq)
+  return target;
+}
+
+size_t BattleCancelReq::ByteSizeLong() const {
+// @@protoc_insertion_point(message_byte_size_start:PB.BattleInternal.BattleCancelReq)
+  size_t total_size = 0;
+
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  // uint32 battle_id = 1;
+  if (this->_internal_battle_id() != 0) {
+    total_size += ::_pbi::WireFormatLite::UInt32SizePlusOne(this->_internal_battle_id());
+  }
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    total_size += _internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size();
+  }
+  int cached_size = ::_pbi::ToCachedSize(total_size);
+  SetCachedSize(cached_size);
+  return total_size;
+}
+
+void BattleCancelReq::CheckTypeAndMergeFrom(
+    const ::PROTOBUF_NAMESPACE_ID::MessageLite& from) {
+  MergeFrom(*::_pbi::DownCast<const BattleCancelReq*>(
+      &from));
+}
+
+void BattleCancelReq::MergeFrom(const BattleCancelReq& from) {
+  BattleCancelReq* const _this = this;
+  // @@protoc_insertion_point(class_specific_merge_from_start:PB.BattleInternal.BattleCancelReq)
+  GOOGLE_DCHECK_NE(&from, _this);
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  if (from._internal_battle_id() != 0) {
+    _this->_internal_set_battle_id(from._internal_battle_id());
+  }
+  _this->_internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+}
+
+void BattleCancelReq::CopyFrom(const BattleCancelReq& from) {
+// @@protoc_insertion_point(class_specific_copy_from_start:PB.BattleInternal.BattleCancelReq)
+  if (&from == this) return;
+  Clear();
+  MergeFrom(from);
+}
+
+bool BattleCancelReq::IsInitialized() const {
+  return true;
+}
+
+void BattleCancelReq::InternalSwap(BattleCancelReq* other) {
+  using std::swap;
+  _internal_metadata_.InternalSwap(&other->_internal_metadata_);
+  swap(_impl_.battle_id_, other->_impl_.battle_id_);
+}
+
+std::string BattleCancelReq::GetTypeName() const {
+  return "PB.BattleInternal.BattleCancelReq";
+}
+
+
+// ===================================================================
+
+class BattleCancelResp::_Internal {
+ public:
+};
+
+BattleCancelResp::BattleCancelResp(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                         bool is_message_owned)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite(arena, is_message_owned) {
+  SharedCtor(arena, is_message_owned);
+  // @@protoc_insertion_point(arena_constructor:PB.BattleInternal.BattleCancelResp)
+}
+BattleCancelResp::BattleCancelResp(const BattleCancelResp& from)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite() {
+  BattleCancelResp* const _this = this; (void)_this;
+  new (&_impl_) Impl_{
+      decltype(_impl_.code_){}
+    , /*decltype(_impl_._cached_size_)*/{}};
+
+  _internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+  _this->_impl_.code_ = from._impl_.code_;
+  // @@protoc_insertion_point(copy_constructor:PB.BattleInternal.BattleCancelResp)
+}
+
+inline void BattleCancelResp::SharedCtor(
+    ::_pb::Arena* arena, bool is_message_owned) {
+  (void)arena;
+  (void)is_message_owned;
+  new (&_impl_) Impl_{
+      decltype(_impl_.code_){0}
+    , /*decltype(_impl_._cached_size_)*/{}
+  };
+}
+
+BattleCancelResp::~BattleCancelResp() {
+  // @@protoc_insertion_point(destructor:PB.BattleInternal.BattleCancelResp)
+  if (auto *arena = _internal_metadata_.DeleteReturnArena<std::string>()) {
+  (void)arena;
+    return;
+  }
+  SharedDtor();
+}
+
+inline void BattleCancelResp::SharedDtor() {
+  GOOGLE_DCHECK(GetArenaForAllocation() == nullptr);
+}
+
+void BattleCancelResp::SetCachedSize(int size) const {
+  _impl_._cached_size_.Set(size);
+}
+
+void BattleCancelResp::Clear() {
+// @@protoc_insertion_point(message_clear_start:PB.BattleInternal.BattleCancelResp)
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  _impl_.code_ = 0;
+  _internal_metadata_.Clear<std::string>();
+}
+
+const char* BattleCancelResp::_InternalParse(const char* ptr, ::_pbi::ParseContext* ctx) {
+#define CHK_(x) if (PROTOBUF_PREDICT_FALSE(!(x))) goto failure
+  while (!ctx->Done(&ptr)) {
+    uint32_t tag;
+    ptr = ::_pbi::ReadTag(ptr, &tag);
+    switch (tag >> 3) {
+      // int32 code = 1;
+      case 1:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 8)) {
+          _impl_.code_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint32(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      default:
+        goto handle_unusual;
+    }  // switch
+  handle_unusual:
+    if ((tag == 0) || ((tag & 7) == 4)) {
+      CHK_(ptr);
+      ctx->SetLastTag(tag);
+      goto message_done;
+    }
+    ptr = UnknownFieldParse(
+        tag,
+        _internal_metadata_.mutable_unknown_fields<std::string>(),
+        ptr, ctx);
+    CHK_(ptr != nullptr);
+  }  // while
+message_done:
+  return ptr;
+failure:
+  ptr = nullptr;
+  goto message_done;
+#undef CHK_
+}
+
+uint8_t* BattleCancelResp::_InternalSerialize(
+    uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const {
+  // @@protoc_insertion_point(serialize_to_array_start:PB.BattleInternal.BattleCancelResp)
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  // int32 code = 1;
+  if (this->_internal_code() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteInt32ToArray(1, this->_internal_code(), target);
+  }
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    target = stream->WriteRaw(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).data(),
+        static_cast<int>(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size()), target);
+  }
+  // @@protoc_insertion_point(serialize_to_array_end:PB.BattleInternal.BattleCancelResp)
+  return target;
+}
+
+size_t BattleCancelResp::ByteSizeLong() const {
+// @@protoc_insertion_point(message_byte_size_start:PB.BattleInternal.BattleCancelResp)
+  size_t total_size = 0;
+
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  // int32 code = 1;
+  if (this->_internal_code() != 0) {
+    total_size += ::_pbi::WireFormatLite::Int32SizePlusOne(this->_internal_code());
+  }
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    total_size += _internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size();
+  }
+  int cached_size = ::_pbi::ToCachedSize(total_size);
+  SetCachedSize(cached_size);
+  return total_size;
+}
+
+void BattleCancelResp::CheckTypeAndMergeFrom(
+    const ::PROTOBUF_NAMESPACE_ID::MessageLite& from) {
+  MergeFrom(*::_pbi::DownCast<const BattleCancelResp*>(
+      &from));
+}
+
+void BattleCancelResp::MergeFrom(const BattleCancelResp& from) {
+  BattleCancelResp* const _this = this;
+  // @@protoc_insertion_point(class_specific_merge_from_start:PB.BattleInternal.BattleCancelResp)
+  GOOGLE_DCHECK_NE(&from, _this);
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  if (from._internal_code() != 0) {
+    _this->_internal_set_code(from._internal_code());
+  }
+  _this->_internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+}
+
+void BattleCancelResp::CopyFrom(const BattleCancelResp& from) {
+// @@protoc_insertion_point(class_specific_copy_from_start:PB.BattleInternal.BattleCancelResp)
+  if (&from == this) return;
+  Clear();
+  MergeFrom(from);
+}
+
+bool BattleCancelResp::IsInitialized() const {
+  return true;
+}
+
+void BattleCancelResp::InternalSwap(BattleCancelResp* other) {
+  using std::swap;
+  _internal_metadata_.InternalSwap(&other->_internal_metadata_);
+  swap(_impl_.code_, other->_impl_.code_);
+}
+
+std::string BattleCancelResp::GetTypeName() const {
+  return "PB.BattleInternal.BattleCancelResp";
+}
+
+
 // @@protoc_insertion_point(namespace_scope)
 }  // namespace BattleInternal
 }  // namespace PB
@@ -1770,6 +2272,14 @@ Arena::CreateMaybeMessage< ::PB::BattleInternal::BattleRejoinReq >(Arena* arena)
 template<> PROTOBUF_NOINLINE ::PB::BattleInternal::BattleRejoinResp*
 Arena::CreateMaybeMessage< ::PB::BattleInternal::BattleRejoinResp >(Arena* arena) {
   return Arena::CreateMessageInternal< ::PB::BattleInternal::BattleRejoinResp >(arena);
+}
+template<> PROTOBUF_NOINLINE ::PB::BattleInternal::BattleCancelReq*
+Arena::CreateMaybeMessage< ::PB::BattleInternal::BattleCancelReq >(Arena* arena) {
+  return Arena::CreateMessageInternal< ::PB::BattleInternal::BattleCancelReq >(arena);
+}
+template<> PROTOBUF_NOINLINE ::PB::BattleInternal::BattleCancelResp*
+Arena::CreateMaybeMessage< ::PB::BattleInternal::BattleCancelResp >(Arena* arena) {
+  return Arena::CreateMessageInternal< ::PB::BattleInternal::BattleCancelResp >(arena);
 }
 PROTOBUF_NAMESPACE_CLOSE
 

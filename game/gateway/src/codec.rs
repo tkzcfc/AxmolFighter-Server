@@ -5,6 +5,7 @@ pub const CLIENT_HEADER_SIZE: usize = 11;
 // 从 backend-framework 复用后端帧类型和编解码
 pub use backend_framework::codec::MAX_PACKET_SIZE;
 pub use backend_framework::codec::encode_frame as encode_backend_frame;
+pub use backend_framework::codec::response_serial;
 pub use backend_framework::codec::try_extract_frame as try_extract_backend_frame;
 
 #[derive(Debug, Clone)]

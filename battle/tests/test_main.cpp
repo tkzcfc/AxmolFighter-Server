@@ -8,6 +8,7 @@
 
 void runBattleRoomTests();
 void runNetDuelTests();
+void runBattleResultQueueTests();
 
 int main(int argc, char* argv[])
 {
@@ -23,6 +24,7 @@ int main(int argc, char* argv[])
 
     runBattleRoomTests();
     runNetDuelTests();
+    runBattleResultQueueTests();
 
     if (battle_test::g_failures != 0)
     {

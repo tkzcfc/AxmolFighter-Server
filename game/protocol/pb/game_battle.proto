@@ -88,3 +88,20 @@ message BattleRejoinResp {
     // 结果说明。
     string message = 2;
 }
+
+// [撤销未开始战斗] 60005-60006
+
+// Game 创建成功后编排失败时，向同一 Battle 实例撤销仍在等待就绪的房间。
+// 撤销会移除房间和会话路由，不发送 BattleResultReq。
+message BattleCancelReq {
+    enum MsgId { None = 0; Id = 60005; }
+
+    uint32 battle_id = 1;
+}
+
+message BattleCancelResp {
+    enum MsgId { None = 0; Id = 60006; }
+
+    // 0 成功；1 房间不存在（已清理）；2 房间已运行或结束；3 请求解析失败；4 来源不是 game。
+    int32 code = 1;
+}

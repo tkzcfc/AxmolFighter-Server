@@ -19,6 +19,7 @@ const ANNOTATION_PREFIX: &str = "//@build_automatically_generate_message_id@";
 
 // https://docs.rs/prost-build/latest/prost_build/
 fn main() -> io::Result<()> {
+    println!("cargo:rerun-if-changed=pb");
     let profile = env::var("PROFILE").unwrap();
     // release 构建直接使用已提交的 src/*.rs，不重新生成；debug 构建每次都按 pb/*.proto 重新生成。
     if profile == "release" {

@@ -6,10 +6,9 @@
 #include "mugen/sim/net/LockstepAuthority.h"
 
 #include <cstdint>
-#include <deque>
-#include <map>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace battle
@@ -20,7 +19,8 @@ namespace battle
 class BattleRoom
 {
 public:
-    // 以解析后的创建参数构造权威世界；配置缺失或引导失败返回 nullptr。
+    // 以解析后的创建参数构造权威世界。这是建房的校验边界：玩家为空、槽位越界或重复、会话 / 玩家重复、
+    // 阵营非法、职业 / 等级 / 装配非法、房间配置缺失或世界引导失败时记录错误并返回 nullptr。
     static std::unique_ptr<BattleRoom> create(IBattleSender& sender, const BattleRoomConfig& config);
 
     ~BattleRoom();
@@ -30,10 +30,10 @@ public:
     bool markReady(std::uint32_t sessionId);
     // 提交客户端输入帧；未运行或战斗不匹配时忽略。
     void submitInput(std::uint32_t sessionId, const PB::Battle::BattleInputPush& push);
-    // 处理重同步请求，下发当前世界快照。
+    // 处理重同步请求，下发当前世界快照；同一槽位 kResyncCooldownFrames 内的重复请求忽略。
     void handleResync(std::uint32_t sessionId, const PB::Battle::BattleResyncReq& req);
-    // 处理投降 / 主动离开。
-    void handleLeave(std::uint32_t sessionId);
+    // 处理投降 / 主动离开；battle_id 不匹配时忽略。
+    void handleLeave(std::uint32_t sessionId, const PB::Battle::BattleLeaveReq& req);
     // 会话上线 / 下线（断线标记与宽限计时）。下线后该槽位的输入被替换为空输入并松开所有按键，
     // 战斗继续运行，直到重连宽限耗尽才判负。
     void setSessionOnline(std::uint32_t sessionId, bool online);
@@ -44,6 +44,7 @@ public:
     void tick(float dt);
 
     std::uint32_t battleId() const { return m_config.battleId; }
+    bool waitingReady() const { return m_state == State::WaitingReady; }
     bool finished() const { return m_state == State::Ended; }
     // 结束后累计的宽限秒数，供 Manager 延迟销毁。
     float endedSeconds() const { return m_endedSeconds; }
@@ -59,10 +60,20 @@ private:
         Ended,
     };
 
+    // 本 tick 新确认的一帧输入（已编码）。
+    struct ConfirmedFrame
+    {
+        std::uint64_t frame;
+        std::string encoded;
+    };
+
     BattleRoom(IBattleSender& sender, BattleRoomConfig config);
 
     void start();
     void end(BattleEndReason reason, int32_t winnerCamp);
+    // 向每个已同步且在线的会话发送本 tick 的确认帧、新哈希与输入到达反馈。
+    void broadcastFrames(const std::vector<ConfirmedFrame>& stepped,
+                         const std::vector<std::pair<std::uint64_t, std::uint64_t>>& newHashes);
     // 为某会话构造 BattleStartPush；resume=true 表示战斗已在进行，随后会有快照。
     PB::Battle::BattleStartPush makeStartPush(const PlayerSlot& slot, bool resume) const;
     // 向会话下发当前世界快照（重同步与重连共用）。
@@ -95,8 +106,6 @@ private:
     float m_endedSeconds = 0.0f;
     // 已广播过的最大哈希帧号。
     std::uint64_t m_lastSentHashFrame = 0;
-    // 已确认帧历史环，供重同步查询。
-    std::deque<std::string> m_frameHistory;
 };
 
 }  // namespace battle

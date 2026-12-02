@@ -34,7 +34,8 @@ message ServerRegReq {
 message ServerRegResp {
     enum MsgId { None = 0; Id = 101; }
 
-    // 注册结果，0 表示成功。
+    // 注册结果：0 成功；1 同一连接更换注册身份；2 服务实例已被其他连接注册；
+    // 3 service_id 超出网关支持的 u8 范围（0–255）。
     uint32 code = 1;
     // 网关当前已知的其他服务实例。
     repeated ServiceEndpoint servers = 2;
@@ -62,7 +63,8 @@ message BindServiceResp {
     uint32 service_id = 2;
     // 实际绑定的服务实例 id。
     uint32 instance_id = 3;
-    // 绑定结果，0 表示成功。
+    // 绑定结果：0 成功；1 无可用服务；2 指定实例不可达；3 请求方尚未注册；
+    // 4 service_id 超出网关支持的 u8 范围（0–255）。
     uint32 code = 4;
     // 结果说明。
     string message = 5;
@@ -86,7 +88,7 @@ message UnbindServiceResp {
     uint32 session_id = 1;
     // 服务类型。
     uint32 service_id = 2;
-    // 解绑结果，0 表示成功。
+    // 解绑结果：0 成功；1 service_id 超出网关支持的 u8 范围（0–255）。
     uint32 code = 3;
     // 结果说明。
     string message = 4;
@@ -147,6 +149,7 @@ message ServerOfflinePush {
 }
 
 // 请求网关把一段内部帧转发给其他后端服务。
+// 拒绝时以 PB.GatewayClient.GatewayErrorResp 返回错误；code=4 表示目标 service_id 超出 u8 范围（0–255）。
 message ForwardToServerReq {
     enum MsgId { None = 0; Id = 112; }
 

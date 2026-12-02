@@ -406,9 +406,6 @@ pub struct BattleSnapshotPush {
     /// mugen 序列化的世界快照。
     #[prost(bytes = "vec", tag = "3")]
     pub world: ::prost::alloc::vec::Vec<u8>,
-    /// 快照之后的已确认帧输入。
-    #[prost(message, repeated, tag = "4")]
-    pub frames_after: ::prost::alloc::vec::Vec<BattleConfirmedFrame>,
     /// 快照生成时服务器墙钟时间戳（毫秒），客户端据此重置时钟偏移
     /// （重连时帧号远大于 0，不能沿用 BattleStartPush 的帧 0 时钟再慢慢收敛）。
     #[prost(uint64, tag = "5")]

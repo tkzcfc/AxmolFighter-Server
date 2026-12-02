@@ -77,8 +77,6 @@ BattleServerConfig loadBattleServerConfig(const std::string& path)
                 config.gatewayHost = stripQuotes(value);
             else if (key == "port")
                 config.gatewayPort = std::stoi(value);
-            else if (key == "reconnect_interval")
-                config.reconnectInterval = std::stof(value);
         }
     }
 

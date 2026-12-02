@@ -17,3 +17,7 @@ burst_seconds = 0.5
 tick_ms = 100
 # AOI 半径（像素）。0 表示关闭 AOI，整个场景可见。
 aoi_radius = 0.0
+
+[tables]
+# Lua 源表目录（相对本文件所在目录）；合法的城镇地图 id 取自 town.lua。
+dir = "../../../AxmolFighter-Config/table"

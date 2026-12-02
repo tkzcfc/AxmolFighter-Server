@@ -26,9 +26,21 @@ impl PlayerSessionDelegate {
             }
         };
 
+        // 整表替换：删除与插入在同一事务里，失败时保留原有装扮而不是清空。
+        let mut tx = match self.shared.pool.begin().await {
+            Ok(tx) => tx,
+            Err(e) => {
+                warn!("fashion wear begin failed: {}", e);
+                return FashionWearResp {
+                    code: -1,
+                    message: "服务器内部错误".to_string(),
+                };
+            }
+        };
+
         if let Err(e) = sqlx::query("DELETE FROM character_fashions WHERE character_id = $1")
             .bind(character_id)
-            .execute(&self.shared.pool)
+            .execute(&mut *tx)
             .await
         {
             warn!("fashion wear delete failed: {}", e);
@@ -50,7 +62,7 @@ impl PlayerSessionDelegate {
             .bind(f.config_id)
             .bind(f.position)
             .bind(f.worn)
-            .execute(&self.shared.pool)
+            .execute(&mut *tx)
             .await
             {
                 warn!("fashion wear insert failed: {}", e);
@@ -59,6 +71,14 @@ impl PlayerSessionDelegate {
                     message: "服务器内部错误".to_string(),
                 };
             }
+        }
+
+        if let Err(e) = tx.commit().await {
+            warn!("fashion wear commit failed: {}", e);
+            return FashionWearResp {
+                code: -1,
+                message: "服务器内部错误".to_string(),
+            };
         }
 
         self.refresh_selected_character_fashions(character_id, &req.fashions)

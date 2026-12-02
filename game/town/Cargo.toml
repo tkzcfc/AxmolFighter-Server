@@ -15,3 +15,4 @@ tokio-util = { version = "0.7", features = ["rt"] }
 toml = "0.8"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+mlua = { version = "0.10", features = ["lua54", "vendored", "send"] }

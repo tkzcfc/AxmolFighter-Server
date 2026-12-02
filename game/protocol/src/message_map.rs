@@ -58,6 +58,8 @@ pub enum MessageType {
     BattleInternalBattleResultReq(super::battle_internal::BattleResultReq),
     BattleInternalBattleRejoinReq(super::battle_internal::BattleRejoinReq),
     BattleInternalBattleRejoinResp(super::battle_internal::BattleRejoinResp),
+    BattleInternalBattleCancelReq(super::battle_internal::BattleCancelReq),
+    BattleInternalBattleCancelResp(super::battle_internal::BattleCancelResp),
     TownInternalTownEnterSceneReq(super::town_internal::TownEnterSceneReq),
     TownInternalTownEnterSceneResp(super::town_internal::TownEnterSceneResp),
     TownInternalTownLeaveSceneReq(super::town_internal::TownLeaveSceneReq),
@@ -360,6 +362,16 @@ impl From<super::battle_internal::BattleRejoinResp> for MessageType {
         MessageType::BattleInternalBattleRejoinResp(v)
     }
 }
+impl From<super::battle_internal::BattleCancelReq> for MessageType {
+    fn from(v: super::battle_internal::BattleCancelReq) -> Self {
+        MessageType::BattleInternalBattleCancelReq(v)
+    }
+}
+impl From<super::battle_internal::BattleCancelResp> for MessageType {
+    fn from(v: super::battle_internal::BattleCancelResp) -> Self {
+        MessageType::BattleInternalBattleCancelResp(v)
+    }
+}
 impl From<super::town_internal::TownEnterSceneReq> for MessageType {
     fn from(v: super::town_internal::TownEnterSceneReq) -> Self {
         MessageType::TownInternalTownEnterSceneReq(v)
@@ -537,6 +549,8 @@ pub fn get_message_id(message: &MessageType) -> Option<u32> {
         MessageType::BattleInternalBattleResultReq(_) => Some(60002u32),
         MessageType::BattleInternalBattleRejoinReq(_) => Some(60003u32),
         MessageType::BattleInternalBattleRejoinResp(_) => Some(60004u32),
+        MessageType::BattleInternalBattleCancelReq(_) => Some(60005u32),
+        MessageType::BattleInternalBattleCancelResp(_) => Some(60006u32),
         MessageType::TownInternalTownEnterSceneReq(_) => Some(61000u32),
         MessageType::TownInternalTownEnterSceneResp(_) => Some(61001u32),
         MessageType::TownInternalTownLeaveSceneReq(_) => Some(61002u32),
@@ -783,6 +797,14 @@ pub fn decode_message(message_id: u32, bytes: &[u8]) -> Result<MessageType, Deco
             Ok(message) => Ok(MessageType::BattleInternalBattleRejoinResp(message)),
             Err(err) => Err(err),
         },
+        60005u32 => match super::battle_internal::BattleCancelReq::decode(bytes) {
+            Ok(message) => Ok(MessageType::BattleInternalBattleCancelReq(message)),
+            Err(err) => Err(err),
+        },
+        60006u32 => match super::battle_internal::BattleCancelResp::decode(bytes) {
+            Ok(message) => Ok(MessageType::BattleInternalBattleCancelResp(message)),
+            Err(err) => Err(err),
+        },
         61000u32 => match super::town_internal::TownEnterSceneReq::decode(bytes) {
             Ok(message) => Ok(MessageType::TownInternalTownEnterSceneReq(message)),
             Err(err) => Err(err),
@@ -939,6 +961,8 @@ pub fn encode_message(message: &MessageType) -> Option<(u32, Vec<u8>)> {
         MessageType::BattleInternalBattleResultReq(msg) => Some((60002u32, msg.encode_to_vec())),
         MessageType::BattleInternalBattleRejoinReq(msg) => Some((60003u32, msg.encode_to_vec())),
         MessageType::BattleInternalBattleRejoinResp(msg) => Some((60004u32, msg.encode_to_vec())),
+        MessageType::BattleInternalBattleCancelReq(msg) => Some((60005u32, msg.encode_to_vec())),
+        MessageType::BattleInternalBattleCancelResp(msg) => Some((60006u32, msg.encode_to_vec())),
         MessageType::TownInternalTownEnterSceneReq(msg) => Some((61000u32, msg.encode_to_vec())),
         MessageType::TownInternalTownEnterSceneResp(msg) => Some((61001u32, msg.encode_to_vec())),
         MessageType::TownInternalTownLeaveSceneReq(msg) => Some((61002u32, msg.encode_to_vec())),
@@ -1023,6 +1047,8 @@ pub fn get_message_size(message: &MessageType) -> usize {
         MessageType::BattleInternalBattleResultReq(msg) => msg.encoded_len(),
         MessageType::BattleInternalBattleRejoinReq(msg) => msg.encoded_len(),
         MessageType::BattleInternalBattleRejoinResp(msg) => msg.encoded_len(),
+        MessageType::BattleInternalBattleCancelReq(msg) => msg.encoded_len(),
+        MessageType::BattleInternalBattleCancelResp(msg) => msg.encoded_len(),
         MessageType::TownInternalTownEnterSceneReq(msg) => msg.encoded_len(),
         MessageType::TownInternalTownEnterSceneResp(msg) => msg.encoded_len(),
         MessageType::TownInternalTownLeaveSceneReq(msg) => msg.encoded_len(),
@@ -1107,6 +1133,8 @@ pub fn encode_raw_message(message: &MessageType, buf: &mut impl BufMut) {
         MessageType::BattleInternalBattleResultReq(msg) => msg.encode_raw(buf),
         MessageType::BattleInternalBattleRejoinReq(msg) => msg.encode_raw(buf),
         MessageType::BattleInternalBattleRejoinResp(msg) => msg.encode_raw(buf),
+        MessageType::BattleInternalBattleCancelReq(msg) => msg.encode_raw(buf),
+        MessageType::BattleInternalBattleCancelResp(msg) => msg.encode_raw(buf),
         MessageType::TownInternalTownEnterSceneReq(msg) => msg.encode_raw(buf),
         MessageType::TownInternalTownEnterSceneResp(msg) => msg.encode_raw(buf),
         MessageType::TownInternalTownLeaveSceneReq(msg) => msg.encode_raw(buf),
@@ -1192,6 +1220,8 @@ pub fn serialize_to_json(message: &MessageType) -> serde_json::Result<String> {
         MessageType::BattleInternalBattleResultReq(msg) => serde_json::to_string(&msg),
         MessageType::BattleInternalBattleRejoinReq(msg) => serde_json::to_string(&msg),
         MessageType::BattleInternalBattleRejoinResp(msg) => serde_json::to_string(&msg),
+        MessageType::BattleInternalBattleCancelReq(msg) => serde_json::to_string(&msg),
+        MessageType::BattleInternalBattleCancelResp(msg) => serde_json::to_string(&msg),
         MessageType::TownInternalTownEnterSceneReq(msg) => serde_json::to_string(&msg),
         MessageType::TownInternalTownEnterSceneResp(msg) => serde_json::to_string(&msg),
         MessageType::TownInternalTownLeaveSceneReq(msg) => serde_json::to_string(&msg),

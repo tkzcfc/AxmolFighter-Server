@@ -10,10 +10,12 @@
 
 #include "mugen/sim/World.h"
 #include "mugen/sim/input/InputSampler.h"
+#include "mugen/sim/net/LockstepAuthority.h"
 #include "mugen/sim/net/NetCodec.h"
 #include "mugen/sim/view/WorldView.h"
 
 #include <cstdint>
+#include <algorithm>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -23,6 +25,13 @@ namespace
 using namespace battle_test;
 
 // 构造单帧输入：槽位 0 方向 UpRight 并点按普攻。
+PB::Battle::BattleLeaveReq makeLeave(std::uint32_t battleId)
+{
+    PB::Battle::BattleLeaveReq req;
+    req.set_battle_id(battleId);
+    return req;
+}
+
 PB::Battle::BattleInputPush makeInput(std::uint32_t battleId, std::uint32_t frame, bool withCommand)
 {
     mugen::sim::PlayerInput input;
@@ -139,7 +148,10 @@ void testSurrenderForfeit()
     room->markReady(1002);
     room->tick(0.016f);  // start
 
-    room->handleLeave(1001);  // challenger (camp 2) surrenders
+    room->handleLeave(1001, makeLeave(99));  // 其他战斗的投降请求被忽略
+    expect(sender.ends.empty() && !room->finished(), "leave with mismatched battle_id ignored");
+
+    room->handleLeave(1001, makeLeave(2));  // challenger (camp 2) surrenders
 
     expect(sender.ends.size() == 2, "end push broadcast to both sessions");
     expect(sender.results.size() == 1, "one result push to game");
@@ -192,17 +204,14 @@ void testManagerRouting()
     FakeSender sender;
     battle::BattleRoomManager manager(10, 20);
 
-    auto* room = manager.createRoom(sender, makeDuelConfig(5));
-    expect(room != nullptr, "manager created room");
-    expect(manager.findRoom(5) == room, "find by battle id");
+    expect(manager.createRoom(sender, makeDuelConfig(5)) == battle::CreateRoomResult::Ok, "manager created room");
+    auto* room = manager.findRoom(5);
+    expect(room != nullptr, "find by battle id");
     expect(manager.findRoomBySession(1001) == room, "find challenger by session");
     expect(manager.findRoomBySession(1002) == room, "find target by session");
 
-    // 重复创建返回同一房间。
-    expect(manager.createRoom(sender, makeDuelConfig(5)) == room, "duplicate create reuses room");
-
     // 结束并超过宽限后回收。
-    room->handleLeave(1001);
+    room->handleLeave(1001, makeLeave(5));
     manager.tickAll(0.0f);
     manager.collectGarbage();
     expect(manager.findRoom(5) == room, "room retained within destroy grace");
@@ -376,7 +385,8 @@ void testRejoinRejectedAfterEnd()
 {
     FakeSender sender;
     battle::BattleRoomManager manager(10, 20);
-    auto* room = manager.createRoom(sender, makeDuelConfig(13));
+    manager.createRoom(sender, makeDuelConfig(13));
+    auto* room = manager.findRoom(13);
     room->markReady(1001);
     room->markReady(1002);
     room->tick(0.016f);
@@ -387,7 +397,7 @@ void testRejoinRejectedAfterEnd()
     expect(manager.findRoomBySession(3002) == room, "new session routes to the room");
     expect(manager.findRoomBySession(1002) == nullptr, "old session route removed");
 
-    room->handleLeave(1001);
+    room->handleLeave(1001, makeLeave(13));
     expect(manager.rejoin(13, 22, 3003) == battle::RejoinResult::Ended, "rejoin after end rejected");
 }
 
@@ -528,10 +538,245 @@ void testRejectsBadLoadout()
     expect(battle::BattleRoom::create(sender, duplicateLeaf) == nullptr, "duplicate hotbar leaf rejected");
 }
 
+// 入座结构在建房边界校验：空玩家、槽位越界 / 重复、会话 / 玩家重复、非法阵营、PVP 单边阵营都拒绝。
+void testRejectsInvalidSeating()
+{
+    FakeSender sender;
+
+    auto empty = makeDuelConfig(30);
+    empty.players.clear();
+    expect(battle::BattleRoom::create(sender, empty) == nullptr, "empty player list rejected");
+
+    auto slotOutOfRange = makeDuelConfig(31);
+    slotOutOfRange.players[1].slot = 2;
+    expect(battle::BattleRoom::create(sender, slotOutOfRange) == nullptr, "slot >= player count rejected");
+
+    auto negativeSlot = makeDuelConfig(32);
+    negativeSlot.players[0].slot = -1;
+    expect(battle::BattleRoom::create(sender, negativeSlot) == nullptr, "negative slot rejected");
+
+    auto duplicateSlot = makeDuelConfig(33);
+    duplicateSlot.players[1].slot = 0;
+    expect(battle::BattleRoom::create(sender, duplicateSlot) == nullptr, "duplicate slot rejected");
+
+    auto duplicateSession = makeDuelConfig(34);
+    duplicateSession.players[1].sessionId = duplicateSession.players[0].sessionId;
+    expect(battle::BattleRoom::create(sender, duplicateSession) == nullptr, "duplicate session rejected");
+
+    auto duplicatePlayer = makeDuelConfig(35);
+    duplicatePlayer.players[1].playerId = duplicatePlayer.players[0].playerId;
+    expect(battle::BattleRoom::create(sender, duplicatePlayer) == nullptr, "duplicate player rejected");
+
+    auto neutralCamp = makeDuelConfig(36);
+    neutralCamp.players[0].camp = 1;  // EntityCamp::Neutral
+    expect(battle::BattleRoom::create(sender, neutralCamp) == nullptr, "neutral camp rejected");
+
+    auto zeroCamp = makeDuelConfig(37);
+    zeroCamp.players[0].camp = 0;
+    expect(battle::BattleRoom::create(sender, zeroCamp) == nullptr, "camp 0 rejected");
+
+    auto multiBitCamp = makeDuelConfig(38);
+    multiBitCamp.players[0].camp = 2 | 4;
+    expect(battle::BattleRoom::create(sender, multiBitCamp) == nullptr, "multi-bit camp rejected");
+
+    auto oneSided = makeDuelConfig(39);
+    oneSided.players[1].camp = 4;  // EntityCamp::OurFriend：与挑战者同一方
+    expect(battle::BattleRoom::create(sender, oneSided) == nullptr, "pvp with a single side rejected");
+
+    auto swappedSlots = makeDuelConfig(40);
+    swappedSlots.players[0].slot = 1;
+    swappedSlots.players[1].slot = 0;
+    expect(battle::BattleRoom::create(sender, swappedSlots) != nullptr, "any permutation of slots accepted");
+}
+
+// 重复 battle_id 返回错误，不复用已有房间，也不改动已有会话路由。
+void testManagerRejectsDuplicateBattle()
+{
+    FakeSender sender;
+    battle::BattleRoomManager manager(10, 20);
+    expect(manager.createRoom(sender, makeDuelConfig(41)) == battle::CreateRoomResult::Ok, "first create ok");
+    auto* room = manager.findRoom(41);
+
+    auto again = makeDuelConfig(41);
+    again.players[0].sessionId = 5001;
+    again.players[1].sessionId = 5002;
+    expect(manager.createRoom(sender, again) == battle::CreateRoomResult::DuplicateBattle,
+           "duplicate battle id rejected");
+    expect(manager.findRoom(41) == room, "existing room kept");
+    expect(manager.findRoomBySession(5001) == nullptr && manager.findRoomBySession(5002) == nullptr,
+           "sessions of the duplicate request not routed");
+    expect(manager.activeSessionCount() == 2, "session count unchanged by duplicate");
+
+    auto zeroId = makeDuelConfig(0);
+    zeroId.players[0].sessionId = 5003;
+    zeroId.players[1].sessionId = 5004;
+    expect(manager.createRoom(sender, zeroId) == battle::CreateRoomResult::InvalidBattleId, "battle id 0 rejected");
+}
+
+// 会话已在其他战斗中、会话数 / 房间数超容量、参数非法时都不建房、不登记路由。
+void testManagerCapacityAndSessionChecks()
+{
+    FakeSender sender;
+    battle::BattleRoomManager manager(2, 3);
+    expect(manager.createRoom(sender, makeDuelConfig(50)) == battle::CreateRoomResult::Ok, "first room ok");
+    auto tooMany = makeDuelConfig(52);
+    tooMany.players[0].sessionId = 6002;
+    tooMany.players[1].sessionId = 6003;
+    expect(manager.createRoom(sender, tooMany) == battle::CreateRoomResult::SessionLimit,
+           "session cap enforced");
+    expect(manager.findRoomBySession(6002) == nullptr, "session-capped room not routed");
+
+    battle::BattleRoomManager roomy(2, 20);
+    roomy.createRoom(sender, makeDuelConfig(50));
+    auto reusedSession = makeDuelConfig(51);
+    reusedSession.players[1].sessionId = 6001;
+    expect(roomy.createRoom(sender, reusedSession) == battle::CreateRoomResult::SessionInUse,
+           "session already in another battle rejected");
+    expect(roomy.findRoomBySession(1001) == roomy.findRoom(50), "existing route kept");
+    expect(roomy.findRoomBySession(6001) == nullptr, "rejected room's sessions not routed");
+
+    auto invalid = makeDuelConfig(53);
+    invalid.players[0].sessionId = 6004;
+    invalid.players[1].sessionId = 6005;
+    invalid.players[1].slot      = 0;
+    expect(roomy.createRoom(sender, invalid) == battle::CreateRoomResult::Rejected, "invalid setup rejected");
+    expect(roomy.findRoom(53) == nullptr && roomy.findRoomBySession(6004) == nullptr,
+           "rejected setup leaves no room or route");
+
+    auto second = makeDuelConfig(54);
+    second.players[0].sessionId = 6006;
+    second.players[1].sessionId = 6007;
+    expect(roomy.createRoom(sender, second) == battle::CreateRoomResult::Ok, "second room ok");
+    auto third = makeDuelConfig(55);
+    third.players[0].sessionId = 6008;
+    third.players[1].sessionId = 6009;
+    expect(roomy.createRoom(sender, third) == battle::CreateRoomResult::RoomLimit, "room cap enforced");
+}
+
+void testCancelWaitingRoomRemovesRoutesWithoutResult()
+{
+    FakeSender sender;
+    battle::BattleRoomManager manager(2, 4);
+    expect(manager.cancelRoom(70) == battle::CancelRoomResult::NoBattle, "unknown battle has distinct cancel result");
+    expect(manager.createRoom(sender, makeDuelConfig(70)) == battle::CreateRoomResult::Ok, "cancel room created");
+
+    auto other = makeDuelConfig(71);
+    other.players[0].sessionId = 7001;
+    other.players[1].sessionId = 7002;
+    expect(manager.createRoom(sender, other) == battle::CreateRoomResult::Ok, "unrelated room created");
+    manager.findRoom(70)->markReady(1001);
+    expect(manager.cancelRoom(70) == battle::CancelRoomResult::Ok, "partly ready room can be cancelled");
+    expect(manager.findRoom(70) == nullptr && manager.roomCount() == 1, "cancel removes only the requested room");
+    expect(manager.findRoomBySession(1001) == nullptr && manager.findRoomBySession(1002) == nullptr,
+           "cancel removes both session routes");
+    expect(manager.findRoomBySession(7001) == manager.findRoom(71) && manager.activeSessionCount() == 2,
+           "unrelated session routes remain");
+    expect(sender.starts.empty() && sender.ends.empty() && sender.results.empty(),
+           "cancel sends no start, end or battle result");
+    expect(manager.cancelRoom(70) == battle::CancelRoomResult::NoBattle, "repeated cancel reports room missing");
+    expect(manager.createRoom(sender, makeDuelConfig(72)) == battle::CreateRoomResult::Ok,
+           "cancelled sessions and capacity can be reused immediately");
+}
+
+void testCancelRejectsRunningAndEndedRooms()
+{
+    FakeSender sender;
+    battle::BattleRoomManager manager;
+    manager.createRoom(sender, makeDuelConfig(73));
+    auto* room = manager.findRoom(73);
+    room->markReady(1001);
+    room->markReady(1002);
+    manager.tickAll(0.016f);
+
+    expect(manager.cancelRoom(73) == battle::CancelRoomResult::NotWaitingReady, "running room rejects cancellation");
+    expect(manager.findRoom(73) == room && manager.activeSessionCount() == 2, "running room and routes remain");
+    expect(sender.results.empty(), "rejected cancellation sends no battle result");
+
+    room->handleLeave(1001, makeLeave(73));
+    expect(room->finished() && sender.results.size() == 1, "surrender ends room normally");
+    expect(manager.cancelRoom(73) == battle::CancelRoomResult::NotWaitingReady, "ended room rejects cancellation");
+    expect(manager.findRoom(73) == room && manager.findRoomBySession(1002) == room,
+           "ended room remains until normal garbage collection");
+    expect(sender.results.size() == 1, "rejected cancellation does not duplicate results");
+}
+
+// 同一槽位冷却期内的重同步请求只下发一次快照；battle_id 不匹配的请求忽略。
+void testResyncCooldown()
+{
+    FakeSender sender;
+    auto room = battle::BattleRoom::create(sender, makeDuelConfig(60));
+    room->markReady(1001);
+    room->markReady(1002);
+    room->tick(0.016f);
+    tickFor(*room, 0.5f);
+
+    PB::Battle::BattleResyncReq req;
+    req.set_battle_id(60);
+    PB::Battle::BattleResyncReq wrong;
+    wrong.set_battle_id(61);
+    room->handleResync(1001, wrong);
+    expect(sender.snapshots.empty(), "resync with mismatched battle_id ignored");
+
+    room->handleResync(1001, req);
+    room->handleResync(1001, req);
+    room->handleResync(1001, req);
+    expect(countTo(sender.snapshotTo, 1001) == 1, "repeated resync within cooldown sends one snapshot");
+    room->handleResync(1002, req);
+    expect(countTo(sender.snapshotTo, 1002) == 1, "cooldown is per slot");
+
+    tickFor(*room, 1.2f);
+    room->handleResync(1001, req);
+    expect(countTo(sender.snapshotTo, 1001) == 2, "resync allowed again after cooldown");
+}
+
+// 权威哈希只保留最近窗口；不可信的客户端哈希对账只查已记录哈希。
+void testHashWindowBounded()
+{
+    FakeSender sender;
+    auto room = battle::BattleRoom::create(sender, makeDuelConfig(61));
+    room->markReady(1001);
+    room->markReady(1002);
+    room->tick(0.016f);
+    tickFor(*room, 40.0f);
+    const auto& authority = room->authority();
+    const auto window     = mugen::sim::net::kHashHistoryFrames / mugen::sim::net::kHashInterval;
+    expect(authority.currentFrame() > mugen::sim::net::kHashHistoryFrames, "ran past the hash window");
+    expect(authority.hashes().size() <= window, "recorded hashes bounded to the window");
+    expect(authority.recordedHashAt(mugen::sim::net::kHashInterval) == 0, "old hash dropped");
+    expect(authority.recordedHashAt(authority.hashes().rbegin()->first) != 0, "recent hash kept");
+    expect(authority.recordedHashAt(authority.currentFrame() + 1) == 0, "future frame has no recorded hash");
+}
+
+// 决出胜负的 tick 先广播最后的确认帧，再发 BattleEndPush；结束帧即最后广播的帧。
+void testFinalFramesSentBeforeEnd()
+{
+    FakeSender sender;
+    auto room = battle::BattleRoom::create(sender, makeDuelConfig(62));
+    room->markReady(1001);
+    room->markReady(1002);
+    room->tick(0.016f);
+    for (int i = 0; i < 30 * 200 && !room->finished(); ++i)
+        room->tick(1.0f / 30.0f);
+    expect(room->finished(), "pvp duel ends by timeout");
+    expect(sender.ends.size() == 2 && sender.endsAfterFrames.size() == 2, "end pushed to both sessions");
+    if (sender.ends.empty() || sender.frames.empty())
+        return;
+    const auto endFrame = sender.ends[0].end_frame();
+    std::uint32_t lastBroadcast = 0;
+    for (std::size_t i = 0; i < sender.endsAfterFrames[0]; ++i)
+        for (const auto& frame : sender.frames[i].frames())
+            lastBroadcast = std::max(lastBroadcast, frame.frame());
+    expect(sender.ends[0].reason() == static_cast<int32_t>(battle::BattleEndReason::Timeout), "reason=Timeout");
+    expect(lastBroadcast == endFrame, "final frame broadcast before end push");
+    expect(sender.endsAfterFrames[0] == sender.frames.size(), "no frames after end push");
+}
+
 }  // namespace
 
 void runBattleRoomTests()
 {
+    testCancelWaitingRoomRemovesRoutesWithoutResult();
+    testCancelRejectsRunningAndEndedRooms();
     testReadyFlowAndFrames();
     testSurrenderForfeit();
     testNoReadyAbort();
@@ -546,4 +791,10 @@ void runBattleRoomTests()
     testRejectsInvalidClass();
     testAcceptsDefaultLoadout();
     testRejectsBadLoadout();
+    testRejectsInvalidSeating();
+    testManagerRejectsDuplicateBattle();
+    testManagerCapacityAndSessionChecks();
+    testResyncCooldown();
+    testHashWindowBounded();
+    testFinalFramesSentBeforeEnd();
 }

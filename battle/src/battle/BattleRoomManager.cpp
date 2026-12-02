@@ -12,32 +12,75 @@ BattleRoomManager::BattleRoomManager(std::uint32_t maxRooms, std::uint32_t maxSe
 {
 }
 
-BattleRoom* BattleRoomManager::createRoom(IBattleSender& sender, const BattleRoomConfig& config)
+CreateRoomResult BattleRoomManager::createRoom(IBattleSender& sender, const BattleRoomConfig& config)
 {
     if (config.battleId == 0)
-        return nullptr;
+    {
+        spdlog::error("BattleRoomManager: rejected battle id 0");
+        return CreateRoomResult::InvalidBattleId;
+    }
 
-    if (auto it = m_rooms.find(config.battleId); it != m_rooms.end())
-        return it->second.get();
+    // 重复 battle_id 不复用已有房间：调用方会误以为本次的会话已登记。
+    if (m_rooms.contains(config.battleId))
+    {
+        spdlog::error("BattleRoomManager: rejected duplicate battle {}", config.battleId);
+        return CreateRoomResult::DuplicateBattle;
+    }
 
     if (m_rooms.size() >= m_maxRooms)
     {
         spdlog::warn("Max battle count reached: {}/{}", m_rooms.size(), m_maxRooms);
-        return nullptr;
+        return CreateRoomResult::RoomLimit;
+    }
+
+    if (activeSessionCount() + config.players.size() > m_maxSessions)
+    {
+        spdlog::warn("Max session count reached: {} + {} > {}", activeSessionCount(), config.players.size(),
+                     m_maxSessions);
+        return CreateRoomResult::SessionLimit;
+    }
+
+    // 会话已路由到另一场战斗时拒绝，否则会覆盖那场战斗的路由。
+    for (const auto& p : config.players)
+    {
+        if (const auto it = m_sessionToRoom.find(p.sessionId); it != m_sessionToRoom.end())
+        {
+            spdlog::error("BattleRoomManager: battle {} rejected session {} already in battle {}", config.battleId,
+                          p.sessionId, it->second);
+            return CreateRoomResult::SessionInUse;
+        }
     }
 
     auto room = BattleRoom::create(sender, config);
     if (!room)
-        return nullptr;
+        return CreateRoomResult::Rejected;
 
     for (const auto& p : config.players)
         m_sessionToRoom[p.sessionId] = config.battleId;
 
-    const auto battleId = config.battleId;
-    auto* raw           = room.get();
-    m_rooms.emplace(battleId, std::move(room));
-    spdlog::info("BattleRoomManager: room {} created", battleId);
-    return raw;
+    m_rooms.emplace(config.battleId, std::move(room));
+    spdlog::info("BattleRoomManager: room {} created", config.battleId);
+    return CreateRoomResult::Ok;
+}
+
+CancelRoomResult BattleRoomManager::cancelRoom(std::uint32_t battleId)
+{
+    const auto room = m_rooms.find(battleId);
+    if (room == m_rooms.end())
+        return CancelRoomResult::NoBattle;
+    if (!room->second->waitingReady())
+        return CancelRoomResult::NotWaitingReady;
+
+    for (auto it = m_sessionToRoom.begin(); it != m_sessionToRoom.end();)
+    {
+        if (it->second == battleId)
+            it = m_sessionToRoom.erase(it);
+        else
+            ++it;
+    }
+    m_rooms.erase(room);
+    spdlog::info("BattleRoomManager: room {} cancelled", battleId);
+    return CancelRoomResult::Ok;
 }
 
 BattleRoom* BattleRoomManager::findRoom(std::uint32_t battleId)

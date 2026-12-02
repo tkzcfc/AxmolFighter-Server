@@ -5,9 +5,10 @@ use base::net::WriterMessage;
 use protocol::gateway_internal::{BindServiceReq, BindServiceResp};
 use protocol::message_map::{MessageType, encode_message};
 
-use crate::codec::encode_backend_frame;
+use crate::codec::{encode_backend_frame, response_serial};
 use crate::context::GatewayContext;
 use crate::frame_cmd::BACKEND_CMD_CONTROL;
+use crate::server_registry::service_id_from_wire;
 
 const BIND_OK: u32 = 0;
 // 没有可用服务实例。
@@ -16,6 +17,8 @@ const NO_AVAILABLE_SERVICE: u32 = 1;
 const TARGET_SERVICE_UNREACHABLE: u32 = 2;
 // 该消息需要绑定服务实例，但当前 session 尚未绑定。
 pub const REQUESTER_SERVICE_NOT_REGISTERED: u32 = 3;
+// service_id 超出网关支持的范围(u8)。
+const INVALID_SERVICE_ID: u32 = 4;
 
 #[derive(Clone)]
 pub struct BindRequester {
@@ -48,7 +51,21 @@ impl BindManager {
         requester: BindRequester,
         req: BindServiceReq,
     ) -> Option<(u32, u8, u32)> {
-        let service_id = req.service_id as u8;
+        let Some(service_id) = service_id_from_wire(req.service_id) else {
+            warn!(
+                "rejected bind of session {} with out-of-range service_id={}",
+                req.session_id, req.service_id
+            );
+            Self::send_bind_result(
+                &requester.tx,
+                requester.serial,
+                &req,
+                0,
+                INVALID_SERVICE_ID,
+                "invalid service id",
+            );
+            return None;
+        };
 
         let selected = if req.target_instance_id >= 0 {
             let instance_id = req.target_instance_id as u32;
@@ -115,6 +132,14 @@ impl BindManager {
             return;
         }
 
+        let Some(response_serial) = response_serial(serial) else {
+            warn!(
+                "bind request with non-request serial {} for session {}, no reply sent",
+                serial, req.session_id
+            );
+            return;
+        };
+
         let resp = BindServiceResp {
             session_id: req.session_id,
             service_id: req.service_id,
@@ -122,7 +147,6 @@ impl BindManager {
             code,
             message: message.to_string(),
         };
-        let response_serial = if serial < 0 { -serial } else { serial };
         let (msg_id, payload) =
             encode_message(&MessageType::GatewayInternalBindServiceResp(resp)).unwrap();
         let data = encode_backend_frame(
@@ -208,6 +232,29 @@ mod tests {
             },
         );
 
+        assert_eq!(frame_serial(recv_send(&mut requester_rx)), 100);
+        assert_eq!(ctx.router.binding_count(1, 7), 0);
+    }
+
+    #[test]
+    fn out_of_range_service_id_is_rejected_not_truncated() {
+        let ctx = test_context();
+        let (target_tx, _target_rx) = mpsc::unbounded_channel();
+        let (requester_tx, mut requester_rx) = mpsc::unbounded_channel();
+        // 257 截断成 u8 会变成 1。
+        ctx.registry.register(101, 1, 7, target_tx);
+
+        let result = ctx.binds.start(
+            &ctx,
+            requester(requester_tx),
+            BindServiceReq {
+                session_id: 9001,
+                service_id: 257,
+                target_instance_id: 7,
+            },
+        );
+
+        assert!(result.is_none());
         assert_eq!(frame_serial(recv_send(&mut requester_rx)), 100);
         assert_eq!(ctx.router.binding_count(1, 7), 0);
     }

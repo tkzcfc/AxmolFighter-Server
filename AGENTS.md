@@ -4,10 +4,10 @@ Clients connect only to the gateway.
 
 | Service | Lang | service_id | Notes |
 |---|---|---|---|
-| gateway | Rust | — | Clients on :17000, internal services on :17100. Config: `game/gateway/gateway.toml` |
+| gateway | Rust | — | Clients on `0.0.0.0:17000`, internal services on `127.0.0.1:17100` by default. Config: `game/gateway/gateway.toml` |
 | game | Rust | 0 | PostgreSQL (`postgres:123456@127.0.0.1:5432/axmol_fighter`). Config: `game/game/game.toml` (`[tables] dir` points at `AxmolFighter-Config/table`; at startup `game/src/tables.rs` loads `hotbar_slot` / `profession` / `default_loadout` via mlua) |
 | battle | C++20 | 1 | `battle/`. Compiles the client's `AxmolFighter-Client/Source/mugen` (`mugen::sim`) with `RUNTIME_IN_AXMOL=0` |
-| town | Rust | 2 | Config: `game/town/town.toml` (gateway + `[sync]` movement/AOI) |
+| town | Rust | 2 | Config: `game/town/town.toml` (gateway + `[sync]` movement/AOI + required `[tables] dir`). At startup town loads `town.lua` for valid town map ids; relative table paths resolve from the config file's directory |
 
 ## Commands (PowerShell; start the gateway first)
 - Start: `.\run-gateway.ps1`, then `.\run-game.ps1`, `.\run-town.ps1`, `.\run-battle.ps1 [config\battle_2.toml]`
@@ -17,6 +17,13 @@ Clients connect only to the gateway.
 
 ## Rust workspace (`game/`)
 `protocol` (protobuf sources in `pb/*.proto`), `base`, `backend-framework` (service ids in `src/service_id.rs`), `game`, `gateway`, `town`.
+
+Accounts store salted Argon2 hashes in `accounts.password_hash VARCHAR(255) NOT NULL`, defined directly in the initial accounts migration. Development databases are reset manually; there is no plaintext-password migration.
+
+## Disconnect semantics
+- Game reconnects to its gateway through `backend-framework/src/gateway_client.rs`. A gateway disconnect clears account/session routes, battle/town session indices, pending duels, selected characters and scene transition locks; it preserves `active_battles` and `player_battles` for late results and re-login/rejoin. Full shutdown still clears everything. Accepted results remove the `battle_id` record for deduplication, including when no player session is live.
+- Battle and town exit on their own gateway disconnect; an external watchdog restarts them. Neither exits merely because a game instance goes offline.
+- Town records the source game instance on each successful enter (including re-entry). When that instance goes offline, town removes only its players through normal scene removal, broadcasts leave to AOI neighbors and reclaims empty scenes.
 
 ## Protocol
 - msg_id ranges:
@@ -31,11 +38,17 @@ Clients connect only to the gateway.
 
 - Client frame, 11 bytes: `len:u32 cmd:u8 msg_id:u16 serial:i32`. Backend frames add `session_id:u32`, making 15 bytes.
 - Serial: 0 means push, `-id` a request, `+id` a response.
+- Internal game↔battle messages: `BattleCreateReq/Resp` 60000/60001, `BattleResultReq` 60002, `BattleRejoinReq/Resp` 60003/60004, `BattleCancelReq/Resp` 60005/60006.
+- Duel startup creates a room, binds both sessions, leaves town, then sends `DuelStartPush`. Any failure after creation sends `BattleCancelReq` to the same battle instance before local rollback. Cancel code 1 means already gone; other cancel failures are logged and rollback continues.
 - After editing `.proto` files, run `AxmolFighter-Tools/protoc/run_proto_gen.ps1`. Keep `README.md` at the repo root in sync.
 
 ## Battle server rules (`battle/src`)
 - It runs on a single yasio thread. **No coroutines or concurrencpp, and no while/sleep loops**; use yasio timers.
-- `framework/` holds `BackendCodec`, `GatewayClient`, `RpcManager` and `BackendSession`. `protocol/` is generated code.
+- `framework/` holds `BackendCodec`, `BackendClient` (gateway connection, registration, load report, delegate dispatch), `RpcManager`, `Logger` and `Protocol.h`. `protocol/` is generated code.
+- No reconnect: when its own gateway disconnects, the battle server exits with code 1. An external watchdog restarts it. Do not add reconnect logic. A game instance going offline leaves rooms running.
+- Known game instances come from the registration response's service snapshot and subsequent online/offline pushes. With no game online, results wait in a process-local FIFO capped at 1024; overflow logs and drops the oldest result. Game online flushes the queue; a failed send retains the head for the next online event or result send. The queue does not survive process restart.
+- `BattleRoom::create` and `BattleRoomManager::createRoom` are the room-creation validation boundary (seating, camps, sessions, capacity, duplicate `battle_id`); `BattleCreateResp.code` values are listed in the root `README.md`.
+- `BattleCancelReq` is accepted only from game and only for `WaitingReady` rooms; it removes the room and its session routes without a `BattleResultReq`. Codes: 0 cancelled, 1 room missing, 2 running/ended, 3 malformed request, 4 non-game source.
 - Logs go through spdlog to `logs/battle_server.log`, in English.
 - Battle server is the authority for loadouts: `BattleRoom` expands `BattlePlayerSpec.hotbar` into `PlayerSetup.hotbarLeafIds` and rejects the room if `mugen::loadout::validate` fails. The game service only checks slot ids and duplicates (`SkillSlotsSyncReq` error codes 3–6).
 - It reads assets from `../AxmolFighter-Client/Content`, so the Client submodule must be present.

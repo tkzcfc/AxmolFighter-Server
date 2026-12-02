@@ -75,6 +75,20 @@ impl PlayerSessionDelegate {
         let Some(account_id) = self.account_id() else {
             return Self::enter_scene_error(401, "please login first");
         };
+        if self.selected_character().is_none() {
+            return Self::enter_scene_error(402, "please select character first");
+        }
+
+        // 进城镇与进战斗互斥：切换期间（含决斗开战编排）不接受另一次切换。
+        let Some(_transition) = self.shared.try_begin_transition(&[self.session_id]) else {
+            return Self::enter_scene_error(409, "scene transition in progress");
+        };
+        // 断线未结束的战斗也算在战斗中：玩家必须先重连回战斗。
+        if self.shared.session_in_battle(self.session_id)
+            || self.shared.active_battle_for_player(account_id).is_some()
+        {
+            return Self::enter_scene_error(405, "player is in battle");
+        }
 
         let movement = req.movement;
 
@@ -195,6 +209,12 @@ impl PlayerSessionDelegate {
 
     /// 处理客户端离开城镇场景请求（进入本地副本等离线战斗时调用）。
     pub(crate) async fn handle_leave_scene(&self, _req: LeaveSceneReq) -> LeaveSceneResp {
+        let Some(_transition) = self.shared.try_begin_transition(&[self.session_id]) else {
+            return LeaveSceneResp {
+                code: 409,
+                message: "scene transition in progress".to_string(),
+            };
+        };
         if self.leave_town_scene().await {
             LeaveSceneResp {
                 code: 0,
@@ -335,6 +355,48 @@ mod tests {
 
         assert_eq!(resp.code, 401);
         assert!(resp.players.is_empty());
+    }
+
+    #[tokio::test]
+    async fn enter_scene_rejected_while_in_battle() {
+        let delegate = test_delegate();
+        *delegate.account_id.lock().unwrap() = Some(100);
+        *delegate.selected_character.lock().unwrap() = Some(CharacterInfo::default());
+        delegate.shared.bind_battle_session(42, 5, 1);
+
+        let resp = delegate.handle_enter_scene(EnterSceneReq::default()).await;
+        assert_eq!(resp.code, 405);
+    }
+
+    #[tokio::test]
+    async fn enter_scene_rejected_while_disconnected_battle_pending() {
+        let delegate = test_delegate();
+        *delegate.account_id.lock().unwrap() = Some(100);
+        *delegate.selected_character.lock().unwrap() = Some(CharacterInfo::default());
+        delegate.shared.bind_player_battle(
+            100,
+            crate::game_shared::ActivePlayerBattle {
+                battle_id: 5,
+                battle_instance_id: 1,
+                room_id: 30002,
+                character_id: 1,
+                class_ids: vec![],
+            },
+        );
+
+        let resp = delegate.handle_enter_scene(EnterSceneReq::default()).await;
+        assert_eq!(resp.code, 405);
+    }
+
+    #[tokio::test]
+    async fn enter_scene_rejected_during_transition() {
+        let delegate = test_delegate();
+        *delegate.account_id.lock().unwrap() = Some(100);
+        *delegate.selected_character.lock().unwrap() = Some(CharacterInfo::default());
+        let _guard = delegate.shared.try_begin_transition(&[42]).unwrap();
+
+        let resp = delegate.handle_enter_scene(EnterSceneReq::default()).await;
+        assert_eq!(resp.code, 409);
     }
 
     #[tokio::test]

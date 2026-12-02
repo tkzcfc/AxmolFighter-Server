@@ -156,8 +156,6 @@ message BattleSnapshotPush {
     uint32 frame = 2;
     // mugen 序列化的世界快照。
     bytes world = 3;
-    // 快照之后的已确认帧输入。
-    repeated BattleConfirmedFrame frames_after = 4;
     // 快照生成时服务器墙钟时间戳（毫秒），客户端据此重置时钟偏移
     // （重连时帧号远大于 0，不能沿用 BattleStartPush 的帧 0 时钟再慢慢收敛）。
     uint64 server_time_ms = 5;

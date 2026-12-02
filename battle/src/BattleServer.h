@@ -1,6 +1,7 @@
 #pragma once
 
 #include "battle/BattleRoomManager.h"
+#include "battle/BattleResultQueue.h"
 #include "battle/IBattleSender.h"
 #include "framework/BackendClient.h"
 #include "client_battle.pb.h"
@@ -16,7 +17,6 @@ struct BattleServerConfig
     std::uint32_t instanceId = 1;
     std::string gatewayHost = "127.0.0.1";
     int gatewayPort = 17100;
-    float reconnectInterval = 3.0f;
     int tickRate = 30;
     std::uint32_t maxBattles = 100;
     std::uint32_t maxSessions = 200;
@@ -73,6 +73,7 @@ public:
 private:
     battle::SerializedMessagePtr onBattleCreate(const battle::BackendFrame& frame);
     battle::SerializedMessagePtr onBattleRejoin(const battle::BackendFrame& frame);
+    battle::SerializedMessagePtr onBattleCancel(battle::ServerSource source, const battle::BackendFrame& frame);
     battle::SerializedMessagePtr makeBattleCreateResp(std::int32_t code,
                                                       const std::string& message,
                                                       std::uint32_t battleId) const;
@@ -82,6 +83,7 @@ private:
 private:
     BattleServerConfig m_config;
     battle::BackendClient m_backend;
+    battle::BattleResultQueue m_resultQueue;
     std::unique_ptr<battle::BattleRoomManager> m_roomManager;
     bool m_running = false;
     float m_loadReportTimer = 0.0f;

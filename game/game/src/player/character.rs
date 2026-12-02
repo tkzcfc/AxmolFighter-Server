@@ -67,77 +67,114 @@ impl PlayerSessionDelegate {
             };
         };
 
-        let max_count = self.shared.query_max_character_count().await as i64;
+        let max_count = match self.shared.query_max_character_count().await {
+            Ok(v) => i64::from(v),
+            Err(e) => {
+                warn!("query max_character_count failed: {}", e);
+                return Self::create_character_error(-1, "服务器内部错误");
+            }
+        };
+
+        match self
+            .create_character_tx(account_id, &req, &appearance, max_count)
+            .await
+        {
+            Ok(CreateOutcome::Created(character)) => CreateCharacterResp {
+                code: 0,
+                message: String::new(),
+                character: Some(character),
+            },
+            Ok(CreateOutcome::LimitReached) => {
+                Self::create_character_error(2, "角色数量已达上限")
+            }
+            Err(e) => {
+                if let Some(db_err) = e.as_database_error()
+                    && db_err.is_unique_violation()
+                {
+                    return Self::create_character_error(1, "角色名已存在");
+                }
+                warn!("create character failed: {}", e);
+                Self::create_character_error(-1, "服务器内部错误")
+            }
+        }
+    }
+
+    /// 数量检查、角色行与初始装备栏在同一事务内完成：任何一步失败都不留下半成品角色。
+    /// 先锁账号行，使同一账号的并发创角串行化，数量上限不会被并发突破。
+    async fn create_character_tx(
+        &self,
+        account_id: i64,
+        req: &CreateCharacterReq,
+        appearance: &fashion_defaults::CreateAppearance,
+        max_count: i64,
+    ) -> Result<CreateOutcome, sqlx::Error> {
+        let mut tx = self.shared.pool.begin().await?;
+
+        sqlx::query("SELECT id FROM accounts WHERE id = $1 FOR UPDATE")
+            .bind(account_id)
+            .fetch_one(&mut *tx)
+            .await?;
+
         let current_count =
             sqlx::query_scalar::<_, i64>("SELECT COUNT(1) FROM characters WHERE player_id = $1")
                 .bind(account_id)
-                .fetch_one(&self.shared.pool)
-                .await
-                .unwrap_or(0);
-
+                .fetch_one(&mut *tx)
+                .await?;
         if current_count >= max_count {
-            return CreateCharacterResp {
-                code: 2,
-                message: "角色数量已达上限".to_string(),
-                character: None,
-            };
+            return Ok(CreateOutcome::LimitReached);
         }
 
-        let insert_result = sqlx::query_as::<_, (i64, String, i32, i32, i32, i64, i64, i32, i32, i32)>(
-            "INSERT INTO characters (player_id, name, class_id, gender, hair_fashion_id, clothes_fashion_id, skin_fashion_id) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7) \
-             RETURNING id, name, class_id, gender, level, exp, gold, hair_fashion_id, clothes_fashion_id, skin_fashion_id",
-        )
-        .bind(account_id)
-        .bind(&req.name)
-        .bind(req.class_id)
-        .bind(req.gender)
-        .bind(appearance.hair_id)
-        .bind(appearance.clothes_id)
-        .bind(appearance.skin_id)
-        .fetch_one(&self.shared.pool)
-        .await;
-
         let (id, name, class_id, gender, level, exp, gold, hair_id, clothes_id, skin_id) =
-            match insert_result {
-                Ok(v) => v,
-                Err(e) => {
-                    if let Some(db_err) = e.as_database_error()
-                        && db_err.is_unique_violation()
-                    {
-                        return CreateCharacterResp {
-                            code: 1,
-                            message: "角色名已存在".to_string(),
-                            character: None,
-                        };
-                    }
-                    warn!("create character failed: {}", e);
-                    return CreateCharacterResp {
-                        code: -1,
-                        message: "服务器内部错误".to_string(),
-                        character: None,
-                    };
-                }
-            };
+            sqlx::query_as::<_, (i64, String, i32, i32, i32, i64, i64, i32, i32, i32)>(
+                "INSERT INTO characters (player_id, name, class_id, gender, hair_fashion_id, clothes_fashion_id, skin_fashion_id) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7) \
+                 RETURNING id, name, class_id, gender, level, exp, gold, hair_fashion_id, clothes_fashion_id, skin_fashion_id",
+            )
+            .bind(account_id)
+            .bind(&req.name)
+            .bind(req.class_id)
+            .bind(req.gender)
+            .bind(appearance.hair_id)
+            .bind(appearance.clothes_id)
+            .bind(appearance.skin_id)
+            .fetch_one(&mut *tx)
+            .await?;
 
         for slot in 0..6 {
-            let _ = sqlx::query(
+            sqlx::query(
                 "INSERT INTO equipments (owner_character_id, config_id, enhance_level, refine_level, enchant_props_json, slot, in_bag) VALUES ($1, 0, 0, 0, '[]', $2, false)",
             )
             .bind(id)
             .bind(slot)
-            .execute(&self.shared.pool)
-            .await;
+            .execute(&mut *tx)
+            .await?;
         }
 
-        let (fashions, equipments) = self.shared.load_character_lists(id).await;
+        tx.commit().await?;
+
+        let (fashions, equipments) = self.shared.load_character_lists(id).await?;
+        Ok(CreateOutcome::Created(GameShared::character_to_proto(
+            id,
+            name,
+            class_id,
+            gender,
+            level,
+            exp,
+            gold,
+            hair_id,
+            clothes_id,
+            skin_id,
+            fashions,
+            equipments,
+            crate::game_shared::CharacterProgress::default(),
+        )))
+    }
+
+    fn create_character_error(code: i32, message: &str) -> CreateCharacterResp {
         CreateCharacterResp {
-            code: 0,
-            message: String::new(),
-            character: Some(GameShared::character_to_proto(
-                id, name, class_id, gender, level, exp, gold, hair_id, clothes_id, skin_id,
-                fashions, equipments, crate::game_shared::CharacterProgress::default(),
-            )),
+            code,
+            message: message.to_string(),
+            character: None,
         }
     }
 
@@ -192,23 +229,36 @@ impl PlayerSessionDelegate {
             self.shared.active_battle_for_player(account_id),
         );
 
-        let Some(character) = self.shared.load_character_by_id(character_id).await else {
-            return SelectCharacterResp {
-                code: 2,
-                message: "角色不存在或不属于当前账号".to_string(),
-                character: None,
-                inventory: None,
-                rejoin: None,
-            };
+        let character = match self.shared.load_character_by_id(character_id).await {
+            Ok(Some(character)) => character,
+            Ok(None) => {
+                return SelectCharacterResp {
+                    code: 2,
+                    message: "角色不存在或不属于当前账号".to_string(),
+                    character: None,
+                    inventory: None,
+                    rejoin: None,
+                };
+            }
+            Err(e) => {
+                warn!("load character {} failed: {}", character_id, e);
+                return Self::select_character_internal_error();
+            }
         };
 
-        let item_rows = sqlx::query_as::<_, (i64, i64, i32)>(
+        let item_rows = match sqlx::query_as::<_, (i64, i64, i32)>(
             "SELECT id, config_id, count FROM inventory_items WHERE character_id = $1 ORDER BY id ASC",
         )
         .bind(character_id)
         .fetch_all(&self.shared.pool)
         .await
-        .unwrap_or_default();
+        {
+            Ok(rows) => rows,
+            Err(e) => {
+                warn!("load inventory of character {} failed: {}", character_id, e);
+                return Self::select_character_internal_error();
+            }
+        };
 
         let mut items = Vec::new();
         for (iid, config_id, count) in item_rows {
@@ -245,4 +295,19 @@ impl PlayerSessionDelegate {
             rejoin,
         }
     }
+
+    fn select_character_internal_error() -> SelectCharacterResp {
+        SelectCharacterResp {
+            code: -1,
+            message: "服务器内部错误".to_string(),
+            character: None,
+            inventory: None,
+            rejoin: None,
+        }
+    }
+}
+
+enum CreateOutcome {
+    Created(CharacterInfo),
+    LimitReached,
 }

@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU32, AtomicU64};
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use protocol::battle_internal::BattleResultReq;
@@ -20,7 +20,7 @@ use backend_framework::session_delegate::SessionDelegate;
 use crate::player::PlayerSessionDelegate;
 use crate::tables::GameTables;
 
-// 数据访问和业务辅助函数（next_battle_id、DB 查询、max_character_count 等）
+// 数据访问和业务辅助函数（battle id 序列、DB 查询、max_character_count 等）
 mod data;
 pub(crate) use data::CharacterProgress;
 
@@ -44,6 +44,17 @@ pub(crate) struct ActivePlayerBattle {
     pub class_ids: Vec<i32>,
 }
 
+/// game 服编排创建的一场进行中战斗：所在 battle 实例与参战玩家。
+/// 战斗结果必须来自该实例且参战者一致才被接受。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BattleRecord {
+    pub battle_instance_id: u32,
+    pub player_ids: Vec<i64>,
+}
+
+/// 决斗邀请有效期：超时后邀请作废，目标不能再接受。
+pub(crate) const DUEL_INVITE_TTL: Duration = Duration::from_secs(30);
+
 /// 待定决斗：挑战者已发出邀请，等待目标回应。
 #[derive(Clone, Copy)]
 pub(crate) struct PendingDuel {
@@ -51,7 +62,29 @@ pub(crate) struct PendingDuel {
     pub challenger_player_id: i64,
     pub target_session: u32,
     pub target_player_id: i64,
-    pub created_at: std::time::Instant,
+    pub created_at: Instant,
+}
+
+impl PendingDuel {
+    pub(crate) fn is_expired(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.created_at) >= DUEL_INVITE_TTL
+    }
+}
+
+/// 会话处于场景切换（进出城镇 / 进入决斗）期间持有；同一会话的切换互斥，
+/// 防止并发请求把会话同时送进城镇和战斗。drop 时释放。
+pub(crate) struct TransitionGuard<'a> {
+    shared: &'a GameShared,
+    sessions: Vec<u32>,
+}
+
+impl Drop for TransitionGuard<'_> {
+    fn drop(&mut self) {
+        let mut busy = self.shared.session_transitions.lock().unwrap();
+        for sid in &self.sessions {
+            busy.remove(sid);
+        }
+    }
 }
 
 // 游戏服的共享全局状态。
@@ -63,12 +96,13 @@ pub struct GameShared {
     battle_sessions: Mutex<HashMap<u32, BattleSessionState>>,
     battle_instance_sessions: Mutex<HashMap<u32, HashSet<u32>>>,
     player_battles: Mutex<HashMap<i64, ActivePlayerBattle>>,
+    active_battles: Mutex<HashMap<u32, BattleRecord>>,
+    session_transitions: Mutex<HashSet<u32>>,
     town_sessions: Mutex<HashMap<u32, u32>>,
     town_instance_sessions: Mutex<HashMap<u32, HashSet<u32>>>,
     pending_duels: Mutex<HashMap<u32, PendingDuel>>,
     selected_characters: Mutex<HashMap<u32, protocol::types::CharacterInfo>>,
     self_weak: OnceLock<Weak<Self>>,
-    battle_id_seed: AtomicU32,
     random_seed_counter: AtomicU64,
 }
 
@@ -87,12 +121,13 @@ impl GameShared {
                 battle_sessions: Mutex::new(HashMap::new()),
                 battle_instance_sessions: Mutex::new(HashMap::new()),
                 player_battles: Mutex::new(HashMap::new()),
+                active_battles: Mutex::new(HashMap::new()),
+                session_transitions: Mutex::new(HashSet::new()),
                 town_sessions: Mutex::new(HashMap::new()),
                 town_instance_sessions: Mutex::new(HashMap::new()),
                 pending_duels: Mutex::new(HashMap::new()),
                 selected_characters: Mutex::new(HashMap::new()),
                 self_weak: OnceLock::new(),
-                battle_id_seed: AtomicU32::new(1),
                 random_seed_counter: AtomicU64::new(seed_init.max(1)),
             };
             s.self_weak.set(weak.clone()).ok();
@@ -210,7 +245,38 @@ impl GameShared {
         players
     }
 
-    #[allow(dead_code)]
+    pub(crate) fn register_battle(&self, battle_id: u32, record: BattleRecord) {
+        self.active_battles.lock().unwrap().insert(battle_id, record);
+    }
+
+    /// 撤销尚未真正开始的战斗（编排中途失败）：删除战斗记录与仍指向它的玩家记录。
+    pub(crate) fn unregister_battle(&self, battle_id: u32) {
+        if let Some(record) = self.active_battles.lock().unwrap().remove(&battle_id) {
+            for pid in record.player_ids {
+                self.clear_player_battle(pid, battle_id);
+            }
+        }
+    }
+
+    // ── 场景切换互斥 ───────────────────────────────────────
+
+    /// 原子地占用一组会话的切换权；任一会话已在切换中则全部不占用并返回 None。
+    pub(crate) fn try_begin_transition(&self, sessions: &[u32]) -> Option<TransitionGuard<'_>> {
+        let mut busy = self.session_transitions.lock().unwrap();
+        if sessions.iter().any(|sid| busy.contains(sid)) {
+            return None;
+        }
+        busy.extend(sessions.iter().copied());
+        Some(TransitionGuard {
+            shared: self,
+            sessions: sessions.to_vec(),
+        })
+    }
+
+    pub(crate) fn session_for_player(&self, player_id: i64) -> Option<u32> {
+        self.account_sessions.lock().unwrap().get(&player_id).copied()
+    }
+
     pub(crate) fn bind_town_session(&self, session_id: u32, town_instance_id: u32) {
         self.clear_town_session(session_id);
         self.town_sessions
@@ -266,6 +332,16 @@ impl GameShared {
             .values()
             .find(|p| p.target_session == target_session)
             .copied()
+    }
+
+    /// 移除并返回所有已过期的邀请，由调用方通知挑战者。
+    pub(crate) fn take_expired_duels(&self, now: Instant) -> Vec<PendingDuel> {
+        let mut duels = self.pending_duels.lock().unwrap();
+        let expired: Vec<PendingDuel> = duels.values().filter(|p| p.is_expired(now)).copied().collect();
+        for p in &expired {
+            duels.remove(&p.challenger_session);
+        }
+        expired
     }
 
     pub(crate) fn has_pending_duel_from(&self, challenger_session: u32) -> bool {
@@ -360,13 +436,22 @@ impl GameShared {
         self.selected_characters.lock().unwrap().remove(&session_id);
     }
 
-    fn clear_all_runtime_state(&self) {
+    // gateway 重连会换掉会话路由，战斗及玩家归属仍用于接收迟到结果和重新登录。
+    fn clear_gateway_session_state(&self) {
         self.account_sessions.lock().unwrap().clear();
         self.battle_sessions.lock().unwrap().clear();
         self.battle_instance_sessions.lock().unwrap().clear();
-        self.player_battles.lock().unwrap().clear();
+        self.session_transitions.lock().unwrap().clear();
+        self.pending_duels.lock().unwrap().clear();
+        self.selected_characters.lock().unwrap().clear();
         self.town_sessions.lock().unwrap().clear();
         self.town_instance_sessions.lock().unwrap().clear();
+    }
+
+    fn clear_all_runtime_state(&self) {
+        self.clear_gateway_session_state();
+        self.player_battles.lock().unwrap().clear();
+        self.active_battles.lock().unwrap().clear();
     }
 
     fn is_session_logged_in(&self, session_id: u32) -> bool {
@@ -377,7 +462,38 @@ impl GameShared {
             .any(|sid| *sid == session_id)
     }
 
-    async fn handle_battle_result(&self, req: BattleResultReq) {
+    /// 校验战斗结果来源：必须是 game 服创建的战斗，来自创建它的 battle 实例，且参战玩家一致。
+    fn accept_battle_result(&self, source: ServerSource, req: &BattleResultReq) -> Result<(), String> {
+        let battles = self.active_battles.lock().unwrap();
+        let Some(record) = battles.get(&req.battle_id) else {
+            return Err(format!("unknown battle_id={}", req.battle_id));
+        };
+        if source.instance_id < 0 || record.battle_instance_id != source.instance_id as u32 {
+            return Err(format!(
+                "battle_id={} belongs to instance {} but result came from {}",
+                req.battle_id, record.battle_instance_id, source
+            ));
+        }
+        let mut expected = record.player_ids.clone();
+        expected.sort_unstable();
+        let mut reported: Vec<i64> = req.players.iter().map(|p| p.player_id).collect();
+        reported.sort_unstable();
+        if expected != reported {
+            return Err(format!(
+                "battle_id={} participants mismatch expected={:?} reported={:?}",
+                req.battle_id, expected, reported
+            ));
+        }
+        Ok(())
+    }
+
+    async fn handle_battle_result(&self, source: ServerSource, req: BattleResultReq) {
+        if let Err(reason) = self.accept_battle_result(source, &req) {
+            warn!("rejected battle result: {}", reason);
+            return;
+        }
+        self.active_battles.lock().unwrap().remove(&req.battle_id);
+
         let session_ids: Vec<u32> = {
             let battles = self.battle_sessions.lock().unwrap();
             battles
@@ -388,11 +504,7 @@ impl GameShared {
         };
 
         // 玩家记录与 session 无关：断线中的玩家没有 session，也必须清掉，否则重新登录会误入已结束的战斗。
-        let players = self.clear_player_battles_of(req.battle_id);
-        if session_ids.is_empty() && players.is_empty() {
-            warn!("battle result for unknown battle_id={}", req.battle_id);
-            return;
-        }
+        self.clear_player_battles_of(req.battle_id);
 
         info!(
             "battle result battle_id={} winner_camp={} reason={} end_frame={}",
@@ -424,6 +536,10 @@ impl GameShared {
     }
 
     fn handle_battle_server_offline(&self, battle_instance_id: u32) {
+        self.active_battles
+            .lock()
+            .unwrap()
+            .retain(|_, b| b.battle_instance_id != battle_instance_id);
         self.player_battles
             .lock()
             .unwrap()
@@ -530,7 +646,7 @@ impl GameShared {
 #[async_trait]
 impl BackendDelegate for GameShared {
     fn on_disconnected(&self) {
-        self.clear_all_runtime_state();
+        self.clear_gateway_session_state();
     }
 
     fn on_server_offline(&self, service_id: u32, instance_id: u32) {
@@ -559,9 +675,18 @@ impl BackendDelegate for GameShared {
         Err(anyhow::anyhow!("no handler"))
     }
 
-    async fn on_server_push(&self, _source: ServerSource, msg: MessageType) -> anyhow::Result<()> {
+    async fn on_server_push(&self, source: ServerSource, msg: MessageType) -> anyhow::Result<()> {
         match msg {
-            MessageType::BattleInternalBattleResultReq(req) => self.handle_battle_result(req).await,
+            MessageType::BattleInternalBattleResultReq(req) => {
+                if source.service_id != SERVICE_ID_BATTLE {
+                    warn!(
+                        "rejected battle result battle_id={} from non-battle source={}",
+                        req.battle_id, source
+                    );
+                    return Ok(());
+                }
+                self.handle_battle_result(source, req).await
+            }
             other => {
                 debug!("unhandled server push");
                 drop(other);
@@ -643,6 +768,178 @@ mod tests {
 
         shared.clear_player_battle(100, 8);
         assert_eq!(shared.active_battle_for_player(100), None);
+    }
+
+    fn result(battle_id: u32, players: &[i64]) -> BattleResultReq {
+        BattleResultReq {
+            battle_id,
+            players: players
+                .iter()
+                .map(|pid| protocol::types::BattlePlayerResult {
+                    player_id: *pid,
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    fn register_duel(shared: &GameShared) {
+        shared.register_battle(
+            5,
+            BattleRecord {
+                battle_instance_id: 1,
+                player_ids: vec![100, 200],
+            },
+        );
+    }
+
+    #[tokio::test]
+    async fn gateway_disconnect_preserves_battles_and_accepts_late_result_once() {
+        let shared = test_shared();
+        register_duel(&shared);
+        shared.bind_player_battle(100, battle(5, 1, 11));
+        shared.bind_player_battle(200, battle(5, 1, 22));
+        shared.account_sessions.lock().unwrap().extend([(100, 7), (200, 8)]);
+        shared.bind_battle_session(7, 5, 1);
+        shared.bind_battle_session(8, 5, 1);
+        shared.bind_town_session(9, 2);
+        shared.set_selected_character_for_session(7, Default::default());
+        shared.add_pending_duel(PendingDuel {
+            challenger_session: 9,
+            challenger_player_id: 300,
+            target_session: 10,
+            target_player_id: 400,
+            created_at: Instant::now(),
+        });
+        let guard = shared.try_begin_transition(&[7, 8]).unwrap();
+
+        shared.on_disconnected();
+
+        assert!(shared.account_sessions.lock().unwrap().is_empty());
+        assert!(shared.battle_sessions.lock().unwrap().is_empty());
+        assert!(shared.battle_instance_sessions.lock().unwrap().is_empty());
+        assert!(shared.town_sessions.lock().unwrap().is_empty());
+        assert!(shared.town_instance_sessions.lock().unwrap().is_empty());
+        assert!(shared.pending_duels.lock().unwrap().is_empty());
+        assert!(shared.selected_characters.lock().unwrap().is_empty());
+        assert!(shared.session_transitions.lock().unwrap().is_empty());
+        assert_eq!(shared.active_battle_for_player(100), Some(battle(5, 1, 11)));
+        assert_eq!(shared.active_battle_for_player(200), Some(battle(5, 1, 22)));
+        let source = ServerSource::new(SERVICE_ID_BATTLE, 1);
+        assert!(shared.accept_battle_result(source, &result(5, &[100, 200])).is_ok());
+        drop(guard);
+
+        // 没有在线会话时也必须结算并删掉记录；重复结果不能清除后来开始的战斗。
+        shared
+            .on_server_push(
+                source,
+                MessageType::BattleInternalBattleResultReq(result(5, &[100, 200])),
+            )
+            .await
+            .unwrap();
+        assert!(shared.active_battles.lock().unwrap().is_empty());
+        assert!(shared.player_battles.lock().unwrap().is_empty());
+        assert!(shared.accept_battle_result(source, &result(5, &[100, 200])).is_err());
+        shared.bind_player_battle(100, battle(6, 1, 11));
+        shared.handle_battle_result(source, result(5, &[100, 200])).await;
+        assert_eq!(shared.active_battle_for_player(100), Some(battle(6, 1, 11)));
+    }
+
+    #[tokio::test]
+    async fn shutdown_clears_preserved_battle_records() {
+        let shared = test_shared();
+        register_duel(&shared);
+        shared.bind_player_battle(100, battle(5, 1, 11));
+
+        shared.on_shutdown().await;
+
+        assert!(shared.active_battles.lock().unwrap().is_empty());
+        assert!(shared.player_battles.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn battle_result_requires_matching_instance_and_participants() {
+        let shared = test_shared();
+        register_duel(&shared);
+        let from_owner = ServerSource::new(SERVICE_ID_BATTLE, 1);
+
+        assert!(shared.accept_battle_result(from_owner, &result(5, &[200, 100])).is_ok());
+        assert!(shared.accept_battle_result(from_owner, &result(6, &[100, 200])).is_err());
+        assert!(
+            shared
+                .accept_battle_result(ServerSource::new(SERVICE_ID_BATTLE, 2), &result(5, &[100, 200]))
+                .is_err()
+        );
+        assert!(shared.accept_battle_result(from_owner, &result(5, &[100, 300])).is_err());
+        assert!(shared.accept_battle_result(from_owner, &result(5, &[100])).is_err());
+    }
+
+    #[tokio::test]
+    async fn rejected_battle_result_keeps_player_records() {
+        let shared = test_shared();
+        register_duel(&shared);
+        shared.bind_player_battle(100, battle(5, 1, 11));
+
+        shared
+            .handle_battle_result(ServerSource::new(SERVICE_ID_BATTLE, 2), result(5, &[100, 200]))
+            .await;
+        assert_eq!(shared.active_battle_for_player(100), Some(battle(5, 1, 11)));
+
+        shared
+            .on_server_push(
+                ServerSource::new(SERVICE_ID_TOWN, 1),
+                MessageType::BattleInternalBattleResultReq(result(5, &[100, 200])),
+            )
+            .await
+            .unwrap();
+        assert_eq!(shared.active_battle_for_player(100), Some(battle(5, 1, 11)));
+    }
+
+    #[tokio::test]
+    async fn unregister_battle_rolls_back_player_records() {
+        let shared = test_shared();
+        register_duel(&shared);
+        shared.bind_player_battle(100, battle(5, 1, 11));
+        shared.bind_player_battle(200, battle(5, 1, 22));
+
+        shared.unregister_battle(5);
+
+        assert_eq!(shared.active_battle_for_player(100), None);
+        assert_eq!(shared.active_battle_for_player(200), None);
+        assert!(
+            shared
+                .accept_battle_result(ServerSource::new(SERVICE_ID_BATTLE, 1), &result(5, &[100, 200]))
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn expired_duel_invites_are_removed() {
+        let shared = test_shared();
+        let now = Instant::now();
+        shared.add_pending_duel(PendingDuel {
+            challenger_session: 1,
+            challenger_player_id: 100,
+            target_session: 2,
+            target_player_id: 200,
+            created_at: now,
+        });
+
+        assert!(shared.take_expired_duels(now).is_empty());
+        let expired = shared.take_expired_duels(now + DUEL_INVITE_TTL);
+        assert_eq!(expired.len(), 1);
+        assert!(!shared.has_pending_duel_from(1));
+    }
+
+    #[tokio::test]
+    async fn transition_guard_is_exclusive_and_released_on_drop() {
+        let shared = test_shared();
+        let guard = shared.try_begin_transition(&[1, 2]).unwrap();
+        assert!(shared.try_begin_transition(&[2]).is_none());
+        assert!(shared.try_begin_transition(&[3]).is_some());
+        drop(guard);
+        assert!(shared.try_begin_transition(&[1, 2]).is_some());
     }
 
     #[tokio::test]

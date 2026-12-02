@@ -1,6 +1,7 @@
 #include "battle/BattleRoom.h"
 
 #include "mugen/conf/CharacterClassRules.h"
+#include "mugen/conf/GameDef.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/tables/LoadoutTables.h"
 #include "mugen/conf/tables/MapTables.h"
@@ -12,6 +13,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <set>
 #include <utility>
 
 namespace battle
@@ -102,10 +104,86 @@ int32_t invalidHotbarSlot(const mugen::sim::PlayerSetup& setup, mugen::loadout::
     }
     return 0;
 }
+// 玩家阵营必须是单个非中立战斗阵营位；中立阵营的攻击无法命中，世界引导也会拒绝。
+bool isPlayerCamp(int32_t camp)
+{
+    using mugen::EntityCamp;
+    const auto value = static_cast<EntityCamp>(camp);
+    return value == EntityCamp::Our || value == EntityCamp::OurFriend || value == EntityCamp::Enemy ||
+           value == EntityCamp::EnemyFriend;
+}
+
+// 我方阵营位（主阵营与其友方）。
+bool isOurSideCamp(int32_t camp)
+{
+    using mugen::EntityCamp;
+    const auto value = static_cast<EntityCamp>(camp);
+    return value == EntityCamp::Our || value == EntityCamp::OurFriend;
+}
+
+// 校验与玩家内容无关的入座结构：至少一名玩家；槽位为 [0, 人数) 的一个排列（权威世界按槽位下标存取）；
+// 会话与玩家 id 各不重复（路由与重连按它们查找槽位）；阵营合法，PVP 时双方阵营都有人。
+bool validateSeating(const BattleRoomConfig& config)
+{
+    if (config.players.empty())
+    {
+        spdlog::error("BattleRoom {}: rejected empty player list", config.battleId);
+        return false;
+    }
+    const auto playerCount = static_cast<int32_t>(config.players.size());
+    std::set<int32_t> slots;
+    std::set<std::uint32_t> sessions;
+    std::set<std::int64_t> playerIds;
+    bool hasOurSide   = false;
+    bool hasEnemySide = false;
+    for (const auto& player : config.players)
+    {
+        if (player.slot < 0 || player.slot >= playerCount)
+        {
+            spdlog::error("BattleRoom {}: rejected slot {} (must be in [0, {}))", config.battleId, player.slot,
+                          playerCount);
+            return false;
+        }
+        if (!slots.insert(player.slot).second)
+        {
+            spdlog::error("BattleRoom {}: rejected duplicate slot {}", config.battleId, player.slot);
+            return false;
+        }
+        if (!sessions.insert(player.sessionId).second)
+        {
+            spdlog::error("BattleRoom {}: rejected duplicate session {}", config.battleId, player.sessionId);
+            return false;
+        }
+        if (!playerIds.insert(player.playerId).second)
+        {
+            spdlog::error("BattleRoom {}: rejected duplicate player {}", config.battleId, player.playerId);
+            return false;
+        }
+        if (!isPlayerCamp(player.camp))
+        {
+            spdlog::error("BattleRoom {}: slot {} rejected camp {} (must be a single non-neutral camp bit)",
+                          config.battleId, player.slot, player.camp);
+            return false;
+        }
+        if (isOurSideCamp(player.camp))
+            hasOurSide = true;
+        else
+            hasEnemySide = true;
+    }
+    if (config.pvp && !(hasOurSide && hasEnemySide))
+    {
+        spdlog::error("BattleRoom {}: rejected pvp room without players on both sides", config.battleId);
+        return false;
+    }
+    return true;
+}
 }  // namespace
 
 std::unique_ptr<BattleRoom> BattleRoom::create(IBattleSender& sender, const BattleRoomConfig& config)
 {
+    if (!validateSeating(config))
+        return nullptr;
+
     auto& conf = mugen::conf::Config::instance();
     const auto* room = conf.find<mugen::conf::RoomConfig>(config.roomId);
     if (!room)
@@ -172,9 +250,16 @@ std::unique_ptr<BattleRoom> BattleRoom::create(IBattleSender& sender, const Batt
         setup.players.push_back(ps);
     }
 
+    auto authority = std::make_unique<mugen::sim::net::LockstepAuthority>(setup);
+    if (!authority->bootstrapped())
+    {
+        spdlog::error("BattleRoom {}: world bootstrap failed for room {}", config.battleId, config.roomId);
+        return nullptr;
+    }
+
     auto instance = std::unique_ptr<BattleRoom>(new BattleRoom(sender, config));
     instance->m_setup     = setup;
-    instance->m_authority = std::make_unique<mugen::sim::net::LockstepAuthority>(setup);
+    instance->m_authority = std::move(authority);
 
     spdlog::info("BattleRoom {} created room={} map={} pvp={} players={}",
                  config.battleId,
@@ -238,17 +323,30 @@ void BattleRoom::submitInput(std::uint32_t sessionId, const PB::Battle::BattleIn
         m_authority->submitInput(static_cast<uint32_t>(slot->slot), frame.frame(), std::move(input));
     }
 
-    // 客户端哈希与权威哈希对账，不一致仅告警（客户端自行发起重同步）。
-    for (const auto& clientHash : push.client_hashes())
+    // 客户端哈希与权威哈希对账，不一致仅告警（客户端自行发起重同步）。只比对已记录的哈希、每条消息限量，
+    // 不为不可信请求现算世界哈希；告警按槽位限频，避免日志 warn 级刷盘被放大。
+    const int hashCount = std::min(push.client_hashes_size(), kMaxClientHashesPerPush);
+    for (int i = 0; i < hashCount; ++i)
     {
-        const std::uint64_t authorityHash = m_authority->hashAt(clientHash.frame());
-        if (authorityHash != 0 && authorityHash != clientHash.hash())
-            spdlog::warn("BattleRoom {} slot {} frame {} hash mismatch client={:016x} server={:016x}",
-                         m_config.battleId,
-                         slot->slot,
-                         clientHash.frame(),
-                         clientHash.hash(),
-                         authorityHash);
+        const auto& clientHash            = push.client_hashes(i);
+        const std::uint64_t authorityHash = m_authority->recordedHashAt(clientHash.frame());
+        if (authorityHash == 0 || authorityHash == clientHash.hash())
+            continue;
+        const std::uint64_t now = m_authority->currentFrame();
+        if (now < slot->nextMismatchLogFrame)
+        {
+            ++slot->suppressedMismatches;
+            continue;
+        }
+        spdlog::warn("BattleRoom {} slot {} frame {} hash mismatch client={:016x} server={:016x} (suppressed {})",
+                     m_config.battleId,
+                     slot->slot,
+                     clientHash.frame(),
+                     clientHash.hash(),
+                     authorityHash,
+                     slot->suppressedMismatches);
+        slot->suppressedMismatches = 0;
+        slot->nextMismatchLogFrame = now + kHashMismatchLogIntervalFrames;
     }
 }
 
@@ -258,9 +356,15 @@ void BattleRoom::handleResync(std::uint32_t sessionId, const PB::Battle::BattleR
         return;
     if (req.battle_id() != m_config.battleId)
         return;
-    if (!findSlot(sessionId))
+    PlayerSlot* slot = findSlot(sessionId);
+    if (!slot)
         return;
-
+    // 快照序列化代价高：同一槽位冷却期内的重复请求忽略，客户端对账仍不一致时会在冷却后再次请求。
+    const std::uint64_t now = m_authority->currentFrame();
+    if (slot->hasResynced && now < slot->lastResyncFrame + kResyncCooldownFrames)
+        return;
+    slot->hasResynced     = true;
+    slot->lastResyncFrame = now;
     sendWorldSnapshot(sessionId);
 }
 
@@ -274,13 +378,14 @@ void BattleRoom::sendWorldSnapshot(std::uint32_t sessionId)
     push.set_frame(static_cast<std::uint32_t>(m_authority->currentFrame()));
     push.set_world(world);
     push.set_server_time_ms(m_startServerTimeMs + static_cast<std::uint64_t>(m_elapsedMs));
-    // frames_after 留空：快照即当前帧，之后尚无确认帧。
     m_sender.sendSnapshot(sessionId, push);
 }
 
-void BattleRoom::handleLeave(std::uint32_t sessionId)
+void BattleRoom::handleLeave(std::uint32_t sessionId, const PB::Battle::BattleLeaveReq& req)
 {
     if (m_state == State::Ended)
+        return;
+    if (req.battle_id() != m_config.battleId)
         return;
     if (!findSlot(sessionId))
         return;
@@ -324,6 +429,7 @@ RejoinResult BattleRoom::rejoin(std::int64_t playerId, std::uint32_t newSessionI
         p.disconnectedSeconds = 0.0f;
         p.startSent         = false;
         p.echoClientTimeMs  = 0;
+        p.hasResynced       = false;
         spdlog::info("BattleRoom {}: slot {} rejoined with session {} (was {})",
                      m_config.battleId, p.slot, newSessionId, oldSessionId);
         return RejoinResult::Ok;
@@ -388,34 +494,28 @@ void BattleRoom::tick(float dt)
     const std::uint64_t targetFrame =
         static_cast<std::uint64_t>(m_elapsedMs / static_cast<double>(kBattleFrameMs));
 
-    struct ConfirmedFrame
-    {
-        std::uint64_t frame;
-        std::string encoded;
-    };
     std::vector<ConfirmedFrame> stepped;
     std::uint32_t catchUp = 0;
-    while (m_authority->currentFrame() < targetFrame && catchUp < kMaxCatchUpFrames)
+    // 产出结果的那一帧即为最后一帧，之后不再推进。
+    while (!m_authority->outcome() && m_authority->currentFrame() < targetFrame && catchUp < kMaxCatchUpFrames)
     {
         const auto& confirmed = m_authority->step();
-        std::string encoded   = mugen::sim::net::encodeFrameInput(confirmed);
-        stepped.push_back({confirmed.frame, encoded});
-        m_frameHistory.push_back(encoded);
-        if (m_frameHistory.size() > kConfirmedFrameHistory)
-            m_frameHistory.pop_front();
+        stepped.push_back({confirmed.frame, mugen::sim::net::encodeFrameInput(confirmed)});
         ++catchUp;
     }
 
-    // 收集自上次广播以来的新哈希。
+    // 收集自上次广播以来的新哈希（哈希表只保留最近窗口，从上次位置之后开始取）。
     std::vector<std::pair<std::uint64_t, std::uint64_t>> newHashes;
-    for (const auto& [frame, hash] : m_authority->hashes())
+    const auto& hashes = m_authority->hashes();
+    for (auto it = hashes.upper_bound(m_lastSentHashFrame); it != hashes.end(); ++it)
     {
-        if (frame > m_lastSentHashFrame)
-        {
-            newHashes.emplace_back(frame, hash);
-            m_lastSentHashFrame = frame;
-        }
+        newHashes.emplace_back(it->first, it->second);
+        m_lastSentHashFrame = it->first;
     }
+
+    // 先把本 tick 的确认帧（含决出胜负的最后一帧）发出去，客户端才能推进到结束帧后再收到 BattleEndPush。
+    if (!stepped.empty() || !newHashes.empty())
+        broadcastFrames(stepped, newHashes);
 
     // 权威世界产出结果时结算。
     if (auto outcome = m_authority->outcome())
@@ -424,12 +524,12 @@ void BattleRoom::tick(float dt)
                                            ? BattleEndReason::Ko
                                            : BattleEndReason::Timeout;
         end(reason, outcome->winnerCamp);
-        return;
     }
+}
 
-    if (stepped.empty() && newHashes.empty())
-        return;
-
+void BattleRoom::broadcastFrames(const std::vector<ConfirmedFrame>& stepped,
+                                 const std::vector<std::pair<std::uint64_t, std::uint64_t>>& newHashes)
+{
     const std::uint64_t serverTimeMs = m_startServerTimeMs + static_cast<std::uint64_t>(m_elapsedMs);
     for (auto& p : m_config.players)
     {

@@ -1,9 +1,15 @@
 use bytes::Bytes;
 use dashmap::DashMap;
+use dashmap::mapref::entry::Entry;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 
 use base::net::WriterMessage;
+
+/// 协议里的 service_id 是 u32，网关内部用 u8 存储；超出范围必须拒绝，不能截断成别的服务。
+pub fn service_id_from_wire(raw: u32) -> Option<u8> {
+    u8::try_from(raw).ok()
+}
 
 #[derive(Clone, Debug)]
 pub struct ServiceLoad {
@@ -68,33 +74,35 @@ impl ServerRegistry {
         instance_id: u32,
         tx: mpsc::UnboundedSender<WriterMessage>,
     ) -> RegisterResult {
-        if let Some(conn) = self.conns.get(&session_id) {
-            if conn.service_id == service_id && conn.instance_id == instance_id {
-                return RegisterResult::AlreadyRegistered;
+        // 用 entry 持有分片写锁完成"检查+插入"，避免两个连接并发注册同一实例时都通过检查。
+        // 锁顺序固定为 conns -> instances；其他路径不会在持有 instances 锁时再锁 conns。
+        let conn_entry = match self.conns.entry(session_id) {
+            Entry::Occupied(conn) => {
+                let conn = conn.get();
+                if conn.service_id == service_id && conn.instance_id == instance_id {
+                    return RegisterResult::AlreadyRegistered;
+                }
+                return RegisterResult::SessionAlreadyRegistered;
             }
-            return RegisterResult::SessionAlreadyRegistered;
-        }
+            Entry::Vacant(entry) => entry,
+        };
 
-        let instance_key = (service_id, instance_id);
-        if let Some(registered_session_id) = self.instances.get(&instance_key)
-            && *registered_session_id != session_id
-        {
-            return RegisterResult::InstanceAlreadyRegistered;
+        match self.instances.entry((service_id, instance_id)) {
+            // conns 与 instances 总是成对写入，本连接还没有 conn 记录，占用者必然是别的连接。
+            Entry::Occupied(_) => RegisterResult::InstanceAlreadyRegistered,
+            Entry::Vacant(instance_entry) => {
+                instance_entry.insert(session_id);
+                conn_entry.insert(BackendConn {
+                    service_id,
+                    instance_id,
+                    session_id,
+                    tx,
+                    load: ServiceLoad::default(),
+                    latency_ms: None,
+                });
+                RegisterResult::Registered
+            }
         }
-
-        self.instances.insert(instance_key, session_id);
-        self.conns.insert(
-            session_id,
-            BackendConn {
-                service_id,
-                instance_id,
-                session_id,
-                tx,
-                load: ServiceLoad::default(),
-                latency_ms: None,
-            },
-        );
-        RegisterResult::Registered
     }
 
     pub fn remove(&self, session_id: u32) -> Option<(u8, u32)> {
@@ -368,6 +376,25 @@ mod tests {
             RegisterResult::Registered
         );
 
+        assert_eq!(registry.list_all(), vec![(1, 1)]);
+    }
+
+    #[test]
+    fn concurrent_register_same_instance_admits_exactly_one_session() {
+        let registry = ServerRegistry::new();
+        let handles: Vec<_> = (0..16u32)
+            .map(|session_id| {
+                let registry = registry.clone();
+                std::thread::spawn(move || register_with_result(&registry, 100 + session_id, 1, 1))
+            })
+            .collect();
+        let registered = handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .filter(|result| *result == RegisterResult::Registered)
+            .count();
+
+        assert_eq!(registered, 1);
         assert_eq!(registry.list_all(), vec![(1, 1)]);
     }
 

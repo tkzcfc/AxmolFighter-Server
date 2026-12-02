@@ -47,6 +47,16 @@ pub fn try_extract_frame(buf: &mut BytesMut) -> anyhow::Result<Option<BackendFra
     }))
 }
 
+/// 请求 serial(-id) 对应的响应 serial(+id)。
+/// 只有 serial<0 才是请求；i32::MIN 取反会溢出，没有合法的响应 serial，视为非法请求。
+pub fn response_serial(request_serial: i32) -> Option<i32> {
+    if request_serial < 0 {
+        request_serial.checked_neg()
+    } else {
+        None
+    }
+}
+
 pub fn encode_frame(cmd: u8, msg_id: u16, serial: i32, session_id: u32, payload: &[u8]) -> Bytes {
     let total_len = BACKEND_HEADER_SIZE + payload.len();
     let mut buf = BytesMut::with_capacity(total_len);
@@ -57,4 +67,18 @@ pub fn encode_frame(cmd: u8, msg_id: u16, serial: i32, session_id: u32, payload:
     buf.put_u32(session_id);
     buf.put_slice(payload);
     buf.freeze()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn response_serial_only_for_valid_requests() {
+        assert_eq!(response_serial(-5), Some(5));
+        assert_eq!(response_serial(-i32::MAX), Some(i32::MAX));
+        assert_eq!(response_serial(i32::MIN), None);
+        assert_eq!(response_serial(0), None);
+        assert_eq!(response_serial(5), None);
+    }
 }

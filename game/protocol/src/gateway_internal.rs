@@ -80,7 +80,8 @@ pub mod server_reg_req {
 #[allow(clippy::derive_partial_eq_without_eq)]
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ServerRegResp {
-    /// 注册结果，0 表示成功。
+    /// 注册结果：0 成功；1 同一连接更换注册身份；2 服务实例已被其他连接注册；
+    /// 3 service_id 超出网关支持的 u8 范围（0–255）。
     #[prost(uint32, tag = "1")]
     pub code: u32,
     /// 网关当前已知的其他服务实例。
@@ -202,7 +203,8 @@ pub struct BindServiceResp {
     /// 实际绑定的服务实例 id。
     #[prost(uint32, tag = "3")]
     pub instance_id: u32,
-    /// 绑定结果，0 表示成功。
+    /// 绑定结果：0 成功；1 无可用服务；2 指定实例不可达；3 请求方尚未注册；
+    /// 4 service_id 超出网关支持的 u8 范围（0–255）。
     #[prost(uint32, tag = "4")]
     pub code: u32,
     /// 结果说明。
@@ -318,7 +320,7 @@ pub struct UnbindServiceResp {
     /// 服务类型。
     #[prost(uint32, tag = "2")]
     pub service_id: u32,
-    /// 解绑结果，0 表示成功。
+    /// 解绑结果：0 成功；1 service_id 超出网关支持的 u8 范围（0–255）。
     #[prost(uint32, tag = "3")]
     pub code: u32,
     /// 结果说明。
@@ -690,6 +692,7 @@ pub mod server_offline_push {
     }
 }
 /// 请求网关把一段内部帧转发给其他后端服务。
+/// 拒绝时以 PB.GatewayClient.GatewayErrorResp 返回错误；code=4 表示目标 service_id 超出 u8 范围（0–255）。
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
 #[allow(clippy::derive_partial_eq_without_eq)]
 #[derive(Clone, PartialEq, ::prost::Message)]

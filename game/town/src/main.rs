@@ -1,6 +1,7 @@
 mod config;
 mod delegate;
 mod scene;
+mod tables;
 
 use std::env;
 use std::sync::Arc;
@@ -14,6 +15,7 @@ use tracing::info;
 use crate::config::TownConfig;
 use crate::delegate::TownDelegate;
 use crate::scene::SyncConfig;
+use crate::tables::TownTables;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -27,7 +29,9 @@ async fn main() -> anyhow::Result<()> {
     let config_path = env::args()
         .nth(1)
         .unwrap_or_else(|| "town.toml".to_string());
-    let config = TownConfig::load_or_default(&config_path)?;
+    let config = TownConfig::load(&config_path)?;
+    let tables = Arc::new(TownTables::load(&config.tables.dir)?);
+    info!("config tables loaded from {}", config.tables.dir.display());
 
     let gateway_addr = config.gateway.addr.clone();
     let instance_id = config.server.instance_id;
@@ -55,7 +59,7 @@ async fn main() -> anyhow::Result<()> {
             reconnect_interval,
         },
         move |session, shutdown| {
-            Arc::new(TownDelegate::new(session, shutdown, instance_id, sync))
+            Arc::new(TownDelegate::new(session, shutdown, instance_id, sync, tables))
                 as Arc<dyn BackendDelegate>
         },
     );

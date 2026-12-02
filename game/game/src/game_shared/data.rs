@@ -49,8 +49,12 @@ impl Default for CharacterProgress {
 }
 
 impl GameShared {
-    pub fn next_battle_id(&self) -> u32 {
-        self.battle_id_seed.fetch_add(1, Ordering::Relaxed)
+    /// 从数据库序列取下一个战斗 id：跨重启、跨 game 实例唯一。
+    pub async fn next_battle_id(&self) -> Result<u32, sqlx::Error> {
+        let id = sqlx::query_scalar::<_, i64>("SELECT nextval('battle_ids')")
+            .fetch_one(&self.pool)
+            .await?;
+        u32::try_from(id).map_err(|e| sqlx::Error::Decode(Box::new(e)))
     }
 
     pub fn next_random_seed(&self) -> u64 {
@@ -62,16 +66,14 @@ impl GameShared {
         }
     }
 
-    pub async fn query_max_character_count(&self) -> i32 {
-        match sqlx::query_scalar::<_, i64>(
+    /// 该设置由迁移写入；缺失视为数据错误，不回退默认值。
+    pub async fn query_max_character_count(&self) -> Result<i32, sqlx::Error> {
+        let v = sqlx::query_scalar::<_, i64>(
             "SELECT value_int FROM server_settings WHERE key = 'max_character_count'",
         )
-        .fetch_optional(&self.pool)
-        .await
-        {
-            Ok(Some(v)) => v as i32,
-            _ => 10,
-        }
+        .fetch_one(&self.pool)
+        .await?;
+        i32::try_from(v).map_err(|e| sqlx::Error::Decode(Box::new(e)))
     }
 
     pub fn character_to_proto(
@@ -111,30 +113,21 @@ impl GameShared {
     pub async fn load_character_lists(
         &self,
         character_id: i64,
-    ) -> (Vec<FashionInfo>, Vec<EquipmentInfo>) {
-        let mut map = self.load_lists_for_ids(&[character_id]).await;
-        map.remove(&character_id).unwrap_or_default()
+    ) -> Result<(Vec<FashionInfo>, Vec<EquipmentInfo>), sqlx::Error> {
+        let mut map = self.load_lists_for_ids(&[character_id]).await?;
+        Ok(map.remove(&character_id).unwrap_or_default())
     }
 
-    pub async fn load_character_progress(&self, character_id: i64) -> CharacterProgress {
-        let armament_appearance_id = sqlx::query_scalar::<_, i32>(
-            "SELECT armament_appearance_id FROM characters WHERE id = $1",
+    pub async fn load_character_progress(
+        &self,
+        character_id: i64,
+    ) -> Result<CharacterProgress, sqlx::Error> {
+        let (armament_appearance_id, active_pet_id) = sqlx::query_as::<_, (i32, i32)>(
+            "SELECT armament_appearance_id, active_pet_id FROM characters WHERE id = $1",
         )
         .bind(character_id)
-        .fetch_optional(&self.pool)
-        .await
-        .ok()
-        .flatten()
-        .unwrap_or(0);
-
-        let active_pet_id =
-            sqlx::query_scalar::<_, i32>("SELECT active_pet_id FROM characters WHERE id = $1")
-                .bind(character_id)
-                .fetch_optional(&self.pool)
-                .await
-                .ok()
-                .flatten()
-                .unwrap_or(0);
+        .fetch_one(&self.pool)
+        .await?;
 
         let arm_rows = sqlx::query_as::<_, (i32, i32, i32, i32, i32, i32)>(
             "SELECT config_id, level, star, grade, skin_id, skill_id FROM character_armaments \
@@ -142,26 +135,23 @@ impl GameShared {
         )
         .bind(character_id)
         .fetch_all(&self.pool)
-        .await
-        .unwrap_or_default();
+        .await?;
 
         let slot_rows = sqlx::query_as::<_, (i32, i32)>(
             "SELECT slot, leaf_id FROM character_skill_slots WHERE character_id = $1 ORDER BY slot ASC",
         )
         .bind(character_id)
         .fetch_all(&self.pool)
-        .await
-        .unwrap_or_default();
+        .await?;
 
         let pet_rows = sqlx::query_as::<_, (i32, i32, i32)>(
             "SELECT config_id, level, star FROM character_pets WHERE character_id = $1 ORDER BY config_id ASC",
         )
         .bind(character_id)
         .fetch_all(&self.pool)
-        .await
-        .unwrap_or_default();
+        .await?;
 
-        CharacterProgress {
+        Ok(CharacterProgress {
             armaments: arm_rows
                 .into_iter()
                 .map(|(config_id, level, star, grade, skin_id, skill_id)| ArmamentInfo {
@@ -187,10 +177,13 @@ impl GameShared {
                 })
                 .collect(),
             active_pet_id,
-        }
+        })
     }
 
-    pub async fn load_character_by_id(&self, character_id: i64) -> Option<CharacterInfo> {
+    pub async fn load_character_by_id(
+        &self,
+        character_id: i64,
+    ) -> Result<Option<CharacterInfo>, sqlx::Error> {
         let row = sqlx::query_as::<_, CharacterRow>(
             "SELECT id, name, class_id, gender, level, exp, gold, hair_fashion_id, clothes_fashion_id, skin_fashion_id, \
              armament_appearance_id, active_pet_id \
@@ -198,12 +191,14 @@ impl GameShared {
         )
         .bind(character_id)
         .fetch_optional(&self.pool)
-        .await
-        .ok()??;
+        .await?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
 
-        let (fashions, equipments) = self.load_character_lists(character_id).await;
-        let progress = self.load_character_progress(character_id).await;
-        Some(row_to_character(row, fashions, equipments, progress))
+        let (fashions, equipments) = self.load_character_lists(character_id).await?;
+        let progress = self.load_character_progress(character_id).await?;
+        Ok(Some(row_to_character(row, fashions, equipments, progress)))
     }
 
     pub async fn load_characters_for_player(
@@ -220,7 +215,7 @@ impl GameShared {
         .await?;
 
         let ids: Vec<i64> = rows.iter().map(|r| r.0).collect();
-        let mut lists = self.load_lists_for_ids(&ids).await;
+        let mut lists = self.load_lists_for_ids(&ids).await?;
         let mut out = Vec::with_capacity(rows.len());
         for row in rows {
             let (fashions, equipments) = lists.remove(&row.0).unwrap_or_default();
@@ -238,13 +233,13 @@ impl GameShared {
     async fn load_lists_for_ids(
         &self,
         ids: &[i64],
-    ) -> HashMap<i64, (Vec<FashionInfo>, Vec<EquipmentInfo>)> {
+    ) -> Result<HashMap<i64, (Vec<FashionInfo>, Vec<EquipmentInfo>)>, sqlx::Error> {
         let mut map: HashMap<i64, (Vec<FashionInfo>, Vec<EquipmentInfo>)> = HashMap::new();
         for id in ids {
             map.insert(*id, (Vec::new(), Vec::new()));
         }
         if ids.is_empty() {
-            return map;
+            return Ok(map);
         }
 
         let fashion_rows = sqlx::query_as::<_, (i64, i64, i32, i32, bool)>(
@@ -253,8 +248,7 @@ impl GameShared {
         )
         .bind(ids)
         .fetch_all(&self.pool)
-        .await
-        .unwrap_or_default();
+        .await?;
 
         for (id, character_id, config_id, position, worn) in fashion_rows {
             if let Some((fashions, _)) = map.get_mut(&character_id) {
@@ -273,8 +267,7 @@ impl GameShared {
         )
         .bind(ids)
         .fetch_all(&self.pool)
-        .await
-        .unwrap_or_default();
+        .await?;
 
         for (id, owner_id, config_id, enhance_level, refine_level, slot) in equip_rows {
             if let Some((_, equipments)) = map.get_mut(&owner_id) {
@@ -289,7 +282,7 @@ impl GameShared {
             }
         }
 
-        map
+        Ok(map)
     }
 }
 

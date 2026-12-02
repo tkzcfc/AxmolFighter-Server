@@ -10,7 +10,7 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, warn};
 
-use crate::codec::{BackendFrame, encode_frame, try_extract_frame};
+use crate::codec::{BackendFrame, encode_frame, response_serial, try_extract_frame};
 use crate::delegate::{BackendDelegate, common_error_response};
 use crate::gateway_client::GatewaySender;
 use crate::handler::MessageHandler;
@@ -114,12 +114,20 @@ impl BackendSession {
     /// 解帧 → 调 delegate → 框架自动回包(request)或打日志(push)。
     async fn process_server_message(&self, source: ServerSource, inner: BackendFrame) {
         let serial = inner.serial;
+        if serial == i32::MIN {
+            // -i32::MIN 溢出，无法构造响应 serial。
+            warn!(
+                "dropped server message with invalid serial={} msg_id={} source={}",
+                serial, inner.msg_id, source
+            );
+            return;
+        }
         match decode_message(inner.msg_id as u32, &inner.payload) {
             Ok(msg) => {
                 let Some(delegate) = self.delegate() else {
                     return;
                 };
-                if serial < 0 {
+                if let Some(reply_serial) = response_serial(serial) {
                     let resp = match delegate.on_server_request(source, msg).await {
                         Ok(resp) => resp,
                         Err(err) => {
@@ -127,7 +135,7 @@ impl BackendSession {
                             common_error_response(err)
                         }
                     };
-                    if let Err(err) = self.send_server_msg(source, &resp, -serial) {
+                    if let Err(err) = self.send_server_msg(source, &resp, reply_serial) {
                         warn!("failed to reply server request serial={}: {}", serial, err);
                     }
                 } else if serial > 0 {
@@ -145,10 +153,11 @@ impl BackendSession {
                     "failed to decode server message msg_id={} source={}: {}",
                     inner.msg_id, source, err
                 );
-                if serial != 0 {
+                // 只有请求需要回包；serial>0 的响应若回包会变成一个新的“请求”。
+                if let Some(reply_serial) = response_serial(serial) {
                     let resp =
                         common_error_response(format!("decode server message failed: {err}"));
-                    let _ = self.send_server_msg(source, &resp, -serial);
+                    let _ = self.send_server_msg(source, &resp, reply_serial);
                 }
             }
         }
@@ -252,6 +261,14 @@ impl BackendSession {
                         );
                     }
                 } else {
+                    // dispatch_business_frame 已拒绝 serial>0 与 i32::MIN，这里只剩合法请求。
+                    let Some(reply_serial) = response_serial(frame.serial) else {
+                        warn!(
+                            "dropped client frame with invalid serial={} session={} msg_id={}",
+                            frame.serial, frame.session_id, frame.msg_id
+                        );
+                        return;
+                    };
                     let resp = match d.on_client_request(msg).await {
                         Ok(resp) => resp,
                         Err(err) => {
@@ -262,7 +279,7 @@ impl BackendSession {
                             common_error_response(err)
                         }
                     };
-                    self.send_msg(&resp, -frame.serial, frame.session_id);
+                    self.send_msg(&resp, reply_serial, frame.session_id);
                 }
             }
             Err(err) => {
@@ -384,7 +401,7 @@ impl BackendSession {
 
     // ── 控制帧处理(读循环内联,同步) ────────────────────────
 
-    fn handle_control_frame(&self, frame: BackendFrame) {
+    pub fn handle_control_frame(&self, frame: BackendFrame) {
         if frame.serial > 0 {
             if !self
                 .rpc
@@ -487,16 +504,14 @@ impl BackendSession {
     // ── 业务帧处理(读循环内联,同步) ────────────────────────
 
     pub fn dispatch_business_frame(&self, frame: BackendFrame) {
-        if frame.serial > 0 {
-            if !self
-                .rpc
-                .resolve_pending_response(frame.serial, frame.msg_id, frame.payload)
-            {
-                debug!(
-                    "ignored unmatched client response serial={} session={}",
-                    frame.serial, frame.session_id
-                );
-            }
+        // 业务帧只承载客户端消息；服务间响应走 ForwardToServerReq 控制帧，网关响应走控制帧。
+        // 客户端没有合法的响应(serial>0)可发，若交给 RPC 表就能伪造服务间 RPC 回复，必须拒绝。
+        // i32::MIN 无法取反成响应 serial，同样拒绝。
+        if frame.serial > 0 || frame.serial == i32::MIN {
+            warn!(
+                "rejected client frame with invalid serial={} session={} msg_id={}",
+                frame.serial, frame.session_id, frame.msg_id
+            );
             return;
         }
 
@@ -510,8 +525,8 @@ impl BackendSession {
                 Ok(()) => {}
                 Err(mpsc::error::TrySendError::Full(frame)) => {
                     warn!("session {} mailbox full", sid);
-                    if frame.serial != 0 {
-                        self.send_msg(&common_error_response("mailbox full"), -frame.serial, sid);
+                    if let Some(reply_serial) = response_serial(frame.serial) {
+                        self.send_msg(&common_error_response("mailbox full"), reply_serial, sid);
                     }
                 }
                 Err(mpsc::error::TrySendError::Closed(_)) => {
@@ -553,5 +568,35 @@ impl MessageHandler for BackendSession {
 
     fn on_business_frame(&self, frame: BackendFrame) {
         self.dispatch_business_frame(frame);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bytes::Bytes;
+
+    #[test]
+    fn client_frame_with_response_serial_cannot_resolve_rpc() {
+        let session = BackendSession::new(0, 1);
+        let request_id = session.rpc.next_request_id();
+        let (tx, mut rx) = oneshot::channel::<PendingResponse>();
+        session.rpc.insert_pending(request_id, tx);
+
+        for serial in [request_id, i32::MIN] {
+            session.dispatch_business_frame(BackendFrame {
+                cmd: BACKEND_CMD_BUSINESS,
+                msg_id: 1,
+                serial,
+                session_id: 42,
+                payload: Bytes::new(),
+            });
+        }
+
+        // pending 仍在等待，说明客户端帧没有被当成 RPC 响应。
+        assert!(matches!(
+            rx.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
     }
 }

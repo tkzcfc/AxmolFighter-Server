@@ -29,6 +29,8 @@ struct FakeSender final : public battle::IBattleSender
     std::vector<std::uint32_t> startTo;
     std::vector<std::uint32_t> framesTo;
     std::vector<std::uint32_t> snapshotTo;
+    // 每条 BattleEndPush 发出时已发出的 BattleFramesPush 条数（检查发送顺序）。
+    std::vector<std::size_t> endsAfterFrames;
 
     void sendStart(std::uint32_t session, const PB::Battle::BattleStartPush& p) override
     {
@@ -48,6 +50,7 @@ struct FakeSender final : public battle::IBattleSender
     void sendEnd(std::uint32_t, const PB::Battle::BattleEndPush& p) override
     {
         ends.push_back(p);
+        endsAfterFrames.push_back(frames.size());
     }
     void sendResult(const PB::BattleInternal::BattleResultReq& r) override
     {

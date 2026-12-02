@@ -39,8 +39,12 @@ inline constexpr float kDefaultReconnectGraceSeconds = 60.0f;
 inline constexpr float kEndDestroySeconds = 3.0f;
 // 单次 tick 追赶帧数上限。
 inline constexpr std::uint32_t kMaxCatchUpFrames = 5;
-// 已确认帧历史环容量，供重同步查询。
-inline constexpr std::size_t kConfirmedFrameHistory = 300;
+// 单条 BattleInputPush 最多对账的客户端哈希条数；客户端正常每条只带新增的 1~2 条，超出部分忽略。
+inline constexpr int kMaxClientHashesPerPush = 4;
+// 同一槽位两次 BattleResyncReq 之间的最小间隔（权威帧数，约 1 秒）；间隔内的请求忽略，防止快照序列化被刷爆。
+inline constexpr std::uint64_t kResyncCooldownFrames = 30;
+// 同一槽位哈希不一致告警日志的最小间隔（权威帧数，约 10 秒）；间隔内的不一致只计数，下次告警时一并报出。
+inline constexpr std::uint64_t kHashMismatchLogIntervalFrames = 300;
 
 // 单个已入座玩家。
 struct PlayerSlot
@@ -67,6 +71,12 @@ struct PlayerSlot
     bool startSent = false;
     // 最近一次收到的 BattleInputPush.client_time_ms，下一条 BattleFramesPush 回显后清零（0 表示无待回显）。
     std::uint64_t echoClientTimeMs = 0;
+    // 最近一次响应 BattleResyncReq 时的权威帧号；hasResynced 为 false 时无意义。
+    std::uint64_t lastResyncFrame = 0;
+    bool hasResynced = false;
+    // 下一次允许输出哈希不一致告警的权威帧号，以及此前被抑制的不一致次数。
+    std::uint64_t nextMismatchLogFrame = 0;
+    std::uint32_t suppressedMismatches = 0;
 };
 
 // 战斗房间创建参数（已从 BattleCreateReq 解析）。
@@ -79,6 +89,32 @@ struct BattleRoomConfig
     // 断线重连宽限秒数，超时未回来判负 Disconnect。
     float reconnectGraceSeconds = kDefaultReconnectGraceSeconds;
     std::vector<PlayerSlot> players;
+};
+
+// BattleRoomManager::createRoom 的结果；非 Ok 时房间未创建、会话路由不变。
+enum class CreateRoomResult : int32_t
+{
+    Ok = 0,
+    // battle_id 为 0。
+    InvalidBattleId = 1,
+    // 同一 battle_id 的房间已存在（不复用，不登记会话）。
+    DuplicateBattle = 2,
+    // 房间数已达 max_battles。
+    RoomLimit = 3,
+    // 加上本场会话后超过 max_sessions。
+    SessionLimit = 4,
+    // 某个会话已在另一场战斗中。
+    SessionInUse = 5,
+    // 创建参数未通过 BattleRoom::create 校验（阵营 / 槽位 / 会话 / 职业 / 等级 / 装配 / 世界引导）。
+    Rejected = 6,
+};
+
+// 撤销只允许等待就绪的房间，避免抹掉已经开始的战斗及其结果。
+enum class CancelRoomResult : int32_t
+{
+    Ok = 0,
+    NoBattle = 1,
+    NotWaitingReady = 2,
 };
 
 // BattleRoom::rejoin 的结果。

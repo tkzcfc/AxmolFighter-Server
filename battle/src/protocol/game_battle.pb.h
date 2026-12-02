@@ -45,6 +45,12 @@ struct TableStruct_game_5fbattle_2eproto {
 };
 namespace PB {
 namespace BattleInternal {
+class BattleCancelReq;
+struct BattleCancelReqDefaultTypeInternal;
+extern BattleCancelReqDefaultTypeInternal _BattleCancelReq_default_instance_;
+class BattleCancelResp;
+struct BattleCancelRespDefaultTypeInternal;
+extern BattleCancelRespDefaultTypeInternal _BattleCancelResp_default_instance_;
 class BattleCreateReq;
 struct BattleCreateReqDefaultTypeInternal;
 extern BattleCreateReqDefaultTypeInternal _BattleCreateReq_default_instance_;
@@ -63,6 +69,8 @@ extern BattleResultReqDefaultTypeInternal _BattleResultReq_default_instance_;
 }  // namespace BattleInternal
 }  // namespace PB
 PROTOBUF_NAMESPACE_OPEN
+template<> ::PB::BattleInternal::BattleCancelReq* Arena::CreateMaybeMessage<::PB::BattleInternal::BattleCancelReq>(Arena*);
+template<> ::PB::BattleInternal::BattleCancelResp* Arena::CreateMaybeMessage<::PB::BattleInternal::BattleCancelResp>(Arena*);
 template<> ::PB::BattleInternal::BattleCreateReq* Arena::CreateMaybeMessage<::PB::BattleInternal::BattleCreateReq>(Arena*);
 template<> ::PB::BattleInternal::BattleCreateResp* Arena::CreateMaybeMessage<::PB::BattleInternal::BattleCreateResp>(Arena*);
 template<> ::PB::BattleInternal::BattleRejoinReq* Arena::CreateMaybeMessage<::PB::BattleInternal::BattleRejoinReq>(Arena*);
@@ -177,6 +185,48 @@ inline const std::string& BattleRejoinResp_MsgId_Name(T enum_t_value) {
 }
 bool BattleRejoinResp_MsgId_Parse(
     ::PROTOBUF_NAMESPACE_ID::ConstStringParam name, BattleRejoinResp_MsgId* value);
+enum BattleCancelReq_MsgId : int {
+  BattleCancelReq_MsgId_None = 0,
+  BattleCancelReq_MsgId_Id = 60005,
+  BattleCancelReq_MsgId_BattleCancelReq_MsgId_INT_MIN_SENTINEL_DO_NOT_USE_ = std::numeric_limits<int32_t>::min(),
+  BattleCancelReq_MsgId_BattleCancelReq_MsgId_INT_MAX_SENTINEL_DO_NOT_USE_ = std::numeric_limits<int32_t>::max()
+};
+bool BattleCancelReq_MsgId_IsValid(int value);
+constexpr BattleCancelReq_MsgId BattleCancelReq_MsgId_MsgId_MIN = BattleCancelReq_MsgId_None;
+constexpr BattleCancelReq_MsgId BattleCancelReq_MsgId_MsgId_MAX = BattleCancelReq_MsgId_Id;
+constexpr int BattleCancelReq_MsgId_MsgId_ARRAYSIZE = BattleCancelReq_MsgId_MsgId_MAX + 1;
+
+const std::string& BattleCancelReq_MsgId_Name(BattleCancelReq_MsgId value);
+template<typename T>
+inline const std::string& BattleCancelReq_MsgId_Name(T enum_t_value) {
+  static_assert(::std::is_same<T, BattleCancelReq_MsgId>::value ||
+    ::std::is_integral<T>::value,
+    "Incorrect type passed to function BattleCancelReq_MsgId_Name.");
+  return BattleCancelReq_MsgId_Name(static_cast<BattleCancelReq_MsgId>(enum_t_value));
+}
+bool BattleCancelReq_MsgId_Parse(
+    ::PROTOBUF_NAMESPACE_ID::ConstStringParam name, BattleCancelReq_MsgId* value);
+enum BattleCancelResp_MsgId : int {
+  BattleCancelResp_MsgId_None = 0,
+  BattleCancelResp_MsgId_Id = 60006,
+  BattleCancelResp_MsgId_BattleCancelResp_MsgId_INT_MIN_SENTINEL_DO_NOT_USE_ = std::numeric_limits<int32_t>::min(),
+  BattleCancelResp_MsgId_BattleCancelResp_MsgId_INT_MAX_SENTINEL_DO_NOT_USE_ = std::numeric_limits<int32_t>::max()
+};
+bool BattleCancelResp_MsgId_IsValid(int value);
+constexpr BattleCancelResp_MsgId BattleCancelResp_MsgId_MsgId_MIN = BattleCancelResp_MsgId_None;
+constexpr BattleCancelResp_MsgId BattleCancelResp_MsgId_MsgId_MAX = BattleCancelResp_MsgId_Id;
+constexpr int BattleCancelResp_MsgId_MsgId_ARRAYSIZE = BattleCancelResp_MsgId_MsgId_MAX + 1;
+
+const std::string& BattleCancelResp_MsgId_Name(BattleCancelResp_MsgId value);
+template<typename T>
+inline const std::string& BattleCancelResp_MsgId_Name(T enum_t_value) {
+  static_assert(::std::is_same<T, BattleCancelResp_MsgId>::value ||
+    ::std::is_integral<T>::value,
+    "Incorrect type passed to function BattleCancelResp_MsgId_Name.");
+  return BattleCancelResp_MsgId_Name(static_cast<BattleCancelResp_MsgId>(enum_t_value));
+}
+bool BattleCancelResp_MsgId_Parse(
+    ::PROTOBUF_NAMESPACE_ID::ConstStringParam name, BattleCancelResp_MsgId* value);
 // ===================================================================
 
 class BattleCreateReq final :
@@ -1139,6 +1189,318 @@ class BattleRejoinResp final :
   union { Impl_ _impl_; };
   friend struct ::TableStruct_game_5fbattle_2eproto;
 };
+// -------------------------------------------------------------------
+
+class BattleCancelReq final :
+    public ::PROTOBUF_NAMESPACE_ID::MessageLite /* @@protoc_insertion_point(class_definition:PB.BattleInternal.BattleCancelReq) */ {
+ public:
+  inline BattleCancelReq() : BattleCancelReq(nullptr) {}
+  ~BattleCancelReq() override;
+  explicit PROTOBUF_CONSTEXPR BattleCancelReq(::PROTOBUF_NAMESPACE_ID::internal::ConstantInitialized);
+
+  BattleCancelReq(const BattleCancelReq& from);
+  BattleCancelReq(BattleCancelReq&& from) noexcept
+    : BattleCancelReq() {
+    *this = ::std::move(from);
+  }
+
+  inline BattleCancelReq& operator=(const BattleCancelReq& from) {
+    CopyFrom(from);
+    return *this;
+  }
+  inline BattleCancelReq& operator=(BattleCancelReq&& from) noexcept {
+    if (this == &from) return *this;
+    if (GetOwningArena() == from.GetOwningArena()
+  #ifdef PROTOBUF_FORCE_COPY_IN_MOVE
+        && GetOwningArena() != nullptr
+  #endif  // !PROTOBUF_FORCE_COPY_IN_MOVE
+    ) {
+      InternalSwap(&from);
+    } else {
+      CopyFrom(from);
+    }
+    return *this;
+  }
+
+  static const BattleCancelReq& default_instance() {
+    return *internal_default_instance();
+  }
+  static inline const BattleCancelReq* internal_default_instance() {
+    return reinterpret_cast<const BattleCancelReq*>(
+               &_BattleCancelReq_default_instance_);
+  }
+  static constexpr int kIndexInFileMessages =
+    5;
+
+  friend void swap(BattleCancelReq& a, BattleCancelReq& b) {
+    a.Swap(&b);
+  }
+  inline void Swap(BattleCancelReq* other) {
+    if (other == this) return;
+  #ifdef PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() != nullptr &&
+        GetOwningArena() == other->GetOwningArena()) {
+   #else  // PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() == other->GetOwningArena()) {
+  #endif  // !PROTOBUF_FORCE_COPY_IN_SWAP
+      InternalSwap(other);
+    } else {
+      ::PROTOBUF_NAMESPACE_ID::internal::GenericSwap(this, other);
+    }
+  }
+  void UnsafeArenaSwap(BattleCancelReq* other) {
+    if (other == this) return;
+    GOOGLE_DCHECK(GetOwningArena() == other->GetOwningArena());
+    InternalSwap(other);
+  }
+
+  // implements Message ----------------------------------------------
+
+  BattleCancelReq* New(::PROTOBUF_NAMESPACE_ID::Arena* arena = nullptr) const final {
+    return CreateMaybeMessage<BattleCancelReq>(arena);
+  }
+  void CheckTypeAndMergeFrom(const ::PROTOBUF_NAMESPACE_ID::MessageLite& from)  final;
+  void CopyFrom(const BattleCancelReq& from);
+  void MergeFrom(const BattleCancelReq& from);
+  PROTOBUF_ATTRIBUTE_REINITIALIZES void Clear() final;
+  bool IsInitialized() const final;
+
+  size_t ByteSizeLong() const final;
+  const char* _InternalParse(const char* ptr, ::PROTOBUF_NAMESPACE_ID::internal::ParseContext* ctx) final;
+  uint8_t* _InternalSerialize(
+      uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const final;
+  int GetCachedSize() const final { return _impl_._cached_size_.Get(); }
+
+  private:
+  void SharedCtor(::PROTOBUF_NAMESPACE_ID::Arena* arena, bool is_message_owned);
+  void SharedDtor();
+  void SetCachedSize(int size) const;
+  void InternalSwap(BattleCancelReq* other);
+
+  private:
+  friend class ::PROTOBUF_NAMESPACE_ID::internal::AnyMetadata;
+  static ::PROTOBUF_NAMESPACE_ID::StringPiece FullMessageName() {
+    return "PB.BattleInternal.BattleCancelReq";
+  }
+  protected:
+  explicit BattleCancelReq(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                       bool is_message_owned = false);
+  public:
+
+  std::string GetTypeName() const final;
+
+  // nested types ----------------------------------------------------
+
+  typedef BattleCancelReq_MsgId MsgId;
+  static constexpr MsgId None =
+    BattleCancelReq_MsgId_None;
+  static constexpr MsgId Id =
+    BattleCancelReq_MsgId_Id;
+  static inline bool MsgId_IsValid(int value) {
+    return BattleCancelReq_MsgId_IsValid(value);
+  }
+  static constexpr MsgId MsgId_MIN =
+    BattleCancelReq_MsgId_MsgId_MIN;
+  static constexpr MsgId MsgId_MAX =
+    BattleCancelReq_MsgId_MsgId_MAX;
+  static constexpr int MsgId_ARRAYSIZE =
+    BattleCancelReq_MsgId_MsgId_ARRAYSIZE;
+  template<typename T>
+  static inline const std::string& MsgId_Name(T enum_t_value) {
+    static_assert(::std::is_same<T, MsgId>::value ||
+      ::std::is_integral<T>::value,
+      "Incorrect type passed to function MsgId_Name.");
+    return BattleCancelReq_MsgId_Name(enum_t_value);
+  }
+  static inline bool MsgId_Parse(::PROTOBUF_NAMESPACE_ID::ConstStringParam name,
+      MsgId* value) {
+    return BattleCancelReq_MsgId_Parse(name, value);
+  }
+
+  // accessors -------------------------------------------------------
+
+  enum : int {
+    kBattleIdFieldNumber = 1,
+  };
+  // uint32 battle_id = 1;
+  void clear_battle_id();
+  uint32_t battle_id() const;
+  void set_battle_id(uint32_t value);
+  private:
+  uint32_t _internal_battle_id() const;
+  void _internal_set_battle_id(uint32_t value);
+  public:
+
+  // @@protoc_insertion_point(class_scope:PB.BattleInternal.BattleCancelReq)
+ private:
+  class _Internal;
+
+  template <typename T> friend class ::PROTOBUF_NAMESPACE_ID::Arena::InternalHelper;
+  typedef void InternalArenaConstructable_;
+  typedef void DestructorSkippable_;
+  struct Impl_ {
+    uint32_t battle_id_;
+    mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
+  };
+  union { Impl_ _impl_; };
+  friend struct ::TableStruct_game_5fbattle_2eproto;
+};
+// -------------------------------------------------------------------
+
+class BattleCancelResp final :
+    public ::PROTOBUF_NAMESPACE_ID::MessageLite /* @@protoc_insertion_point(class_definition:PB.BattleInternal.BattleCancelResp) */ {
+ public:
+  inline BattleCancelResp() : BattleCancelResp(nullptr) {}
+  ~BattleCancelResp() override;
+  explicit PROTOBUF_CONSTEXPR BattleCancelResp(::PROTOBUF_NAMESPACE_ID::internal::ConstantInitialized);
+
+  BattleCancelResp(const BattleCancelResp& from);
+  BattleCancelResp(BattleCancelResp&& from) noexcept
+    : BattleCancelResp() {
+    *this = ::std::move(from);
+  }
+
+  inline BattleCancelResp& operator=(const BattleCancelResp& from) {
+    CopyFrom(from);
+    return *this;
+  }
+  inline BattleCancelResp& operator=(BattleCancelResp&& from) noexcept {
+    if (this == &from) return *this;
+    if (GetOwningArena() == from.GetOwningArena()
+  #ifdef PROTOBUF_FORCE_COPY_IN_MOVE
+        && GetOwningArena() != nullptr
+  #endif  // !PROTOBUF_FORCE_COPY_IN_MOVE
+    ) {
+      InternalSwap(&from);
+    } else {
+      CopyFrom(from);
+    }
+    return *this;
+  }
+
+  static const BattleCancelResp& default_instance() {
+    return *internal_default_instance();
+  }
+  static inline const BattleCancelResp* internal_default_instance() {
+    return reinterpret_cast<const BattleCancelResp*>(
+               &_BattleCancelResp_default_instance_);
+  }
+  static constexpr int kIndexInFileMessages =
+    6;
+
+  friend void swap(BattleCancelResp& a, BattleCancelResp& b) {
+    a.Swap(&b);
+  }
+  inline void Swap(BattleCancelResp* other) {
+    if (other == this) return;
+  #ifdef PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() != nullptr &&
+        GetOwningArena() == other->GetOwningArena()) {
+   #else  // PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() == other->GetOwningArena()) {
+  #endif  // !PROTOBUF_FORCE_COPY_IN_SWAP
+      InternalSwap(other);
+    } else {
+      ::PROTOBUF_NAMESPACE_ID::internal::GenericSwap(this, other);
+    }
+  }
+  void UnsafeArenaSwap(BattleCancelResp* other) {
+    if (other == this) return;
+    GOOGLE_DCHECK(GetOwningArena() == other->GetOwningArena());
+    InternalSwap(other);
+  }
+
+  // implements Message ----------------------------------------------
+
+  BattleCancelResp* New(::PROTOBUF_NAMESPACE_ID::Arena* arena = nullptr) const final {
+    return CreateMaybeMessage<BattleCancelResp>(arena);
+  }
+  void CheckTypeAndMergeFrom(const ::PROTOBUF_NAMESPACE_ID::MessageLite& from)  final;
+  void CopyFrom(const BattleCancelResp& from);
+  void MergeFrom(const BattleCancelResp& from);
+  PROTOBUF_ATTRIBUTE_REINITIALIZES void Clear() final;
+  bool IsInitialized() const final;
+
+  size_t ByteSizeLong() const final;
+  const char* _InternalParse(const char* ptr, ::PROTOBUF_NAMESPACE_ID::internal::ParseContext* ctx) final;
+  uint8_t* _InternalSerialize(
+      uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const final;
+  int GetCachedSize() const final { return _impl_._cached_size_.Get(); }
+
+  private:
+  void SharedCtor(::PROTOBUF_NAMESPACE_ID::Arena* arena, bool is_message_owned);
+  void SharedDtor();
+  void SetCachedSize(int size) const;
+  void InternalSwap(BattleCancelResp* other);
+
+  private:
+  friend class ::PROTOBUF_NAMESPACE_ID::internal::AnyMetadata;
+  static ::PROTOBUF_NAMESPACE_ID::StringPiece FullMessageName() {
+    return "PB.BattleInternal.BattleCancelResp";
+  }
+  protected:
+  explicit BattleCancelResp(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                       bool is_message_owned = false);
+  public:
+
+  std::string GetTypeName() const final;
+
+  // nested types ----------------------------------------------------
+
+  typedef BattleCancelResp_MsgId MsgId;
+  static constexpr MsgId None =
+    BattleCancelResp_MsgId_None;
+  static constexpr MsgId Id =
+    BattleCancelResp_MsgId_Id;
+  static inline bool MsgId_IsValid(int value) {
+    return BattleCancelResp_MsgId_IsValid(value);
+  }
+  static constexpr MsgId MsgId_MIN =
+    BattleCancelResp_MsgId_MsgId_MIN;
+  static constexpr MsgId MsgId_MAX =
+    BattleCancelResp_MsgId_MsgId_MAX;
+  static constexpr int MsgId_ARRAYSIZE =
+    BattleCancelResp_MsgId_MsgId_ARRAYSIZE;
+  template<typename T>
+  static inline const std::string& MsgId_Name(T enum_t_value) {
+    static_assert(::std::is_same<T, MsgId>::value ||
+      ::std::is_integral<T>::value,
+      "Incorrect type passed to function MsgId_Name.");
+    return BattleCancelResp_MsgId_Name(enum_t_value);
+  }
+  static inline bool MsgId_Parse(::PROTOBUF_NAMESPACE_ID::ConstStringParam name,
+      MsgId* value) {
+    return BattleCancelResp_MsgId_Parse(name, value);
+  }
+
+  // accessors -------------------------------------------------------
+
+  enum : int {
+    kCodeFieldNumber = 1,
+  };
+  // int32 code = 1;
+  void clear_code();
+  int32_t code() const;
+  void set_code(int32_t value);
+  private:
+  int32_t _internal_code() const;
+  void _internal_set_code(int32_t value);
+  public:
+
+  // @@protoc_insertion_point(class_scope:PB.BattleInternal.BattleCancelResp)
+ private:
+  class _Internal;
+
+  template <typename T> friend class ::PROTOBUF_NAMESPACE_ID::Arena::InternalHelper;
+  typedef void InternalArenaConstructable_;
+  typedef void DestructorSkippable_;
+  struct Impl_ {
+    int32_t code_;
+    mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
+  };
+  union { Impl_ _impl_; };
+  friend struct ::TableStruct_game_5fbattle_2eproto;
+};
 // ===================================================================
 
 
@@ -1640,9 +2002,61 @@ inline void BattleRejoinResp::set_allocated_message(std::string* message) {
   // @@protoc_insertion_point(field_set_allocated:PB.BattleInternal.BattleRejoinResp.message)
 }
 
+// -------------------------------------------------------------------
+
+// BattleCancelReq
+
+// uint32 battle_id = 1;
+inline void BattleCancelReq::clear_battle_id() {
+  _impl_.battle_id_ = 0u;
+}
+inline uint32_t BattleCancelReq::_internal_battle_id() const {
+  return _impl_.battle_id_;
+}
+inline uint32_t BattleCancelReq::battle_id() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.BattleCancelReq.battle_id)
+  return _internal_battle_id();
+}
+inline void BattleCancelReq::_internal_set_battle_id(uint32_t value) {
+  
+  _impl_.battle_id_ = value;
+}
+inline void BattleCancelReq::set_battle_id(uint32_t value) {
+  _internal_set_battle_id(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.BattleCancelReq.battle_id)
+}
+
+// -------------------------------------------------------------------
+
+// BattleCancelResp
+
+// int32 code = 1;
+inline void BattleCancelResp::clear_code() {
+  _impl_.code_ = 0;
+}
+inline int32_t BattleCancelResp::_internal_code() const {
+  return _impl_.code_;
+}
+inline int32_t BattleCancelResp::code() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.BattleCancelResp.code)
+  return _internal_code();
+}
+inline void BattleCancelResp::_internal_set_code(int32_t value) {
+  
+  _impl_.code_ = value;
+}
+inline void BattleCancelResp::set_code(int32_t value) {
+  _internal_set_code(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.BattleCancelResp.code)
+}
+
 #ifdef __GNUC__
   #pragma GCC diagnostic pop
 #endif  // __GNUC__
+// -------------------------------------------------------------------
+
+// -------------------------------------------------------------------
+
 // -------------------------------------------------------------------
 
 // -------------------------------------------------------------------
@@ -1664,6 +2078,8 @@ template <> struct is_proto_enum< ::PB::BattleInternal::BattleCreateResp_MsgId> 
 template <> struct is_proto_enum< ::PB::BattleInternal::BattleResultReq_MsgId> : ::std::true_type {};
 template <> struct is_proto_enum< ::PB::BattleInternal::BattleRejoinReq_MsgId> : ::std::true_type {};
 template <> struct is_proto_enum< ::PB::BattleInternal::BattleRejoinResp_MsgId> : ::std::true_type {};
+template <> struct is_proto_enum< ::PB::BattleInternal::BattleCancelReq_MsgId> : ::std::true_type {};
+template <> struct is_proto_enum< ::PB::BattleInternal::BattleCancelResp_MsgId> : ::std::true_type {};
 
 PROTOBUF_NAMESPACE_CLOSE
 

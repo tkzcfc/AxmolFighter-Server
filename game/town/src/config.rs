@@ -1,5 +1,5 @@
 use serde::Deserialize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// 城镇服配置。
 #[derive(Debug, Deserialize)]
@@ -13,6 +13,15 @@ pub struct TownConfig {
     /// 城镇同步配置。
     #[serde(default)]
     pub sync: SyncSection,
+    /// 配置表目录（必填）：场景地图 id 以 town 表为准。
+    pub tables: TablesSection,
+}
+
+/// 配置表目录。
+#[derive(Debug, Deserialize)]
+pub struct TablesSection {
+    /// Lua 源表目录；相对路径按配置文件所在目录解析，与启动时的工作目录无关。
+    pub dir: PathBuf,
 }
 
 /// 服务器自身配置。
@@ -116,22 +125,15 @@ impl Default for SyncSection {
 }
 
 impl TownConfig {
+    /// 配置文件必须存在：地图表目录没有合理的默认值。
     pub fn load<P: AsRef<Path>>(path: P) -> anyhow::Result<Self> {
+        let path = path.as_ref();
         let content = std::fs::read_to_string(path)?;
-        let config: Self = toml::from_str(&content)?;
-        Ok(config)
-    }
-
-    /// 加载配置；文件缺失时退回默认值。
-    pub fn load_or_default<P: AsRef<Path>>(path: P) -> anyhow::Result<Self> {
-        if path.as_ref().exists() {
-            Self::load(path)
-        } else {
-            Ok(Self {
-                server: ServerSection::default(),
-                gateway: GatewaySection::default(),
-                sync: SyncSection::default(),
-            })
+        let mut config: Self = toml::from_str(&content)?;
+        if config.tables.dir.is_relative() {
+            let base = path.parent().unwrap_or(Path::new(""));
+            config.tables.dir = base.join(&config.tables.dir);
         }
+        Ok(config)
     }
 }

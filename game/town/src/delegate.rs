@@ -11,6 +11,7 @@ use protocol::message_map::MessageType;
 use tracing::{debug, info, warn};
 
 use crate::scene::{SyncConfig, TownShared};
+use crate::tables::TownTables;
 
 pub struct TownDelegate {
     shutdown: ShutdownHandle,
@@ -23,10 +24,11 @@ impl TownDelegate {
         shutdown: ShutdownHandle,
         instance_id: u32,
         config: SyncConfig,
+        tables: Arc<TownTables>,
     ) -> Self {
         Self {
             shutdown,
-            shared: TownShared::new(session, instance_id, config),
+            shared: TownShared::new(session, instance_id, config, tables),
         }
     }
 }
@@ -89,8 +91,7 @@ impl BackendDelegate for TownDelegate {
             service_id, instance_id
         );
         if service_id == SERVICE_ID_GAME {
-            info!("game server offline, shutting down town server");
-            self.shutdown.request_shutdown();
+            self.shared.leave_game_instance(instance_id);
         }
     }
 
@@ -114,9 +115,13 @@ impl BackendDelegate for TownDelegate {
             );
             return Err(anyhow::anyhow!("town request must come from game server"));
         }
+        let game_instance_id = u32::try_from(source.instance_id)
+            .map_err(|_| anyhow::anyhow!("town request must have a concrete game instance"))?;
 
         let resp = match msg {
-            MessageType::TownInternalTownEnterSceneReq(req) => self.shared.enter_scene(req).into(),
+            MessageType::TownInternalTownEnterSceneReq(req) => {
+                self.shared.enter_scene(game_instance_id, req).into()
+            }
             MessageType::TownInternalTownLeaveSceneReq(req) => self.shared.leave_scene(req).into(),
             other => {
                 warn!("unhandled town server request source={}", source);
@@ -154,5 +159,68 @@ impl BackendDelegate for TownDelegate {
 
     async fn on_shutdown(&self) {
         self.shared.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use backend_framework::service_id::SERVICE_ID_TOWN;
+    use protocol::town_internal::{TownEnterSceneReq, TownLeaveSceneReq};
+    use protocol::types::SceneEnterType;
+    use tokio_util::sync::CancellationToken;
+
+    use super::*;
+    use crate::tables::TownMapId;
+
+    #[tokio::test]
+    async fn game_offline_cleans_source_players_without_shutting_down_town() {
+        let shutdown = CancellationToken::new();
+        let delegate = TownDelegate::new(
+            BackendSession::new(SERVICE_ID_TOWN, 7),
+            ShutdownHandle::new(shutdown.clone()),
+            7,
+            SyncConfig::default(),
+            Arc::new(TownTables::from_ids([TownMapId(1001)]).unwrap()),
+        );
+        for (instance_id, session_id, player_id) in [(1, 10, 100), (2, 11, 101)] {
+            delegate
+                .on_server_request(
+                    ServerSource::new(SERVICE_ID_GAME, instance_id),
+                    TownEnterSceneReq {
+                        session_id,
+                        player_id,
+                        r#type: SceneEnterType::Map as i32,
+                        map_id: 1001,
+                        ..Default::default()
+                    }
+                    .into(),
+                )
+                .await
+                .unwrap();
+        }
+
+        delegate.on_server_offline(SERVICE_ID_GAME, 1);
+        assert!(!shutdown.is_cancelled());
+        // 被清理会话的离开请求已无归属；其余实例的会话仍须校验玩家身份。
+        for (instance_id, session_id, expected_code) in [(1, 10, 0), (2, 11, 403)] {
+            let resp = delegate
+                .on_server_request(
+                    ServerSource::new(SERVICE_ID_GAME, instance_id),
+                    TownLeaveSceneReq {
+                        session_id,
+                        player_id: 999,
+                    }
+                    .into(),
+                )
+                .await
+                .unwrap();
+            let MessageType::TownInternalTownLeaveSceneResp(resp) = resp else {
+                panic!("expected town leave response");
+            };
+            assert_eq!(resp.code, expected_code);
+        }
+
+        delegate.on_disconnected();
+        assert!(shutdown.is_cancelled());
     }
 }

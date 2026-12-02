@@ -16,8 +16,11 @@ class BattleRoomManager
 public:
     explicit BattleRoomManager(std::uint32_t maxRooms = 100, std::uint32_t maxSessions = 200);
 
-    // 创建房间；battle_id 已存在或超容量返回 nullptr。
-    BattleRoom* createRoom(IBattleSender& sender, const BattleRoomConfig& config);
+    // 创建房间并登记会话路由。battle_id 为 0 / 已存在、房间数或会话数超容量、会话已在其他战斗中、
+    // 或参数未通过 BattleRoom::create 校验时不创建，返回对应原因。
+    CreateRoomResult createRoom(IBattleSender& sender, const BattleRoomConfig& config);
+    // 编排失败的房间不走结束结算，直接释放房间及其全部会话路由。
+    CancelRoomResult cancelRoom(std::uint32_t battleId);
     BattleRoom* findRoom(std::uint32_t battleId);
     BattleRoom* findRoomBySession(std::uint32_t sessionId);
     // 玩家用新会话重新接入进行中的战斗：改绑槽位并更新 session 路由。

@@ -13,7 +13,9 @@ use tracing::{debug, warn};
 
 use base::net::{WriterMessage, session_delegate::SessionDelegate};
 
-use crate::codec::{encode_backend_frame, encode_client_frame, try_extract_client_frame};
+use crate::codec::{
+    encode_backend_frame, encode_client_frame, response_serial, try_extract_client_frame,
+};
 use crate::context::GatewayContext;
 use crate::frame_cmd::{
     BACKEND_CMD_BUSINESS, BACKEND_CMD_CONTROL, CMD_BUSINESS, CMD_GATEWAY_MESSAGE,
@@ -22,6 +24,27 @@ use crate::router::RouteTarget;
 
 const SERVER_STATUS_REQ_MSG_ID: u16 =
     ::protocol::gateway_client::server_status_req::MsgId::Id as u16;
+
+// 网关内部控制协议(gateway_internal.proto)的 msg_id 段，落在 game 路由范围内，
+// 客户端发送会被路由到 game 服当作内部控制消息处理，必须拦截。
+const GATEWAY_INTERNAL_MSG_ID_FIRST: u16 =
+    ::protocol::gateway_internal::server_reg_req::MsgId::Id as u16;
+const GATEWAY_INTERNAL_MSG_ID_LAST: u16 =
+    ::protocol::gateway_internal::server_pong_resp::MsgId::Id as u16;
+// 60000 起是服务间内部协议(game<->battle、game<->town 等)，只能经 ForwardToServerReq 在服务间流转。
+const SERVICE_INTERNAL_MSG_ID_FIRST: u16 = 60000;
+
+/// 客户端永远不能发送的 msg_id。
+fn is_client_forbidden_msg_id(msg_id: u16) -> bool {
+    (GATEWAY_INTERNAL_MSG_ID_FIRST..=GATEWAY_INTERNAL_MSG_ID_LAST).contains(&msg_id)
+        || msg_id >= SERVICE_INTERNAL_MSG_ID_FIRST
+}
+
+/// 客户端只能发推送(0)或请求(-id)。serial>0 是响应，客户端没有可回应的请求；
+/// i32::MIN 无法取反成响应 serial。
+fn is_client_serial_valid(serial: i32) -> bool {
+    serial <= 0 && serial != i32::MIN
+}
 
 // 客户端业务帧和网关消息帧不能混用。
 const GATEWAY_ERR_INVALID_CMD: u32 = 1;
@@ -80,7 +103,7 @@ impl ClientDelegate {
     fn encode_status_frame(&self, serial: i32) -> Option<Bytes> {
         let status = MessageType::GatewayClientServerStatusPush(self.build_status());
         let (msg_id, payload) = encode_message(&status)?;
-        let response_serial = if serial < 0 { -serial } else { 0 };
+        let response_serial = response_serial(serial).unwrap_or(0);
         Some(encode_client_frame(
             CMD_GATEWAY_MESSAGE,
             msg_id as u16,
@@ -135,13 +158,13 @@ impl ClientDelegate {
     }
 
     fn reply_error_if_request(&self, _msg_id: u16, serial: i32, code: u32, message: &str) {
-        if serial >= 0 {
+        let Some(reply_serial) = response_serial(serial) else {
             warn!(
                 "client session {} sent non-request serial {}, ignoring error reply",
                 self.session_id, serial
             );
             return;
-        }
+        };
 
         if let Some(tx) = &self.tx {
             let resp = GatewayErrorResp {
@@ -153,10 +176,17 @@ impl ClientDelegate {
             let data = encode_client_frame(
                 CMD_GATEWAY_MESSAGE,
                 gateway_msg_id as u16,
-                -serial,
+                reply_serial,
                 &payload,
             );
             let _ = tx.send(WriterMessage::Send(data, true));
+        }
+    }
+
+    /// 协议违规的客户端直接断开，不回错误包，避免给探测者反馈。
+    fn close_for_violation(&self) {
+        if let Some(tx) = &self.tx {
+            let _ = tx.send(WriterMessage::Close);
         }
     }
 }
@@ -228,6 +258,24 @@ impl SessionDelegate for ClientDelegate {
         let msg_id = u16::from_be_bytes([frame[1], frame[2]]);
         let serial = i32::from_be_bytes([frame[3], frame[4], frame[5], frame[6]]);
         let payload = frame.slice(7..);
+
+        if !is_client_serial_valid(serial) {
+            warn!(
+                "client session {} sent invalid serial={} msg_id={}, closing",
+                self.session_id, serial, msg_id
+            );
+            self.close_for_violation();
+            return Ok(());
+        }
+
+        if is_client_forbidden_msg_id(msg_id) {
+            warn!(
+                "client session {} sent internal msg_id={}, closing",
+                self.session_id, msg_id
+            );
+            self.close_for_violation();
+            return Ok(());
+        }
 
         if msg_id == SERVER_STATUS_REQ_MSG_ID {
             if cmd != CMD_GATEWAY_MESSAGE {
@@ -484,7 +532,7 @@ mod tests {
             .unwrap();
 
         delegate
-            .on_recv_frame(inbound_client_frame(100, -3, &[]))
+            .on_recv_frame(inbound_client_frame(200, -3, &[]))
             .await
             .unwrap();
 
@@ -571,6 +619,90 @@ mod tests {
             recv_client_message(&mut client_rx),
             (8, MessageType::GatewayClientServerStatusPush(_))
         ));
+    }
+
+    async fn authenticated_delegate(
+        ctx: &GatewayContext,
+    ) -> (
+        ClientDelegate,
+        mpsc::UnboundedReceiver<WriterMessage>,
+        mpsc::UnboundedReceiver<WriterMessage>,
+    ) {
+        let (backend_tx, mut backend_rx) = mpsc::unbounded_channel();
+        ctx.registry.register(100, 0, 1, backend_tx);
+        let (client_tx, mut client_rx) = mpsc::unbounded_channel();
+        let mut delegate = ClientDelegate::new(ctx.clone());
+        let addr: SocketAddr = "127.0.0.1:12345".parse().unwrap();
+        delegate
+            .on_session_start(42, &addr, client_tx)
+            .await
+            .unwrap();
+        let (msg_id, payload) = encode_message(&MessageType::GatewayClientServerStatusReq(
+            ServerStatusReq {},
+        ))
+        .unwrap();
+        delegate
+            .on_recv_frame(inbound_gateway_frame(msg_id as u16, -1, &payload))
+            .await
+            .unwrap();
+        let _ = recv_backend_message(&mut backend_rx);
+        let _ = recv_client_message(&mut client_rx);
+        (delegate, backend_rx, client_rx)
+    }
+
+    #[tokio::test]
+    async fn client_response_serial_is_rejected_and_closed() {
+        let ctx = test_context();
+        let (mut delegate, mut backend_rx, mut client_rx) = authenticated_delegate(&ctx).await;
+
+        for serial in [5, i32::MIN] {
+            delegate
+                .on_recv_frame(inbound_client_frame(200, serial, &[]))
+                .await
+                .unwrap();
+            assert!(backend_rx.try_recv().is_err());
+            assert!(matches!(client_rx.try_recv(), Ok(WriterMessage::Close)));
+        }
+    }
+
+    #[tokio::test]
+    async fn client_internal_msg_ids_are_rejected_and_closed() {
+        let ctx = test_context();
+        let (mut delegate, mut backend_rx, mut client_rx) = authenticated_delegate(&ctx).await;
+
+        for msg_id in [
+            GATEWAY_INTERNAL_MSG_ID_FIRST,
+            GATEWAY_INTERNAL_MSG_ID_LAST,
+            SERVICE_INTERNAL_MSG_ID_FIRST,
+            u16::MAX,
+        ] {
+            delegate
+                .on_recv_frame(inbound_client_frame(msg_id, -3, &[]))
+                .await
+                .unwrap();
+            assert!(backend_rx.try_recv().is_err());
+            assert!(matches!(client_rx.try_recv(), Ok(WriterMessage::Close)));
+        }
+    }
+
+    #[tokio::test]
+    async fn client_request_in_game_range_is_forwarded() {
+        let ctx = test_context();
+        let (mut delegate, mut backend_rx, _client_rx) = authenticated_delegate(&ctx).await;
+
+        delegate
+            .on_recv_frame(inbound_client_frame(200, -3, &[]))
+            .await
+            .unwrap();
+        let WriterMessage::Send(data, _) = backend_rx.try_recv().unwrap() else {
+            panic!("expected forwarded frame");
+        };
+        let mut buf = BytesMut::from(data.as_ref());
+        let frame = try_extract_backend_frame(&mut buf).unwrap().unwrap();
+        assert_eq!(
+            (frame.cmd, frame.msg_id, frame.serial),
+            (BACKEND_CMD_BUSINESS, 200, -3)
+        );
     }
 
     #[tokio::test]

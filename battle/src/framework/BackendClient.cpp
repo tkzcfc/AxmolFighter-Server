@@ -272,6 +272,10 @@ void BackendClient::processFrame(const BackendFrame& frame)
                      m_config.serviceId,
                      m_config.instanceId);
         onGatewayConnected();
+        // 注册快照包含早于自身启动的服务，必须与后续上线推送走同一条通知路径。
+        if (m_delegate)
+            for (const auto& server : resp.servers())
+                m_delegate->onServerOnline(*this, server.service_id(), server.instance_id());
         return;
     }
 

@@ -7,7 +7,12 @@
 #include <chrono>
 #include <spdlog/spdlog.h>
 
-BattleServer::BattleServer() = default;
+BattleServer::BattleServer()
+    : m_resultQueue([this](const PB::BattleInternal::BattleResultReq& req) {
+          return m_backend.sendServerPush(battle::ServerSource::anyInstance(battle::kServiceIdGame), req);
+      })
+{
+}
 
 BattleServer::~BattleServer()
 {
@@ -73,6 +78,7 @@ void BattleServer::onConnected(battle::BackendClient& client)
     spdlog::info("BattleServer connected to gateway");
 }
 
+// 自身 gateway 连接丢失后不恢复会话路由，由外部守护进程拉起新实例。
 void BattleServer::onDisconnected(battle::BackendClient& client)
 {
     (void)client;
@@ -95,6 +101,8 @@ battle::SerializedMessagePtr BattleServer::onServerRequest(battle::BackendClient
         return onBattleCreate(frame);
     if (frame.msgId == PB::BattleInternal::BattleRejoinReq::Id)
         return onBattleRejoin(frame);
+    if (frame.msgId == PB::BattleInternal::BattleCancelReq::Id)
+        return onBattleCancel(source, frame);
 
     return nullptr;
 }
@@ -116,8 +124,11 @@ void BattleServer::onServerOnline(battle::BackendClient& client,
 {
     (void)client;
     spdlog::info("Backend service online service_id={} instance_id={}", serviceId, instanceId);
+    if (serviceId == battle::kServiceIdGame)
+        m_resultQueue.gameOnline(instanceId);
 }
 
+// game 下线不影响房间推进；最后一个实例下线后暂存结果，等实例上线再上报。
 void BattleServer::onServerOffline(battle::BackendClient& client,
                                    std::uint32_t serviceId,
                                    std::uint32_t instanceId)
@@ -125,10 +136,7 @@ void BattleServer::onServerOffline(battle::BackendClient& client,
     (void)client;
     spdlog::warn("Backend service offline service_id={} instance_id={}", serviceId, instanceId);
     if (serviceId == battle::kServiceIdGame)
-    {
-        spdlog::warn("Game server offline, shutting down BattleServer");
-        shutdown();
-    }
+        m_resultQueue.gameOffline(instanceId);
 }
 
 void BattleServer::onShutdown(battle::BackendClient& client)
@@ -178,7 +186,8 @@ void BattleServer::onClientPush(battle::BackendClient& client,
         PB::Battle::BattleReadyReq req;
         if (!battle::parsePayload(req, frame.payload))
             return;
-        if (room)
+        // battle_id 必须与会话所在房间一致：过期的就绪请求（上一场的界面）不能标记本场就绪。
+        if (room && req.battle_id() == room->battleId())
             room->markReady(sessionId);
         break;
     }
@@ -206,7 +215,7 @@ void BattleServer::onClientPush(battle::BackendClient& client,
         if (!battle::parsePayload(req, frame.payload))
             return;
         if (room)
-            room->handleLeave(sessionId);
+            room->handleLeave(sessionId, req);
         break;
     }
     default:
@@ -220,10 +229,6 @@ battle::SerializedMessagePtr BattleServer::onBattleCreate(const battle::BackendF
     PB::BattleInternal::BattleCreateReq req;
     if (!battle::parsePayload(req, frame.payload))
         return makeBattleCreateResp(1, "invalid BattleCreateReq", 0);
-
-    // 重复创建：直接返回已有房间。
-    if (auto* existing = m_roomManager->findRoom(req.battle_id()))
-        return makeBattleCreateResp(0, "", existing->battleId());
 
     battle::BattleRoomConfig config;
     config.battleId    = req.battle_id();
@@ -247,13 +252,25 @@ battle::SerializedMessagePtr BattleServer::onBattleCreate(const battle::BackendF
         config.players.push_back(slot);
     }
 
-    if (config.players.empty())
-        return makeBattleCreateResp(2, "no players", 0);
-
-    if (!m_roomManager->createRoom(*this, config))
-        return makeBattleCreateResp(3, "create battle failed", 0);
-
-    return makeBattleCreateResp(0, "", req.battle_id());
+    // 非零 code 一律表示建房失败（1 为请求解析失败），game 只看是否为 0 并转发 message。
+    switch (m_roomManager->createRoom(*this, config))
+    {
+    case battle::CreateRoomResult::Ok:
+        return makeBattleCreateResp(0, "", req.battle_id());
+    case battle::CreateRoomResult::InvalidBattleId:
+        return makeBattleCreateResp(2, "invalid battle id", 0);
+    case battle::CreateRoomResult::DuplicateBattle:
+        return makeBattleCreateResp(3, "battle id already exists", 0);
+    case battle::CreateRoomResult::RoomLimit:
+        return makeBattleCreateResp(4, "battle capacity is full", 0);
+    case battle::CreateRoomResult::SessionLimit:
+        return makeBattleCreateResp(5, "session capacity is full", 0);
+    case battle::CreateRoomResult::SessionInUse:
+        return makeBattleCreateResp(6, "session already in a battle", 0);
+    case battle::CreateRoomResult::Rejected:
+        return makeBattleCreateResp(7, "invalid battle setup", 0);
+    }
+    return makeBattleCreateResp(7, "invalid battle setup", 0);
 }
 
 battle::SerializedMessagePtr BattleServer::onBattleRejoin(const battle::BackendFrame& frame)
@@ -285,6 +302,30 @@ battle::SerializedMessagePtr BattleServer::onBattleRejoin(const battle::BackendF
     }
     spdlog::info("BattleRejoin battle={} player={} session={} -> code={}",
                  req.battle_id(), req.player_id(), req.session_id(), resp.code());
+    return battle::makeSerializedMessage(resp);
+}
+
+battle::SerializedMessagePtr BattleServer::onBattleCancel(battle::ServerSource source,
+                                                         const battle::BackendFrame& frame)
+{
+    PB::BattleInternal::BattleCancelResp resp;
+    if (source.serviceId != battle::kServiceIdGame)
+    {
+        resp.set_code(4);
+        spdlog::warn("Rejected BattleCancelReq from service_id={} instance_id={}",
+                     source.serviceId, source.instanceId);
+        return battle::makeSerializedMessage(resp);
+    }
+
+    PB::BattleInternal::BattleCancelReq req;
+    if (!battle::parsePayload(req, frame.payload))
+    {
+        resp.set_code(3);
+        return battle::makeSerializedMessage(resp);
+    }
+
+    resp.set_code(static_cast<std::int32_t>(m_roomManager->cancelRoom(req.battle_id())));
+    spdlog::info("BattleCancel battle={} -> code={}", req.battle_id(), resp.code());
     return battle::makeSerializedMessage(resp);
 }
 
@@ -322,7 +363,7 @@ void BattleServer::sendEnd(std::uint32_t sessionId, const PB::Battle::BattleEndP
 
 void BattleServer::sendResult(const PB::BattleInternal::BattleResultReq& req)
 {
-    m_backend.sendServerPush(battle::ServerSource::anyInstance(battle::kServiceIdGame), req);
+    m_resultQueue.sendResult(req);
 }
 
 void BattleServer::sendLoadReport()
