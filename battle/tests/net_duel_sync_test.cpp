@@ -255,7 +255,7 @@ public:
         for (const char byte : push.world())
             buffer.writeByte(static_cast<std::uint8_t>(byte));
         buffer.writeFinish();
-        const bool ok = m_sync->resync(push.frame(), buffer);
+        const bool ok = m_sync->resync(push.frame(), buffer, m_sampler);
         expect(ok, "client applies snapshot");
         m_sync->resetClock(push.server_time_ms(), localNowMs(now));
         ticksBeforeSnapshot = ticks;
@@ -871,8 +871,11 @@ void runAttackSpamScenario(const char* label, Micros latencyUs, std::int64_t clo
     {
         const auto& local  = clients[0]->sync().session().stats();
         const auto& remote = clients[1]->sync().session().stats();
-        // 单向时延在输入预留范围内时，本地攻击不会被服务器改写，因此不产生本地错误预测与回滚。
-        expect(local.localMispredictions == 0 && local.rollbacks == 0, "attack spam: local attacks never trigger rollbacks");
+        // 开局校准期的迟到空帧也携带有序步骤：原帧与补发帧各至多纠正一次，收敛后的攻击仍不额外回滚。
+        const auto localLate = room->authority().inputStats(0).lateInputs;
+        const auto remoteLate = room->authority().inputStats(1).lateInputs;
+        expect(local.localMispredictions <= 2 * localLate && local.rollbacks <= 2 * (localLate + remoteLate),
+               "attack spam: local corrections are bounded by late source and carry frames");
         // 对端攻击是边缘输入，空输入预测必然错误：每次点击一次回滚，深度约为输入延迟加单向时延。
         expect(remote.remoteMispredictions > 10, "attack spam: remote attacks mispredict as expected");
         expect(remote.resimFrames <= remote.rollbacks * 8, "attack spam: each rollback resimulates at most 8 frames");
@@ -1589,8 +1592,9 @@ void runMovementScenario(const MovementParams& params)
     expect(sender.snapshots == 0, "movement: no resync snapshot requested");
     if (params.latencyAfterUs < 0)
     {
-        // 稳定链路（含开局校准期）：起步到停下全程本地输入都不被改写，没有任何回滚与拉回。
-        expect(stats.localMispredictions == 0, "movement: no local misprediction even during lead calibration");
+        // 校准期间的迟到空帧补发会触发步骤差异；每个来源帧只允许原帧与补发帧两次纠正。
+        expect(stats.localMispredictions <= 2 * st.lateInputs,
+               "movement: calibration corrections are bounded by late source and carry frames");
         // 显示位置允许因输入采样滞后出现极小的方向反转，但绝不能出现肉眼可见的拉回。
         expect(shownAll.maxJump < 8.0f, "movement: displayed local hero is never pulled back, including calibration");
     }
