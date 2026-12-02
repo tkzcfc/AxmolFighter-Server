@@ -102,7 +102,7 @@ void commandAndRollback(const WorldSetup& config)
     bytes.resetPosition();
     Replay restored;
     std::string error;
-    expect(kReplayVersion == 11 && restored.deserialize(bytes, replay.configSchemaHash, error), "replay v11 roundtrip");
+    expect(kReplayVersion == 12 && restored.deserialize(bytes, replay.configSchemaHash, error), "replay v12 roundtrip");
     World replayed = worldFor(config);
     for (const auto& frame : restored.frames)
         replayed.tick(frame);
@@ -221,11 +221,10 @@ void repeatedEdges(const WorldSetup& config, bool heldAtEnd)
     const auto confirmed = authority.step();
     expect(confirmed.players[0].lateSteps.size() == 3, "preserve all distinct late source frames");
     const Entity hero = consumer.ecs().singleton<PlayerSlots>().entities.at(0);
-    consumer.ecs().get<PauseComponent>(hero).freezeMs = Fixed::fromInt(1000000);
     consumer.tick(confirmed);
     size_t presses = 0;
     uint64_t serial = 0;
-    for (const auto& request : consumer.ecs().get<PlayerControlComponent>(hero).pending)
+    for (const auto& request : consumer.ecs().get<IntentComponent>(hero).buttons)
         if (request.key == InputKey::Attack && request.edge == KeyEdge::Pressed)
         {
             if (presses != 0)

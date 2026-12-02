@@ -219,7 +219,7 @@ impl PlayerSessionDelegate {
             }
         };
 
-        // 条目是否学会、是否主动由 battle 服建房时校验；这里只校验栏位与重复。
+        // 条目是否学会、是否主动由 battle 服建房时校验；这里校验栏位覆盖、重复与空栏位。
         if let Err(err) = self.shared.tables.validate_hotbar(&req.slots) {
             return SkillSlotsSyncResp {
                 code: err.code(),

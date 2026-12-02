@@ -32,7 +32,7 @@ pub struct ProfessionRow {
     pub parent: Option<ProfessionId>,
 }
 
-/// default_loadout 表的一行；`hotbar_leaf_ids` 按 hotbar_slot 表的行顺序排列，0 表示空栏位。
+/// default_loadout 表的一行；`hotbar_leaf_ids` 按 hotbar_slot id 升序对齐，0 表示空栏位。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DefaultLoadoutRow {
     pub profession_id: ProfessionId,
@@ -96,6 +96,8 @@ impl GameTables {
         loadouts: Vec<DefaultLoadoutRow>,
     ) -> anyhow::Result<Self> {
         ensure!(!hotbar_slots.is_empty(), "hotbar_slot table is empty");
+        let mut hotbar_slots = hotbar_slots;
+        hotbar_slots.sort_by_key(|slot| slot.0);
         let mut seen_slots = HashSet::new();
         for slot in &hotbar_slots {
             ensure!(slot.0 > 0, "hotbar_slot id {} must be positive", slot.0);
@@ -184,9 +186,13 @@ impl GameTables {
         self.default_loadouts.get(&profession_id).map(Vec::as_slice)
     }
 
-    /// 校验客户端上报的装配栏绑定。
+    /// 校验客户端上报的装配栏绑定；必须覆盖全部栏位（空栏位写 leaf_id=0）。
     pub fn validate_hotbar(&self, entries: &[SkillSlotInfo]) -> Result<(), HotbarError> {
-        validate_hotbar_entries(&self.hotbar_slots, entries)
+        validate_hotbar_entries(&self.hotbar_slots, entries)?;
+        if entries.len() != self.hotbar_slots.len() {
+            return Err(HotbarError::IncompleteCoverage);
+        }
+        Ok(())
     }
 }
 
@@ -201,6 +207,8 @@ pub enum HotbarError {
     InvalidLeafId,
     /// 同一非空条目装在多个栏位。
     DuplicateLeaf,
+    /// 未覆盖 hotbar_slot 表的全部栏位。
+    IncompleteCoverage,
 }
 
 impl HotbarError {
@@ -211,6 +219,7 @@ impl HotbarError {
             Self::DuplicateSlot => 4,
             Self::InvalidLeafId => 5,
             Self::DuplicateLeaf => 6,
+            Self::IncompleteCoverage => 7,
         }
     }
 
@@ -220,6 +229,7 @@ impl HotbarError {
             Self::DuplicateSlot => "duplicate hotbar slot",
             Self::InvalidLeafId => "invalid skill leaf id",
             Self::DuplicateLeaf => "duplicate skill leaf in hotbar",
+            Self::IncompleteCoverage => "hotbar must cover every slot",
         }
     }
 }
@@ -340,12 +350,38 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn validate_hotbar_accepts_partial_and_empty_entries() {
+    fn validate_hotbar_rejects_partial_and_empty_entries() {
         let t = sample_tables();
-        assert_eq!(t.validate_hotbar(&[]), Ok(()));
+        assert_eq!(t.validate_hotbar(&[]), Err(HotbarError::IncompleteCoverage));
+        assert_eq!(
+            t.validate_hotbar(&[slot(1, 100)]),
+            Err(HotbarError::IncompleteCoverage)
+        );
         assert_eq!(
             t.validate_hotbar(&[slot(1, 100), slot(2, 0), slot(3, 0)]),
             Ok(())
+        );
+    }
+
+    #[test]
+    fn from_rows_sorts_hotbar_slots_by_id() {
+        let t = GameTables::from_rows(
+            vec![HotbarSlotId(2), HotbarSlotId(1)],
+            vec![ProfessionRow {
+                id: ProfessionId(1),
+                base_class_id: CharacterClassId(1),
+                parent: None,
+            }],
+            vec![DefaultLoadoutRow {
+                profession_id: ProfessionId(1),
+                hotbar_leaf_ids: vec![100, 200],
+            }],
+        )
+        .unwrap();
+        assert_eq!(t.hotbar_slots(), &[HotbarSlotId(1), HotbarSlotId(2)]);
+        assert_eq!(
+            t.default_hotbar(ProfessionId(1)).unwrap(),
+            &[slot(1, 100), slot(2, 200)]
         );
     }
 
