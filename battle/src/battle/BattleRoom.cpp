@@ -49,11 +49,11 @@ std::pair<int32_t, int32_t> resolveStageAndCopy(int32_t roomId)
 // 把 spec 中按 HotbarSlotId 列出的装配栏条目展开为按 hotbar_slot 表顺序的稠密数组（0 为空）。
 // 栏位 id 必须在表内且不重复；违反时返回 false，并在 badSlot 中给出出错的栏位 id。
 bool buildHotbarLeafIds(const std::vector<PB::Types::SkillSlotInfo>& entries,
-                        std::vector<int32_t>& out,
+                        std::vector<mugen::conf::SkillLeafId>& out,
                         int32_t& badSlot)
 {
     const auto& slots = mugen::conf::Config::instance().table<mugen::conf::HotbarSlotConfig>();
-    out.assign(slots.size(), 0);
+    out.assign(slots.size(), mugen::conf::SkillLeafId::None);
     std::vector<bool> seen(slots.size(), false);
     for (const auto& entry : entries)
     {
@@ -72,7 +72,7 @@ bool buildHotbarLeafIds(const std::vector<PB::Types::SkillSlotInfo>& entries,
             return false;
         }
         seen[index] = true;
-        out[index]  = entry.leaf_id();
+        out[index]  = static_cast<mugen::conf::SkillLeafId>(entry.leaf_id());
     }
     return true;
 }
@@ -95,7 +95,7 @@ int32_t invalidHotbarSlot(const mugen::sim::PlayerSetup& setup, mugen::loadout::
     }
     const auto& slots = mugen::conf::Config::instance().table<mugen::conf::HotbarSlotConfig>();
     mugen::sim::PlayerSetup prefix = setup;
-    std::fill(prefix.hotbarLeafIds.begin(), prefix.hotbarLeafIds.end(), 0);
+    std::fill(prefix.hotbarLeafIds.begin(), prefix.hotbarLeafIds.end(), mugen::conf::SkillLeafId::None);
     for (size_t i = 0; i < setup.hotbarLeafIds.size(); ++i)
     {
         prefix.hotbarLeafIds[i] = setup.hotbarLeafIds[i];

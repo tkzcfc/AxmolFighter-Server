@@ -89,7 +89,8 @@ void commandAndRollback(const WorldSetup& config)
     const auto& cast = ecs.get<SkillCastComponent>(hero);
     expect(cast.skill != kNoSkill, "entirely late command starts a cast");
     if (cast.skill != kNoSkill)
-        expect(ecs.get<SkillBookComponent>(hero).skills[cast.skill].leafId == 11012, "late command selects leaf 11012");
+        expect(ecs.get<SkillBookComponent>(hero).skills[cast.skill].leafId == mugen::conf::SkillLeafId{11012},
+               "late command selects leaf 11012");
     for (const auto& player : decoded.players)
         predicted.addConfirmedInput(6, player.slot, player);
     predicted.flushPendingRollback();

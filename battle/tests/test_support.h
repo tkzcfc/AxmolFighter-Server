@@ -84,11 +84,11 @@ inline void setDefaultLoadout(battle::PlayerSlot& player)
     player.hotbar.clear();
     for (std::size_t i = 0; i < setup.hotbarLeafIds.size(); ++i)
     {
-        if (setup.hotbarLeafIds[i] == 0)
+        if (setup.hotbarLeafIds[i] == mugen::conf::SkillLeafId::None)
             continue;
         PB::Types::SkillSlotInfo entry;
         entry.set_slot(static_cast<std::int32_t>(slots[i].id));
-        entry.set_leaf_id(setup.hotbarLeafIds[i]);
+        entry.set_leaf_id(static_cast<std::int32_t>(setup.hotbarLeafIds[i]));
         player.hotbar.push_back(entry);
     }
 }
