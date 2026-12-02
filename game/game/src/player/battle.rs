@@ -15,6 +15,9 @@ use backend_framework::service_id::SERVICE_ID_BATTLE;
 /// PVP 决斗房间 id（1v1 竞技场）。
 const PVP_DUEL_ROOM_ID: i32 = 30002;
 
+/// 与属性导入使用的养成上限一致（other_level_limit.lv_max）。
+const MAX_HERO_LEVEL: i32 = 150;
+
 /// 重连尝试的结果。
 pub(crate) enum RejoinOutcome {
     /// 已接回战斗，客户端应直接进入战斗界面而不是城镇。
@@ -522,6 +525,14 @@ fn battle_player_spec(
     slot: i32,
     camp: i32,
 ) -> Result<BattlePlayerSpec, String> {
+    if !(1..=MAX_HERO_LEVEL).contains(&character.level) {
+        warn!(
+            character_id = character.character_id,
+            level = character.level,
+            "battle player level is outside the supported range"
+        );
+        return Err(format!("hero level must be in 1..={MAX_HERO_LEVEL}"));
+    }
     // 目前没有转职数据，当前职业就是创角职业的基础职业。
     let profession = tables
         .base_profession(CharacterClassId(character.class_id))
@@ -781,6 +792,26 @@ mod tests {
         assert_eq!(specs[1].slot, 1);
         assert_eq!(specs[1].camp, 8);
         assert_eq!(specs[1].level, 37);
+    }
+
+    #[test]
+    fn duel_specs_validate_both_players_level_boundaries() {
+        let tables = tables();
+        let challenger = character(11, "Alice", 2, 1);
+        let target = character(22, "Bob", 4, MAX_HERO_LEVEL);
+        assert!(build_duel_player_specs(&tables, 100, 1000, &challenger, 200, 2000, &target).is_ok());
+        for invalid in [i32::MIN, -1, 0, MAX_HERO_LEVEL + 1, i32::MAX] {
+            let mut bad_challenger = challenger.clone();
+            bad_challenger.level = invalid;
+            let mut bad_target = target.clone();
+            bad_target.level = invalid;
+            for result in [
+                build_duel_player_specs(&tables, 100, 1000, &bad_challenger, 200, 2000, &target),
+                build_duel_player_specs(&tables, 100, 1000, &challenger, 200, 2000, &bad_target),
+            ] {
+                assert_eq!(result.unwrap_err(), "hero level must be in 1..=150");
+            }
+        }
     }
 
     fn slot(slot: i32, leaf_id: i32) -> SkillSlotInfo {
