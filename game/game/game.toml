@@ -6,7 +6,7 @@ addr = "127.0.0.1:17100"
 reconnect_interval = 3
 
 [database]
-url = "postgres://postgres:123456@10.0.0.164:15432/axmol_fighter"
+url = "postgres://postgres:123456@10.0.1.164:15432/axmol_fighter"
 max_connections = 10
 
 [tables]
