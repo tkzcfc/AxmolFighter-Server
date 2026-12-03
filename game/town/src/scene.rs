@@ -17,6 +17,7 @@ use protocol::types::{
 };
 use tracing::warn;
 
+use crate::spatial_grid::SpatialGrid;
 use crate::tables::{TownMapId, TownTables};
 
 /// 坐标/位移定点缩放：真实值 = 字段值 / POSITION_SCALE（1/1000 像素）。
@@ -48,9 +49,7 @@ impl SceneKey {
     ) -> Result<Self, &'static str> {
         match SceneEnterType::try_from(scene_type) {
             Ok(SceneEnterType::Map) if map_id == 0 => Err("map_id must be greater than 0"),
-            Ok(SceneEnterType::Map) if !tables.has_map(TownMapId(map_id)) => {
-                Err("unknown map_id")
-            }
+            Ok(SceneEnterType::Map) if !tables.has_map(TownMapId(map_id)) => Err("unknown map_id"),
             Ok(SceneEnterType::Map) => Ok(Self::Map(map_id)),
             Ok(SceneEnterType::Home) if owner_uid == 0 => Err("owner_uid must be greater than 0"),
             Ok(SceneEnterType::Home) if u64::try_from(player_id).ok() != Some(owner_uid) => {
@@ -97,8 +96,10 @@ pub struct SyncConfig {
     pub tolerance: f32,
     /// 位移预算（token bucket）的突发时长（秒）。
     pub burst_seconds: f32,
-    /// AOI 半径（像素）。0 表示关闭 AOI（整个场景可见）。
+    /// AOI 进入半径（地面 XZ 像素）。与退出半径同时为 0 时整个场景可见。
     pub aoi_radius: f32,
+    /// AOI 退出半径（地面 XZ 像素），开启时必须严格大于进入半径。
+    pub aoi_leave_radius: f32,
     /// 广播 tick 间隔（毫秒）。
     pub tick_ms: u64,
     /// 场景边界（可选）。None 表示不校验边界。
@@ -112,6 +113,7 @@ impl Default for SyncConfig {
             tolerance: 1.5,
             burst_seconds: 0.5,
             aoi_radius: 0.0,
+            aoi_leave_radius: 0.0,
             tick_ms: 100,
             bounds: None,
         }
@@ -119,7 +121,46 @@ impl Default for SyncConfig {
 }
 
 impl SyncConfig {
-    /// AOI 半径的定点平方值；0 表示关闭 AOI。
+    pub(crate) fn validate(&self) -> Result<(), &'static str> {
+        if !self.max_speed.is_finite() || self.max_speed <= 0.0 {
+            return Err("sync.max_speed must be finite and greater than 0");
+        }
+        if !self.tolerance.is_finite() || self.tolerance <= 0.0 {
+            return Err("sync.tolerance must be finite and greater than 0");
+        }
+        if !self.burst_seconds.is_finite() || self.burst_seconds <= 0.0 {
+            return Err("sync.burst_seconds must be finite and greater than 0");
+        }
+        if !self.budget_rate_px_per_s().is_finite() || !self.budget_cap_px().is_finite() {
+            return Err("sync movement budget must be finite");
+        }
+        if self.tick_ms < 10 {
+            return Err("sync.tick_ms must be at least 10");
+        }
+        if !self.aoi_radius.is_finite()
+            || !self.aoi_leave_radius.is_finite()
+            || self.aoi_radius < 0.0
+            || self.aoi_leave_radius < 0.0
+        {
+            return Err("sync AOI radii must be finite and non-negative");
+        }
+        if self.aoi_radius == 0.0 && self.aoi_leave_radius == 0.0 {
+            return Ok(());
+        }
+        if self.aoi_radius * POSITION_SCALE < 1.0 || self.aoi_leave_radius <= self.aoi_radius {
+            return Err("sync AOI requires aoi_radius >= 0.001 and aoi_leave_radius > aoi_radius");
+        }
+        let enter = (f64::from(self.aoi_radius) * f64::from(POSITION_SCALE)).ceil();
+        let leave = (f64::from(self.aoi_leave_radius) * f64::from(POSITION_SCALE)).ceil();
+        if leave >= (i64::MAX / 4) as f64 {
+            return Err("sync AOI radii exceed the supported fixed-point range");
+        }
+        if leave <= enter {
+            return Err("sync AOI hysteresis must span at least one fixed-point unit");
+        }
+        Ok(())
+    }
+
     /// 校验客户端上报运动状态中不参与位移校验的字段：状态名长度、速度有限且不超过允许速率。
     fn check_movement_fields(&self, movement: &TownMovement) -> Result<(), &'static str> {
         if movement.state.len() > MAX_STATE_BYTES {
@@ -138,9 +179,12 @@ impl SyncConfig {
         Ok(())
     }
 
-    fn aoi_radius_sq_scaled(&self) -> i64 {
-        let radius_scaled = (self.aoi_radius * POSITION_SCALE) as i64;
-        radius_scaled.saturating_mul(radius_scaled)
+    fn aoi(&self) -> Option<AoiConfig> {
+        (self.aoi_radius > 0.0).then(|| AoiConfig {
+            enter_radius: (f64::from(self.aoi_radius) * f64::from(POSITION_SCALE)).ceil() as i64,
+            leave_radius: (f64::from(self.aoi_leave_radius) * f64::from(POSITION_SCALE)).ceil()
+                as i64,
+        })
     }
 
     /// 位移预算上限（像素）：max_speed × tolerance × burst_seconds。
@@ -152,6 +196,19 @@ impl SyncConfig {
     fn budget_rate_px_per_s(&self) -> f32 {
         self.max_speed.max(0.0) * self.tolerance
     }
+}
+
+#[derive(Clone, Copy)]
+struct AoiConfig {
+    enter_radius: i64,
+    leave_radius: i64,
+}
+
+/// 高度不影响城镇地面上的订阅；先拓宽再相减，覆盖协议坐标的完整范围。
+fn within_ground_radius(a: &TownVec3, b: &TownVec3, radius: i64) -> bool {
+    let dx = i128::from(a.x) - i128::from(b.x);
+    let dz = i128::from(a.z) - i128::from(b.z);
+    dx * dx + dz * dz <= i128::from(radius) * i128::from(radius)
 }
 
 /// 服务端保存的「最后接受的权威移动状态」。
@@ -253,7 +310,10 @@ fn validate_movement(
         corrected = true;
     }
 
-    ValidateResult { accepted, corrected }
+    ValidateResult {
+        accepted,
+        corrected,
+    }
 }
 
 /// 给定平方上限与平方距离，返回位移缩放因子（<= 1.0）。
@@ -269,27 +329,10 @@ fn scale_fixed(v: i64, scale: f64) -> i32 {
     ((v as f64) * scale).round() as i32
 }
 
-/// 广播条目（TickEntry 的原始结构，避免直接依赖 prost 类型便于测试）。
-#[derive(Clone, Debug)]
-struct TickEntry {
-    player_id: i64,
-    server_time_ms: u64,
-    movement: AcceptedMovement,
-}
-
-impl TickEntry {
-    fn to_proto(&self) -> TownStateEntry {
-        TownStateEntry {
-            player_id: self.player_id,
-            server_time_ms: self.server_time_ms,
-            movement: Some(self.movement.to_proto()),
-        }
-    }
-}
-
 #[derive(Clone)]
 struct Player {
     session_id: u32,
+    enter_id: u64,
     // game 重连会丢弃其会话状态，按进入请求的来源清理，避免残留幽灵玩家。
     game_instance_id: u32,
     appearance: TownAppearance,
@@ -306,16 +349,62 @@ struct Player {
     pending_correction_seq: Option<u32>,
 }
 
+struct EnterAttempt {
+    enter_id: u64,
+    game_instance_id: u32,
+}
+
+impl Player {
+    fn to_info(&self, player_id: i64) -> TownPlayerInfo {
+        TownPlayerInfo {
+            player_id,
+            appearance: Some(self.appearance.clone()),
+            movement: Some(self.movement.to_proto()),
+        }
+    }
+}
+
 #[derive(Default)]
 struct PushBatch {
-    /// (receiver_session, entering player info)
-    player_enter: Vec<(u32, TownPlayerInfo)>,
-    /// (receiver_session, leaving player id)
-    player_leave: Vec<(u32, i64)>,
+    /// 接收方编号在生成批次时固定，旧批次不能在发送时改贴新入场编号。
+    player_enter: Vec<(u32, ScenePlayerEnterPush)>,
+    player_leave: Vec<(u32, ScenePlayerLeavePush)>,
     /// (receiver_session, appearance push)
     player_appearance: Vec<(u32, ScenePlayerAppearancePush)>,
-    /// (receiver_session, state entries)
-    player_states: Vec<(u32, Vec<TownStateEntry>)>,
+    player_states: Vec<(u32, ScenePlayerStatesPush)>,
+}
+
+impl PushBatch {
+    fn enter(&mut self, receiver: &Player, info: TownPlayerInfo) {
+        self.player_enter.push((
+            receiver.session_id,
+            ScenePlayerEnterPush {
+                enter_id: receiver.enter_id,
+                player: Some(info),
+            },
+        ));
+    }
+
+    fn leave(&mut self, receiver: &Player, player_id: i64) {
+        self.player_leave.push((
+            receiver.session_id,
+            ScenePlayerLeavePush {
+                enter_id: receiver.enter_id,
+                player_id,
+            },
+        ));
+    }
+
+    fn appearance(&mut self, receiver: &Player, player_id: i64, appearance: TownAppearance) {
+        self.player_appearance.push((
+            receiver.session_id,
+            ScenePlayerAppearancePush {
+                enter_id: receiver.enter_id,
+                player_id,
+                appearance: Some(appearance),
+            },
+        ));
+    }
 }
 
 struct EnterSceneResult {
@@ -339,6 +428,93 @@ struct Scene {
     key: SceneKey,
     info: SceneInfo,
     players: HashMap<i64, Player>,
+    grid: Option<SpatialGrid>,
+}
+
+impl Scene {
+    /// 关闭 AOI 时直接遍历场景；开启时只访问已有订阅，避免每个脏玩家扫描全场。
+    fn interested_players(&self, player_id: i64) -> impl Iterator<Item = (i64, &Player)> {
+        let (neighbors, everyone) = if self.grid.is_some() {
+            (Some(self.players[&player_id].neighbors.iter()), None)
+        } else {
+            (None, Some(self.players.iter()))
+        };
+        neighbors
+            .into_iter()
+            .flatten()
+            .map(|id| (*id, &self.players[id]))
+            .chain(
+                everyone
+                    .into_iter()
+                    .flatten()
+                    .filter(move |(id, _)| **id != player_id)
+                    .map(|(id, player)| (*id, player)),
+            )
+    }
+
+    /// 只有移动者的关系可能变化。已有关系使用退出半径，新关系由附近网格发现。
+    fn refresh_interest(
+        &mut self,
+        player_id: i64,
+        aoi: AoiConfig,
+        notify_self: bool,
+        pushes: &mut PushBatch,
+    ) {
+        let player = &self.players[&player_id];
+        let grid = self.grid.as_ref().expect("AOI scene must have a grid");
+        let position = &player.movement.pos;
+        let neighbors: HashSet<i64> = grid
+            .candidates(position)
+            .filter(|id| *id != player_id)
+            .filter(|id| {
+                within_ground_radius(position, &self.players[id].movement.pos, aoi.enter_radius)
+            })
+            .chain(player.neighbors.iter().copied().filter(|id| {
+                within_ground_radius(position, &self.players[id].movement.pos, aoi.leave_radius)
+            }))
+            .collect();
+        let entering: Vec<i64> = neighbors.difference(&player.neighbors).copied().collect();
+        let leaving: Vec<i64> = player.neighbors.difference(&neighbors).copied().collect();
+        let session_id = player.session_id;
+        let enter_id = player.enter_id;
+        let info = player.to_info(player_id);
+
+        for other_id in leaving {
+            let other = self
+                .players
+                .get_mut(&other_id)
+                .expect("neighbor must exist");
+            other.neighbors.remove(&player_id);
+            pushes.leave(other, player_id);
+            if notify_self {
+                pushes.player_leave.push((
+                    session_id,
+                    ScenePlayerLeavePush {
+                        enter_id,
+                        player_id: other_id,
+                    },
+                ));
+            }
+        }
+        for other_id in entering {
+            let other = self
+                .players
+                .get_mut(&other_id)
+                .expect("candidate must exist");
+            other.neighbors.insert(player_id);
+            pushes.enter(other, info.clone());
+            if notify_self {
+                pushes.player_enter.push((
+                    session_id,
+                    ScenePlayerEnterPush {
+                        enter_id,
+                        player: Some(other.to_info(other_id)),
+                    },
+                ));
+            }
+        }
+        self.players.get_mut(&player_id).unwrap().neighbors = neighbors;
+    }
 }
 
 struct SceneManager {
@@ -348,11 +524,15 @@ struct SceneManager {
     scenes: HashMap<u64, Scene>,
     player_scenes: HashMap<i64, u64>,
     session_players: HashMap<u32, i64>,
+    /// 每个见过的在线会话只保存最高编号，离场不清除，断连/来源下线时回收。
+    session_enter_attempts: HashMap<u32, EnterAttempt>,
     config: SyncConfig,
+    aoi: Option<AoiConfig>,
 }
 
 impl SceneManager {
     fn new(config: SyncConfig, tables: Arc<TownTables>) -> Self {
+        config.validate().expect("invalid town sync configuration");
         Self {
             tables,
             next_scene_id: 0,
@@ -360,7 +540,9 @@ impl SceneManager {
             scenes: HashMap::new(),
             player_scenes: HashMap::new(),
             session_players: HashMap::new(),
+            session_enter_attempts: HashMap::new(),
             config,
+            aoi: config.aoi(),
         }
     }
 
@@ -370,9 +552,10 @@ impl SceneManager {
         game_instance_id: u32,
         req: TownEnterSceneReq,
     ) -> EnterSceneResult {
-        let reject = |message: &str| EnterSceneResult {
+        let reject = |code: i32, message: &str| EnterSceneResult {
             response: TownEnterSceneResp {
-                code: 400,
+                enter_id: req.enter_id,
+                code,
                 message: message.to_string(),
                 town_instance_id: instance_id,
                 scene: None,
@@ -380,6 +563,23 @@ impl SceneManager {
             },
             pushes: PushBatch::default(),
         };
+        if req.enter_id == 0 {
+            return reject(400, "enter_id must be greater than 0");
+        }
+        if self
+            .session_enter_attempts
+            .get(&req.session_id)
+            .is_some_and(|previous| req.enter_id <= previous.enter_id)
+        {
+            return reject(409, "stale enter_id");
+        }
+        self.session_enter_attempts.insert(
+            req.session_id,
+            EnterAttempt {
+                enter_id: req.enter_id,
+                game_instance_id,
+            },
+        );
         let key = match SceneKey::from_parts(
             req.r#type,
             req.map_id,
@@ -388,15 +588,21 @@ impl SceneManager {
             &self.tables,
         ) {
             Ok(key) => key,
-            Err(message) => return reject(message),
+            Err(message) => return reject(400, message),
         };
         let movement = req.movement.unwrap_or_default();
         if let Err(message) = self.config.check_movement_fields(&movement) {
-            return reject(message);
+            return reject(400, message);
         }
         let movement: AcceptedMovement = movement.into();
         let appearance = req.appearance.unwrap_or_default();
 
+        let mut pushes = PushBatch::default();
+        if let Some(old_player_id) = self.session_players.get(&req.session_id).copied()
+            && old_player_id != req.player_id
+        {
+            self.remove_player(old_player_id, &mut pushes);
+        }
         if let Some(scene_id) = self.scenes_by_key.get(&key).copied()
             && self.player_scenes.get(&req.player_id).copied() == Some(scene_id)
         {
@@ -406,67 +612,55 @@ impl SceneManager {
                 scene_id,
                 req.session_id,
                 req.player_id,
+                req.enter_id,
                 appearance,
                 movement,
+                pushes,
             );
         }
 
-        let mut pushes = PushBatch::default();
-        if let Some(old_player_id) = self.session_players.get(&req.session_id).copied()
-            && old_player_id != req.player_id
-        {
-            self.remove_player(old_player_id, &mut pushes);
-        }
         self.remove_player(req.player_id, &mut pushes);
         // 移除旧位置可能回收空场景，目标场景在之后才取得/创建。
         let scene_id = self.ensure_scene(key);
 
-        // 先插入进入者（邻居集合先置空，稍后 refresh_all_neighbors 重建）。
-        let entering_info = TownPlayerInfo {
-            player_id: req.player_id,
-            appearance: Some(appearance.clone()),
-            movement: Some(movement.to_proto()),
-        };
-        let neighbors = {
-            let scene = self
-                .scenes
-                .get(&scene_id)
-                .expect("scene must exist after ensure_scene");
-            // 进入者进入时向「在半径内的既有玩家」广播进入推送。
-            let neighbors = self.neighbors_of(scene, &movement.pos, req.player_id);
-            for &other_id in &neighbors {
-                if let Some(other) = scene.players.get(&other_id) {
-                    pushes.player_enter.push((other.session_id, entering_info.clone()));
-                }
-            }
-            neighbors
-        };
         {
             let scene = self
                 .scenes
                 .get_mut(&scene_id)
                 .expect("scene must exist after ensure_scene");
+            if let Some(grid) = &mut scene.grid {
+                grid.insert(req.player_id, &movement.pos);
+            }
             scene.players.insert(
                 req.player_id,
                 Player {
                     session_id: req.session_id,
+                    enter_id: req.enter_id,
                     game_instance_id,
                     appearance,
                     movement,
                     dirty: true,
-                    neighbors,
+                    neighbors: HashSet::new(),
                     last_report_at: Instant::now(),
                     move_budget_px: self.config.budget_cap_px(),
                     pending_correction_seq: None,
                 },
             );
+            if let Some(aoi) = self.aoi {
+                // 进入者通过响应取得完整快照，不再发送重复进入推送。
+                scene.refresh_interest(req.player_id, aoi, false, &mut pushes);
+            } else {
+                let info = scene.players[&req.player_id].to_info(req.player_id);
+                for (_, other) in scene.interested_players(req.player_id) {
+                    pushes.enter(other, info.clone());
+                }
+            }
         }
         self.player_scenes.insert(req.player_id, scene_id);
         self.session_players.insert(req.session_id, req.player_id);
-        self.refresh_all_neighbors(scene_id);
 
         EnterSceneResult {
-            response: self.enter_response(instance_id, scene_id),
+            response: self.enter_response(instance_id, scene_id, req.player_id),
             pushes,
         }
     }
@@ -499,6 +693,7 @@ impl SceneManager {
     }
 
     fn leave_session(&mut self, session_id: u32) -> PushBatch {
+        self.session_enter_attempts.remove(&session_id);
         let mut pushes = PushBatch::default();
         if let Some(player_id) = self.session_players.get(&session_id).copied() {
             self.remove_player(player_id, &mut pushes);
@@ -507,6 +702,8 @@ impl SceneManager {
     }
 
     fn leave_game_instance(&mut self, game_instance_id: u32) -> PushBatch {
+        self.session_enter_attempts
+            .retain(|_, attempt| attempt.game_instance_id != game_instance_id);
         let players: Vec<i64> = self
             .scenes
             .values()
@@ -535,11 +732,17 @@ impl SceneManager {
     ) -> MoveReportResult {
         let mut result = MoveReportResult::default();
         let Some(player_id) = self.session_players.get(&session_id).copied() else {
-            warn!("ignored town move report for unknown session {}", session_id);
+            warn!(
+                "ignored town move report for unknown session {}",
+                session_id
+            );
             return result;
         };
         let Some(scene_id) = self.player_scenes.get(&player_id).copied() else {
-            warn!("ignored town move report without scene session {}", session_id);
+            warn!(
+                "ignored town move report without scene session {}",
+                session_id
+            );
             return result;
         };
 
@@ -554,13 +757,16 @@ impl SceneManager {
         let reported: AcceptedMovement = reported.into();
 
         // 校验并更新权威状态（借用 scene 可变）。
-        let (accepted, corrected, old_neighbors) = {
+        let (accepted, corrected) = {
             let Some(scene) = self.scenes.get_mut(&scene_id) else {
                 return result;
             };
             let Some(player) = scene.players.get_mut(&player_id) else {
                 return result;
             };
+            if report.enter_id != player.enter_id {
+                return result;
+            }
 
             // 校正确认：若上一份校正尚未被客户端确认，丢弃中间在途上报，
             // 既不校验也不更新权威状态，同时不推进预算累积时间（时间继续累积预算）。
@@ -582,115 +788,46 @@ impl SceneManager {
                 .min(MAX_TICK_DELTA_MS as u128) as u64;
             let elapsed_s = elapsed_ms as f32 / 1000.0;
             let gain = self.config.budget_rate_px_per_s() * elapsed_s;
-            player.move_budget_px =
-                (player.move_budget_px + gain).min(self.config.budget_cap_px());
+            player.move_budget_px = (player.move_budget_px + gain).min(self.config.budget_cap_px());
 
-            let validate =
-                validate_movement(&player.movement, &reported, &mut player.move_budget_px, &self.config);
+            let validate = validate_movement(
+                &player.movement,
+                &reported,
+                &mut player.move_budget_px,
+                &self.config,
+            );
 
-            let old_neighbors = player.neighbors.clone();
+            if let Some(grid) = &mut scene.grid {
+                grid.move_player(player_id, &player.movement.pos, &validate.accepted.pos);
+            }
             player.movement = validate.accepted.clone();
             player.last_report_at = now;
             if validate.corrected {
                 player.pending_correction_seq = Some(report.client_seq);
             }
             player.dirty = true;
-            (validate.accepted, validate.corrected, old_neighbors)
+            (validate.accepted, validate.corrected)
         };
 
         if corrected {
             result.correction = Some(TownPositionCorrectionPush {
+                enter_id: report.enter_id,
                 client_seq: report.client_seq,
                 pos: Some(accepted.pos),
             });
         }
 
-        // 刷新 AOI 邻居（保持双向对称），并据此生成跨越进入/离开推送。
-        self.refresh_all_neighbors(scene_id);
-        self.emit_aoi_crossing(scene_id, player_id, &old_neighbors, &mut result.pushes);
+        if let Some(aoi) = self.aoi {
+            self.scenes
+                .get_mut(&scene_id)
+                .expect("scene must exist for accepted movement")
+                .refresh_interest(player_id, aoi, true, &mut result.pushes);
+        }
 
         result
     }
 
-    /// 依据玩家移动后的邻居集合与旧集合之差，生成 AOI 进入/离开推送。
-    fn emit_aoi_crossing(
-        &self,
-        scene_id: u64,
-        player_id: i64,
-        old_neighbors: &HashSet<i64>,
-        pushes: &mut PushBatch,
-    ) {
-        let Some(scene) = self.scenes.get(&scene_id) else {
-            return;
-        };
-        let Some(mover) = scene.players.get(&player_id) else {
-            return;
-        };
-        let new_neighbors = &mover.neighbors;
-        let entering_info = TownPlayerInfo {
-            player_id,
-            appearance: Some(mover.appearance.clone()),
-            movement: Some(mover.movement.to_proto()),
-        };
-
-        // 新可见但旧不可见：向进入者广播「对方进入」。
-        for other_id in new_neighbors.difference(old_neighbors) {
-            if let Some(other) = scene.players.get(other_id) {
-                pushes.player_enter.push((other.session_id, entering_info.clone()));
-            }
-        }
-        // 旧可见但新不可见：向离开者广播「对方离开」。
-        for other_id in old_neighbors.difference(new_neighbors) {
-            if let Some(other) = scene.players.get(other_id) {
-                pushes.player_leave.push((other.session_id, player_id));
-            }
-        }
-    }
-
-    /// 重建整个场景的 AOI 邻居集合（双向对称）。关闭 AOI 时邻居 = 场景内其他全部玩家。
-    fn refresh_all_neighbors(&mut self, scene_id: u64) {
-        let Some(scene) = self.scenes.get(&scene_id) else {
-            return;
-        };
-        // 先快照位置，避免在迭代 scene 时进行可变借用。
-        let snapshot: Vec<(i64, TownVec3)> = scene
-            .players
-            .iter()
-            .map(|(id, p)| (*id, p.movement.pos.clone()))
-            .collect();
-        let radius_sq = self.config.aoi_radius_sq_scaled();
-        let mut new_neighbors: HashMap<i64, HashSet<i64>> = snapshot
-            .iter()
-            .map(|(id, _)| (*id, HashSet::new()))
-            .collect();
-
-        for (id_a, pos_a) in &snapshot {
-            for (id_b, pos_b) in &snapshot {
-                if id_a == id_b {
-                    continue;
-                }
-                let dx = (pos_b.x - pos_a.x) as i64;
-                let dy = (pos_b.y - pos_a.y) as i64;
-                let dz = (pos_b.z - pos_a.z) as i64;
-                let dist_sq =
-                    dx.saturating_mul(dx) + dy.saturating_mul(dy) + dz.saturating_mul(dz);
-                let visible = radius_sq <= 0 || dist_sq <= radius_sq;
-                if visible {
-                    new_neighbors.entry(*id_a).or_default().insert(*id_b);
-                }
-            }
-        }
-
-        if let Some(scene) = self.scenes.get_mut(&scene_id) {
-            for (id, neighbors) in new_neighbors {
-                if let Some(player) = scene.players.get_mut(&id) {
-                    player.neighbors = neighbors;
-                }
-            }
-        }
-    }
-
-    /// 更新玩家外观并向同场景成员广播外观变化。
+    /// 外观与运动状态使用相同订阅关系。
     fn update_appearance(&mut self, req: TownUpdateAppearanceReq) -> PushBatch {
         let mut pushes = PushBatch::default();
         let Some(player_id) = self.session_players.get(&req.session_id).copied() else {
@@ -718,14 +855,9 @@ impl SceneManager {
         };
         player.appearance = req.appearance.unwrap_or_default();
 
-        let push = ScenePlayerAppearancePush {
-            player_id,
-            appearance: Some(player.appearance.clone()),
-        };
-        for other in scene.players.values() {
-            if other.session_id != req.session_id {
-                pushes.player_appearance.push((other.session_id, push.clone()));
-            }
+        let appearance = player.appearance.clone();
+        for (_, other) in scene.interested_players(player_id) {
+            pushes.appearance(other, player_id, appearance.clone());
         }
         pushes
     }
@@ -734,62 +866,39 @@ impl SceneManager {
     fn tick(&mut self, server_time_ms: u64) -> PushBatch {
         let mut pushes = PushBatch::default();
 
-        let dirty: Vec<(i64, Vec<u32>, TickEntry)> = {
-            let mut acc = Vec::new();
-            for scene in self.scenes.values_mut() {
-                // 先收集脏玩家的邻居，避免可变借用期间再读 scene.players。
-                let dirty_players: Vec<(i64, Vec<u32>, TickEntry)> = scene
-                    .players
-                    .iter()
-                    .filter(|(_, p)| p.dirty)
-                    .map(|(player_id, player)| {
-                        let receivers = scene
-                            .players
-                            .iter()
-                            .filter(|(other_id, _)| **other_id != *player_id)
-                            .filter(|(other_id, _)| {
-                                self.config.aoi_radius <= 0.0 || player.neighbors.contains(other_id)
-                            })
-                            .map(|(_, other)| other.session_id)
-                            .collect();
-                        (
-                            *player_id,
-                            receivers,
-                            TickEntry {
-                                player_id: *player_id,
-                                server_time_ms,
-                                movement: player.movement.clone(),
-                            },
-                        )
-                    })
-                    .collect();
-
-                for (player_id, receivers, entry) in dirty_players {
-                    if let Some(player) = scene.players.get_mut(&player_id) {
-                        player.dirty = false;
-                    }
-                    acc.push((player_id, receivers, entry));
+        let mut by_receiver: HashMap<(u32, u64), Vec<TownStateEntry>> = HashMap::new();
+        for scene in self.scenes.values_mut() {
+            let dirty: Vec<i64> = scene
+                .players
+                .iter()
+                .filter(|(_, player)| player.dirty)
+                .map(|(id, _)| *id)
+                .collect();
+            for player_id in dirty {
+                let player = &scene.players[&player_id];
+                let entry = TownStateEntry {
+                    player_id,
+                    server_time_ms,
+                    movement: Some(player.movement.to_proto()),
+                };
+                for (_, other) in scene.interested_players(player_id) {
+                    by_receiver
+                        .entry((other.session_id, other.enter_id))
+                        .or_default()
+                        .push(entry.clone());
                 }
-            }
-            acc
-        };
-
-        let mut by_receiver: HashMap<u32, Vec<TownStateEntry>> = HashMap::new();
-        for (_player_id, receivers, entry) in dirty {
-            // 没有接收者时也无需广播。
-            if receivers.is_empty() {
-                continue;
-            }
-            for session_id in receivers {
-                by_receiver
-                    .entry(session_id)
-                    .or_default()
-                    .push(entry.to_proto());
+                scene.players.get_mut(&player_id).unwrap().dirty = false;
             }
         }
 
-        for (session_id, entries) in by_receiver {
-            pushes.player_states.push((session_id, entries));
+        for ((session_id, enter_id), entries) in by_receiver {
+            pushes.player_states.push((
+                session_id,
+                ScenePlayerStatesPush {
+                    enter_id,
+                    players: entries,
+                },
+            ));
         }
         pushes
     }
@@ -799,6 +908,7 @@ impl SceneManager {
         self.scenes.clear();
         self.player_scenes.clear();
         self.session_players.clear();
+        self.session_enter_attempts.clear();
     }
 
     fn ensure_scene(&mut self, key: SceneKey) -> u64 {
@@ -815,6 +925,7 @@ impl SceneManager {
                 key,
                 info: key.scene_info(),
                 players: HashMap::new(),
+                grid: self.aoi.map(|aoi| SpatialGrid::new(aoi.enter_radius)),
             },
         );
         scene_id
@@ -827,30 +938,47 @@ impl SceneManager {
         scene_id: u64,
         session_id: u32,
         player_id: i64,
+        enter_id: u64,
         appearance: TownAppearance,
         movement: AcceptedMovement,
+        mut pushes: PushBatch,
     ) -> EnterSceneResult {
-        let pushes = PushBatch::default();
         let scene = self
             .scenes
             .get_mut(&scene_id)
             .expect("scene must exist for player_scenes entry");
-        if let Some(player) = scene.players.get_mut(&player_id) {
-            self.session_players.remove(&player.session_id);
-            player.session_id = session_id;
-            player.game_instance_id = game_instance_id;
-            player.appearance = appearance;
-            player.movement = movement;
-            player.dirty = true;
-            player.last_report_at = Instant::now();
-            player.move_budget_px = self.config.budget_cap_px();
-            player.pending_correction_seq = None;
-            self.session_players.insert(session_id, player_id);
+        let player = scene
+            .players
+            .get_mut(&player_id)
+            .expect("player must exist for re-entry");
+        let old_neighbors = player.neighbors.clone();
+        self.session_players.remove(&player.session_id);
+        if let Some(grid) = &mut scene.grid {
+            grid.move_player(player_id, &player.movement.pos, &movement.pos);
         }
-        self.refresh_all_neighbors(scene_id);
+        player.session_id = session_id;
+        player.enter_id = enter_id;
+        player.game_instance_id = game_instance_id;
+        player.appearance = appearance;
+        player.movement = movement;
+        player.dirty = true;
+        player.last_report_at = Instant::now();
+        player.move_budget_px = self.config.budget_cap_px();
+        player.pending_correction_seq = None;
+        self.session_players.insert(session_id, player_id);
+        if let Some(aoi) = self.aoi {
+            scene.refresh_interest(player_id, aoi, false, &mut pushes);
+        }
+        // 新邻居已收到完整进入快照；保留的邻居还需获知重新进入时更新的外观。
+        let appearance = scene.players[&player_id].appearance.clone();
+        for (other_id, other) in scene.interested_players(player_id) {
+            if self.aoi.is_none() || old_neighbors.contains(&other_id) {
+                pushes.appearance(other, player_id, appearance.clone());
+            }
+        }
 
         EnterSceneResult {
-            response: self.enter_response(instance_id, scene_id),
+            response: self.enter_response(instance_id, scene_id, player_id),
             pushes,
         }
     }
@@ -867,15 +995,20 @@ impl SceneManager {
         };
 
         self.session_players.remove(&player.session_id);
-        // 通知离开者的 AOI 邻居。
-        for other_id in &player.neighbors {
-            if let Some(other) = scene.players.get(other_id) {
-                pushes.player_leave.push((other.session_id, player_id));
+        if let Some(grid) = &mut scene.grid {
+            grid.remove(player_id, &player.movement.pos);
+            for other_id in &player.neighbors {
+                let other = scene
+                    .players
+                    .get_mut(other_id)
+                    .expect("neighbor must exist");
+                other.neighbors.remove(&player_id);
+                pushes.leave(other, player_id);
             }
-        }
-        // 从其他玩家的邻居集合中移除该玩家。
-        for other in scene.players.values_mut() {
-            other.neighbors.remove(&player_id);
+        } else {
+            for other in scene.players.values() {
+                pushes.leave(other, player_id);
+            }
         }
         // 空场景立即回收：场景键来自客户端（地图 / 家园主人），不回收会无限增长。
         if scene.players.is_empty() {
@@ -888,47 +1021,29 @@ impl SceneManager {
         }
     }
 
-    /// 计算 `position` 处、`exclude_id` 之外的 AOI 邻居（关闭 AOI 时为场景内全部其他玩家）。
-    fn neighbors_of(&self, scene: &Scene, position: &TownVec3, exclude_id: i64) -> HashSet<i64> {
-        let radius_sq = self.config.aoi_radius_sq_scaled();
-        scene
-            .players
-            .keys()
-            .copied()
-            .filter(|id| *id != exclude_id)
-            .filter(|id| {
-                if radius_sq <= 0 {
-                    return true;
-                }
-                let Some(other) = scene.players.get(id) else {
-                    return false;
-                };
-                let dx = (other.movement.pos.x - position.x) as i64;
-                let dy = (other.movement.pos.y - position.y) as i64;
-                let dz = (other.movement.pos.z - position.z) as i64;
-                dx.saturating_mul(dx) + dy.saturating_mul(dy) + dz.saturating_mul(dz) <= radius_sq
-            })
-            .collect()
-    }
-
-    fn enter_response(&self, instance_id: u32, scene_id: u64) -> TownEnterSceneResp {
+    fn enter_response(
+        &self,
+        instance_id: u32,
+        scene_id: u64,
+        player_id: i64,
+    ) -> TownEnterSceneResp {
         let scene = self
             .scenes
             .get(&scene_id)
             .expect("scene must exist for response");
         TownEnterSceneResp {
+            enter_id: scene.players[&player_id].enter_id,
             code: 0,
             message: String::new(),
             town_instance_id: instance_id,
             scene: Some(scene.info.clone()),
-            players: scene
-                .players
-                .iter()
-                .map(|(player_id, player)| TownPlayerInfo {
-                    player_id: *player_id,
-                    appearance: Some(player.appearance.clone()),
-                    movement: Some(player.movement.to_proto()),
-                })
+            // 自身状态保留在进入响应中，其余条目严格对应已建立的订阅。
+            players: std::iter::once(scene.players[&player_id].to_info(player_id))
+                .chain(
+                    scene
+                        .interested_players(player_id)
+                        .map(|(id, player)| player.to_info(id)),
+                )
                 .collect(),
         }
     }
@@ -937,6 +1052,7 @@ impl SceneManager {
 pub(crate) struct TownShared {
     session: Arc<BackendSession>,
     instance_id: u32,
+    // 状态变更与同步入发送队列共用锁，避免并发任务把进入/离开/状态推送倒序发送。
     manager: Mutex<SceneManager>,
 }
 
@@ -964,53 +1080,62 @@ impl TownShared {
         game_instance_id: u32,
         req: TownEnterSceneReq,
     ) -> TownEnterSceneResp {
-        let result = self
-            .manager
-            .lock()
-            .unwrap()
-            .enter_scene(self.instance_id, game_instance_id, req);
+        let mut manager = self.manager.lock().unwrap();
+        let result = manager.enter_scene(self.instance_id, game_instance_id, req);
         self.send_pushes(result.pushes);
+        drop(manager);
         result.response
     }
 
     pub(crate) fn leave_scene(&self, req: TownLeaveSceneReq) -> TownLeaveSceneResp {
-        let result = self.manager.lock().unwrap().leave_scene(req);
+        let mut manager = self.manager.lock().unwrap();
+        let result = manager.leave_scene(req);
         self.send_pushes(result.pushes);
+        drop(manager);
         result.response
     }
 
     pub(crate) fn leave_session(&self, session_id: u32) {
-        let pushes = self.manager.lock().unwrap().leave_session(session_id);
+        let mut manager = self.manager.lock().unwrap();
+        let pushes = manager.leave_session(session_id);
         self.send_pushes(pushes);
+        drop(manager);
     }
 
     pub(crate) fn leave_game_instance(&self, game_instance_id: u32) {
-        let pushes = self
-            .manager
-            .lock()
-            .unwrap()
-            .leave_game_instance(game_instance_id);
+        let mut manager = self.manager.lock().unwrap();
+        let pushes = manager.leave_game_instance(game_instance_id);
         self.send_pushes(pushes);
+        drop(manager);
     }
 
     pub(crate) fn move_report(&self, session_id: u32, report: TownMoveReport) {
-        let result = self.manager.lock().unwrap().move_report(session_id, report);
+        let mut manager = self.manager.lock().unwrap();
+        let result = manager.move_report(session_id, report);
         if let Some(correction) = result.correction {
-            self.session
-                .send_msg(&MessageType::TownTownPositionCorrectionPush(correction), 0, session_id);
+            self.session.send_msg(
+                &MessageType::TownTownPositionCorrectionPush(correction),
+                0,
+                session_id,
+            );
         }
         self.send_pushes(result.pushes);
+        drop(manager);
     }
 
     pub(crate) fn update_appearance(&self, req: TownUpdateAppearanceReq) {
-        let pushes = self.manager.lock().unwrap().update_appearance(req);
+        let mut manager = self.manager.lock().unwrap();
+        let pushes = manager.update_appearance(req);
         self.send_pushes(pushes);
+        drop(manager);
     }
 
     fn tick(&self) {
         let now_ms = epoch_ms();
-        let pushes = self.manager.lock().unwrap().tick(now_ms);
+        let mut manager = self.manager.lock().unwrap();
+        let pushes = manager.tick(now_ms);
         self.send_pushes(pushes);
+        drop(manager);
     }
 
     pub(crate) fn clear(&self) {
@@ -1018,30 +1143,24 @@ impl TownShared {
     }
 
     fn send_pushes(&self, pushes: PushBatch) {
-        for (session_id, info) in pushes.player_enter {
-            self.session.send_msg(
-                &MessageType::TownScenePlayerEnterPush(ScenePlayerEnterPush { player: Some(info) }),
-                0,
-                session_id,
-            );
+        for (session_id, push) in pushes.player_enter {
+            self.session
+                .send_msg(&MessageType::TownScenePlayerEnterPush(push), 0, session_id);
         }
-        for (session_id, player_id) in pushes.player_leave {
-            self.session.send_msg(
-                &MessageType::TownScenePlayerLeavePush(ScenePlayerLeavePush { player_id }),
-                0,
-                session_id,
-            );
+        for (session_id, push) in pushes.player_leave {
+            self.session
+                .send_msg(&MessageType::TownScenePlayerLeavePush(push), 0, session_id);
         }
         for (session_id, push) in pushes.player_appearance {
-            self.session
-                .send_msg(&MessageType::TownScenePlayerAppearancePush(push), 0, session_id);
-        }
-        for (session_id, entries) in pushes.player_states {
             self.session.send_msg(
-                &MessageType::TownScenePlayerStatesPush(ScenePlayerStatesPush { players: entries }),
+                &MessageType::TownScenePlayerAppearancePush(push),
                 0,
                 session_id,
             );
+        }
+        for (session_id, push) in pushes.player_states {
+            self.session
+                .send_msg(&MessageType::TownScenePlayerStatesPush(push), 0, session_id);
         }
     }
 }
@@ -1056,7 +1175,7 @@ fn epoch_ms() -> u64 {
 
 /// 启动固定频率广播 tick 任务。
 fn spawn_tick_task(weak: std::sync::Weak<TownShared>, config: SyncConfig) {
-    let period = std::time::Duration::from_millis(config.tick_ms.max(10));
+    let period = std::time::Duration::from_millis(config.tick_ms);
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(period);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -1113,13 +1232,9 @@ mod tests {
         }
     }
 
-    fn enter_map(
-        session_id: u32,
-        player_id: i64,
-        map_id: u32,
-        pos: TownVec3,
-    ) -> TownEnterSceneReq {
+    fn enter_map(session_id: u32, player_id: i64, map_id: u32, pos: TownVec3) -> TownEnterSceneReq {
         TownEnterSceneReq {
+            enter_id: 1,
             session_id,
             player_id,
             r#type: SceneEnterType::Map as i32,
@@ -1142,6 +1257,7 @@ mod tests {
 
     fn report_with_ack(pos: TownVec3, seq: u32, ack_correction_seq: u32) -> TownMoveReport {
         TownMoveReport {
+            enter_id: 1,
             client_seq: seq,
             client_time_ms: 0,
             ack_correction_seq,
@@ -1176,9 +1292,58 @@ mod tests {
             tolerance: 1.0,
             burst_seconds: 0.5,
             aoi_radius: 0.0,
+            aoi_leave_radius: 0.0,
             tick_ms: 100,
             bounds: None,
         }
+    }
+
+    fn aoi_config() -> SyncConfig {
+        SyncConfig {
+            aoi_radius: 10.0,
+            aoi_leave_radius: 12.0,
+            ..validate_config()
+        }
+    }
+
+    fn snapshot_ids(response: &TownEnterSceneResp) -> HashSet<i64> {
+        response
+            .players
+            .iter()
+            .map(|player| player.player_id)
+            .collect()
+    }
+
+    fn enter_pairs(pushes: &PushBatch) -> HashSet<(u32, i64)> {
+        pushes
+            .player_enter
+            .iter()
+            .map(|(sid, push)| (*sid, push.player.as_ref().unwrap().player_id))
+            .collect()
+    }
+
+    fn state_pairs(pushes: &PushBatch) -> HashSet<(u32, i64)> {
+        pushes
+            .player_states
+            .iter()
+            .flat_map(|(sid, push)| push.players.iter().map(|entry| (*sid, entry.player_id)))
+            .collect()
+    }
+
+    fn leave_pairs(pushes: &PushBatch) -> HashSet<(u32, i64)> {
+        pushes
+            .player_leave
+            .iter()
+            .map(|(sid, push)| (*sid, push.player_id))
+            .collect()
+    }
+
+    fn attempt(req: TownEnterSceneReq, enter_id: u64) -> TownEnterSceneReq {
+        TownEnterSceneReq { enter_id, ..req }
+    }
+
+    fn player_neighbors(manager: &SceneManager, player_id: i64) -> &HashSet<i64> {
+        &manager.scenes[&manager.player_scenes[&player_id]].players[&player_id].neighbors
     }
 
     // ── 校验：预算 clamp 与校正 ──────────────────────────────
@@ -1333,10 +1498,768 @@ mod tests {
     // ── AOI 进入/离开 ───────────────────────────────────────
 
     #[test]
+    fn batches_capture_recipient_entry_ids_and_keep_them_after_same_session_retry() {
+        let session = BackendSession::new(backend_framework::service_id::SERVICE_ID_TOWN, 7);
+        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+        session.set_gateway_tx(sender);
+        let shared = TownShared {
+            session,
+            instance_id: 7,
+            manager: Mutex::new(SceneManager::new(aoi_config(), test_tables())),
+        };
+        let mut manager = shared.manager.lock().unwrap();
+        let initial =
+            manager.enter_scene(7, 1, attempt(enter_map(10, 100, 1001, vec3(0, 0, 0)), 10));
+        assert_eq!(initial.response.enter_id, 10);
+        let second =
+            manager.enter_scene(7, 1, attempt(enter_map(11, 101, 1001, vec3(1, 0, 0)), 20));
+        assert_eq!(second.response.enter_id, 20);
+        assert_eq!(second.pushes.player_enter[0].1.enter_id, 10);
+        let mut batches = vec![second.pushes, manager.tick(1)];
+        for (session_id, player_id) in [(10, 100), (11, 101)] {
+            batches.push(manager.update_appearance(TownUpdateAppearanceReq {
+                session_id,
+                player_id,
+                appearance: Some(appearance(2, "updated")),
+            }));
+        }
+        let leaving = manager.move_report(
+            11,
+            TownMoveReport {
+                enter_id: 20,
+                ..report(vec3(20, 0, 0), 1)
+            },
+        );
+        assert_eq!(leaving.pushes.player_leave.len(), 2);
+        batches.push(leaving.pushes);
+        batches.push(
+            manager
+                .move_report(
+                    11,
+                    TownMoveReport {
+                        enter_id: 20,
+                        ..report(vec3(1, 0, 0), 2)
+                    },
+                )
+                .pushes,
+        );
+        let retry = manager.enter_scene(7, 1, attempt(enter_map(11, 101, 1001, vec3(1, 0, 0)), 21));
+        assert_eq!(retry.response.enter_id, 21);
+        assert_eq!(
+            manager.scenes[&manager.player_scenes[&101]].players[&101].enter_id,
+            21
+        );
+        drop(manager);
+
+        // 故意在重入后才发送之前生成的四类批次，旧离开通知也必须保持旧编号。
+        for batch in batches {
+            shared.send_pushes(batch);
+        }
+        let mut kinds = HashSet::new();
+        while let Ok(data) = receiver.try_recv() {
+            let mut bytes = data.as_ref().into();
+            let frame = backend_framework::codec::try_extract_frame(&mut bytes)
+                .unwrap()
+                .unwrap();
+            let (enter_id, kind) = match protocol::message_map::decode_message(
+                u32::from(frame.msg_id),
+                &frame.payload,
+            )
+            .unwrap()
+            {
+                MessageType::TownScenePlayerEnterPush(push) => (push.enter_id, "enter"),
+                MessageType::TownScenePlayerLeavePush(push) => (push.enter_id, "leave"),
+                MessageType::TownScenePlayerAppearancePush(push) => (push.enter_id, "appearance"),
+                MessageType::TownScenePlayerStatesPush(push) => (push.enter_id, "states"),
+                _ => panic!("unexpected town push"),
+            };
+            assert_eq!(enter_id, if frame.session_id == 10 { 10 } else { 20 });
+            kinds.insert((frame.session_id, kind));
+        }
+        assert_eq!(
+            kinds,
+            HashSet::from([
+                (10, "enter"),
+                (10, "leave"),
+                (10, "appearance"),
+                (10, "states"),
+                (11, "enter"),
+                (11, "leave"),
+                (11, "appearance"),
+                (11, "states"),
+            ])
+        );
+
+        // 响应尚未交给客户端时，后续增量也能用同一新编号归属到这份快照。
+        shared.move_report(
+            11,
+            TownMoveReport {
+                enter_id: 21,
+                ..report(vec3(2, 0, 0), 1)
+            },
+        );
+        shared.move_report(
+            10,
+            TownMoveReport {
+                enter_id: 10,
+                ..report(vec3(1, 0, 0), 1)
+            },
+        );
+        shared.tick();
+        let mut saw_current = false;
+        while let Ok(data) = receiver.try_recv() {
+            let mut bytes = data.as_ref().into();
+            let frame = backend_framework::codec::try_extract_frame(&mut bytes)
+                .unwrap()
+                .unwrap();
+            if frame.session_id == 11 {
+                let MessageType::TownScenePlayerStatesPush(push) =
+                    protocol::message_map::decode_message(u32::from(frame.msg_id), &frame.payload)
+                        .unwrap()
+                else {
+                    panic!("expected current state batch");
+                };
+                assert_eq!(push.enter_id, retry.response.enter_id);
+                saw_current = true;
+            }
+        }
+        assert!(saw_current);
+    }
+
+    #[test]
+    fn same_scene_retry_rejects_old_moves_before_budget_ack_or_state_changes() {
+        let mut manager = SceneManager::new(aoi_config(), test_tables());
+        manager.enter_scene(7, 1, enter_map(10, 100, 1001, vec3(0, 0, 0)));
+        let old_correction = manager
+            .move_report(10, report(vec3(10_000, 0, 0), 1))
+            .correction
+            .unwrap();
+        assert_eq!(old_correction.enter_id, 1);
+        let retry = manager.enter_scene(7, 1, attempt(enter_map(10, 100, 1001, vec3(0, 0, 0)), 2));
+        assert_eq!(retry.response.enter_id, 2);
+        manager.tick(1);
+        let scene_id = manager.player_scenes[&100];
+        let before = manager.scenes[&scene_id].players[&100].clone();
+        let future = before.last_report_at + std::time::Duration::from_secs(2);
+        for enter_id in [0, 1, 3] {
+            let result = manager.move_report_at(
+                10,
+                TownMoveReport {
+                    enter_id,
+                    ..report_with_ack(vec3(10_000, 0, 0), 100, u32::MAX)
+                },
+                future,
+            );
+            assert!(result.correction.is_none());
+            assert!(result.pushes.player_enter.is_empty() && result.pushes.player_leave.is_empty());
+            let after = &manager.scenes[&scene_id].players[&100];
+            assert_eq!(after.movement.to_proto(), before.movement.to_proto());
+            assert_eq!(after.last_report_at, before.last_report_at);
+            assert_eq!(after.move_budget_px, before.move_budget_px);
+            assert_eq!(after.pending_correction_seq, before.pending_correction_seq);
+            assert!(!after.dirty);
+        }
+        let current = manager
+            .move_report_at(
+                10,
+                TownMoveReport {
+                    enter_id: 2,
+                    ..report(vec3(10_000, 0, 0), 2)
+                },
+                future,
+            )
+            .correction
+            .unwrap();
+        assert_eq!((old_correction.enter_id, current.enter_id), (1, 2));
+        let before = manager.scenes[&scene_id].players[&100].clone();
+        manager.move_report_at(
+            10,
+            TownMoveReport {
+                enter_id: 1,
+                ..report_with_ack(vec3(0, 0, 0), 3, current.client_seq)
+            },
+            future + std::time::Duration::from_secs(2),
+        );
+        let after = &manager.scenes[&scene_id].players[&100];
+        assert_eq!(after.pending_correction_seq, Some(current.client_seq));
+        assert_eq!(after.move_budget_px, before.move_budget_px);
+        assert_eq!(after.last_report_at, before.last_report_at);
+    }
+
+    #[test]
+    fn stale_enter_attempts_cannot_replace_a_newer_scene_even_after_explicit_leave() {
+        let mut manager = SceneManager::new(aoi_config(), test_tables());
+        manager.enter_scene(7, 1, attempt(enter_map(10, 100, 1002, vec3(10, 0, 0)), 2));
+        for enter_id in [0, 1, 2] {
+            let result = manager.enter_scene(
+                7,
+                1,
+                attempt(enter_map(10, 100, 1001, vec3(0, 0, 0)), enter_id),
+            );
+            assert_eq!(result.response.enter_id, enter_id);
+            assert_eq!(result.response.code, if enter_id == 0 { 400 } else { 409 });
+            assert!(result.pushes.player_enter.is_empty() && result.pushes.player_leave.is_empty());
+            assert_eq!(player_pos(&manager, 100), vec3(10, 0, 0));
+            assert!(manager.scenes_by_key.contains_key(&SceneKey::Map(1002)));
+        }
+        manager.leave_scene(TownLeaveSceneReq {
+            session_id: 10,
+            player_id: 100,
+        });
+        assert!(manager.scenes.is_empty());
+        assert_eq!(manager.session_enter_attempts.len(), 1);
+        let result = manager.enter_scene(7, 1, enter_map(10, 100, 1001, vec3(0, 0, 0)));
+        assert_eq!((result.response.code, result.response.enter_id), (409, 1));
+        assert!(manager.scenes.is_empty());
+
+        // 失败尝试同样只占该会话的一条记录，不能让更旧请求随后复活。
+        for enter_id in 3..=100 {
+            let result = manager.enter_scene(
+                7,
+                1,
+                attempt(enter_map(10, 100, 4242, vec3(0, 0, 0)), enter_id),
+            );
+            assert_eq!(
+                (result.response.code, result.response.enter_id),
+                (400, enter_id)
+            );
+            assert_eq!(manager.session_enter_attempts.len(), 1);
+        }
+        manager.leave_session(10);
+        assert!(manager.session_enter_attempts.is_empty());
+        assert_eq!(
+            manager
+                .enter_scene(7, 2, enter_map(10, 100, 1001, vec3(0, 0, 0)))
+                .response
+                .code,
+            0
+        );
+        manager.leave_game_instance(2);
+        assert!(manager.session_enter_attempts.is_empty());
+        assert!(manager.scenes.is_empty());
+    }
+
+    #[test]
+    fn concurrent_moves_appearance_and_ticks_preserve_subscription_order_on_the_wire() {
+        let session = BackendSession::new(backend_framework::service_id::SERVICE_ID_TOWN, 7);
+        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+        session.set_gateway_tx(sender);
+        let shared = TownShared {
+            session,
+            instance_id: 7,
+            manager: Mutex::new(SceneManager::new(
+                SyncConfig {
+                    burst_seconds: 100.0,
+                    ..aoi_config()
+                },
+                test_tables(),
+            )),
+        };
+        shared.enter_scene(1, enter_map(10, 100, 1001, vec3(0, 0, 0)));
+        shared.enter_scene(1, enter_map(11, 101, 1001, vec3(30, 0, 0)));
+        assert!(receiver.try_recv().is_err());
+
+        let start = std::sync::Barrier::new(3);
+        std::thread::scope(|scope| {
+            for (session_id, player_id, offset) in [(10, 100, 0), (11, 101, 1)] {
+                let shared = &shared;
+                let start = &start;
+                scope.spawn(move || {
+                    start.wait();
+                    for seq in 1..=256 {
+                        let x = if seq % 2 == 0 { 0 } else { 20 } + offset;
+                        shared.move_report(session_id, report(vec3(x, 0, 0), seq));
+                        if seq % 8 == 0 {
+                            shared.update_appearance(TownUpdateAppearanceReq {
+                                session_id,
+                                player_id,
+                                appearance: Some(appearance(1, "updated")),
+                            });
+                        }
+                    }
+                });
+            }
+            let shared = &shared;
+            let start = &start;
+            scope.spawn(move || {
+                start.wait();
+                for _ in 0..64 {
+                    shared.tick();
+                }
+            });
+        });
+
+        let mut visible = HashMap::from([(10, HashSet::new()), (11, HashSet::new())]);
+        let mut crossings = 0;
+        while let Ok(data) = receiver.try_recv() {
+            let mut bytes = data.as_ref().into();
+            let frame = backend_framework::codec::try_extract_frame(&mut bytes)
+                .unwrap()
+                .unwrap();
+            let known = visible.get_mut(&frame.session_id).unwrap();
+            match protocol::message_map::decode_message(u32::from(frame.msg_id), &frame.payload)
+                .unwrap()
+            {
+                MessageType::TownScenePlayerEnterPush(push) => {
+                    let info = push.player.unwrap();
+                    assert!(info.appearance.is_some() && info.movement.is_some());
+                    assert!(
+                        known.insert(info.player_id),
+                        "duplicate enter without leave"
+                    );
+                    crossings += 1;
+                }
+                MessageType::TownScenePlayerLeavePush(push) => {
+                    assert!(
+                        known.remove(&push.player_id),
+                        "leave without a matching enter"
+                    );
+                    crossings += 1;
+                }
+                MessageType::TownScenePlayerAppearancePush(push) => {
+                    assert!(
+                        known.contains(&push.player_id),
+                        "appearance outside subscription"
+                    );
+                }
+                MessageType::TownScenePlayerStatesPush(push) => {
+                    for entry in push.players {
+                        assert!(
+                            known.contains(&entry.player_id),
+                            "state outside subscription"
+                        );
+                    }
+                }
+                _ => panic!("unexpected town push"),
+            }
+        }
+        assert!(crossings > 0);
+        let manager = shared.manager.lock().unwrap();
+        assert_eq!(visible[&10], *player_neighbors(&manager, 100));
+        assert_eq!(visible[&11], *player_neighbors(&manager, 101));
+    }
+
+    #[test]
+    fn aoi_snapshot_contains_self_and_only_subscribed_ground_neighbors() {
+        let mut manager = SceneManager::new(aoi_config(), test_tables());
+        manager.enter_scene(7, 1, enter_map(10, 100, 1001, vec3(0, 0, 0)));
+        manager.enter_scene(7, 1, enter_map(11, 101, 1001, vec3(6, 1000, 8)));
+        manager.enter_scene(7, 1, enter_map(12, 102, 1001, vec3(0, 0, 11)));
+        let result = manager.enter_scene(7, 1, enter_map(13, 103, 1001, vec3(0, 500, 0)));
+
+        assert_eq!(
+            snapshot_ids(&result.response),
+            HashSet::from([100, 101, 103])
+        );
+        assert_eq!(
+            enter_pairs(&result.pushes),
+            HashSet::from([(10, 103), (11, 103)])
+        );
+        assert_eq!(result.pushes.player_enter.len(), 2);
+        let neighbor = result
+            .response
+            .players
+            .iter()
+            .find(|p| p.player_id == 101)
+            .unwrap();
+        assert_eq!(
+            neighbor.movement.as_ref().unwrap().pos,
+            Some(vec3(6, 1000, 8))
+        );
+        assert_eq!(neighbor.appearance, Some(appearance(1, "p")));
+        assert_eq!(player_neighbors(&manager, 103), &HashSet::from([100, 101]));
+        assert!(player_neighbors(&manager, 100).contains(&103));
+        assert!(player_neighbors(&manager, 101).contains(&103));
+        assert!(!player_neighbors(&manager, 102).contains(&103));
+    }
+
+    #[test]
+    fn moving_player_discovers_stationary_neighbor_and_both_receive_complete_crossings() {
+        let mut manager = SceneManager::new(aoi_config(), test_tables());
+        manager.enter_scene(7, 1, enter_map(10, 100, 1001, vec3(0, 0, 0)));
+        manager.enter_scene(7, 1, enter_map(11, 101, 1001, vec3(25, 0, 25)));
+        manager.enter_scene(7, 1, enter_map(12, 102, 1001, vec3(100, 0, 100)));
+        manager.tick(1);
+
+        let result = manager.move_report(11, report(vec3(0, 0, 10), 1));
+        assert!(result.correction.is_none());
+        assert_eq!(
+            enter_pairs(&result.pushes),
+            HashSet::from([(10, 101), (11, 100)])
+        );
+        assert_eq!(result.pushes.player_enter.len(), 2);
+        for (sid, push) in &result.pushes.player_enter {
+            let info = push.player.as_ref().unwrap();
+            assert_eq!(info.appearance, Some(appearance(1, "p")));
+            assert_eq!(
+                info.movement,
+                Some(if *sid == 10 {
+                    report(vec3(0, 0, 10), 1).movement.unwrap()
+                } else {
+                    mov(vec3(0, 0, 0)).to_proto()
+                })
+            );
+        }
+        assert_eq!(state_pairs(&manager.tick(2)), HashSet::from([(10, 101)]));
+        assert_eq!(player_neighbors(&manager, 100), &HashSet::from([101]));
+        assert_eq!(player_neighbors(&manager, 101), &HashSet::from([100]));
+
+        let result = manager.move_report(11, report(vec3(0, 0, 13), 2));
+        assert!(result.correction.is_none());
+        assert_eq!(
+            leave_pairs(&result.pushes),
+            HashSet::from([(10, 101), (11, 100)])
+        );
+        assert!(result.pushes.player_enter.is_empty());
+        assert!(player_neighbors(&manager, 100).is_empty());
+        assert!(player_neighbors(&manager, 101).is_empty());
+        assert!(manager.tick(3).player_states.is_empty());
+    }
+
+    #[test]
+    fn aoi_hysteresis_preserves_subscriptions_until_exit_and_requires_enter_to_resubscribe() {
+        let mut manager = SceneManager::new(aoi_config(), test_tables());
+        manager.enter_scene(7, 1, enter_map(10, 100, 1001, vec3(0, 0, 0)));
+        manager.enter_scene(7, 1, enter_map(11, 101, 1001, vec3(0, 0, 9)));
+
+        for (seq, z) in [10, 11, 12, 11, 10, 12].into_iter().enumerate() {
+            let result = manager.move_report(11, report(vec3(0, 0, z), seq as u32 + 1));
+            assert!(result.correction.is_none());
+            assert!(result.pushes.player_enter.is_empty());
+            assert!(result.pushes.player_leave.is_empty());
+            assert_eq!(player_neighbors(&manager, 100), &HashSet::from([101]));
+            assert_eq!(player_neighbors(&manager, 101), &HashSet::from([100]));
+        }
+        let result = manager.move_report(11, report(vec3(0, 0, 13), 7));
+        assert_eq!(
+            leave_pairs(&result.pushes),
+            HashSet::from([(10, 101), (11, 100)])
+        );
+        let result = manager.move_report(11, report(vec3(0, 0, 11), 8));
+        assert!(result.pushes.player_enter.is_empty());
+        assert!(player_neighbors(&manager, 100).is_empty());
+        let result = manager.move_report(11, report(vec3(0, 0, 10), 9));
+        assert_eq!(
+            enter_pairs(&result.pushes),
+            HashSet::from([(10, 101), (11, 100)])
+        );
+    }
+
+    #[test]
+    fn appearance_and_tick_use_the_same_interest_including_hysteresis() {
+        let mut manager = SceneManager::new(aoi_config(), test_tables());
+        manager.enter_scene(7, 1, enter_map(10, 100, 1001, vec3(0, 0, 0)));
+        manager.enter_scene(7, 1, enter_map(11, 101, 1001, vec3(0, 0, 9)));
+        manager.enter_scene(7, 1, enter_map(12, 102, 1001, vec3(0, 0, 100)));
+        manager.enter_scene(7, 1, enter_map(13, 103, 1002, vec3(0, 0, 0)));
+        assert_eq!(
+            state_pairs(&manager.tick(1)),
+            HashSet::from([(10, 101), (11, 100)])
+        );
+
+        manager.move_report(11, report(vec3(0, 0, 11), 1));
+        let updated = appearance(2, "updated");
+        let pushes = manager.update_appearance(TownUpdateAppearanceReq {
+            session_id: 11,
+            player_id: 101,
+            appearance: Some(updated.clone()),
+        });
+        assert_eq!(
+            pushes.player_appearance,
+            vec![(
+                10,
+                ScenePlayerAppearancePush {
+                    enter_id: 1,
+                    player_id: 101,
+                    appearance: Some(updated.clone()),
+                }
+            )]
+        );
+        assert_eq!(state_pairs(&manager.tick(2)), HashSet::from([(10, 101)]));
+
+        manager.move_report(11, report(vec3(0, 0, 13), 2));
+        assert!(manager.tick(3).player_states.is_empty());
+        assert!(
+            manager
+                .update_appearance(TownUpdateAppearanceReq {
+                    session_id: 11,
+                    player_id: 101,
+                    appearance: Some(updated.clone()),
+                })
+                .player_appearance
+                .is_empty()
+        );
+
+        // 未订阅期间的外观也必须出现在下一次进入快照里。
+        let result = manager.move_report(11, report(vec3(0, 0, 10), 3));
+        assert_eq!(
+            result
+                .pushes
+                .player_enter
+                .iter()
+                .find(|(sid, _)| *sid == 10)
+                .unwrap()
+                .1
+                .player
+                .as_ref()
+                .unwrap()
+                .appearance,
+            Some(updated)
+        );
+    }
+
+    #[test]
+    fn aoi_movement_across_negative_grid_cells_updates_both_sides() {
+        let mut manager = SceneManager::new(aoi_config(), test_tables());
+        manager.enter_scene(7, 1, enter_map(10, 100, 1001, vec3(-15, 0, -15)));
+        manager.enter_scene(7, 1, enter_map(11, 101, 1001, vec3(6, 0, 6)));
+        let result = manager.move_report(11, report(vec3(-9, 0, -9), 1));
+        assert!(result.correction.is_none());
+        assert_eq!(
+            enter_pairs(&result.pushes),
+            HashSet::from([(10, 101), (11, 100)])
+        );
+        let result = manager.move_report(11, report(vec3(-30, 0, -30), 2));
+        assert_eq!(
+            leave_pairs(&result.pushes),
+            HashSet::from([(10, 101), (11, 100)])
+        );
+        let result = manager.move_report(11, report(vec3(-18, 0, -18), 3));
+        assert_eq!(
+            enter_pairs(&result.pushes),
+            HashSet::from([(10, 101), (11, 100)])
+        );
+    }
+
+    #[test]
+    fn aoi_enter_handles_full_protocol_coordinate_range() {
+        let mut manager = SceneManager::new(aoi_config(), test_tables());
+        manager.enter_scene(
+            7,
+            1,
+            enter_map(
+                10,
+                100,
+                1001,
+                TownVec3 {
+                    x: i32::MIN,
+                    y: 0,
+                    z: i32::MIN,
+                },
+            ),
+        );
+        let result = manager.enter_scene(
+            7,
+            1,
+            enter_map(
+                11,
+                101,
+                1001,
+                TownVec3 {
+                    x: i32::MAX,
+                    y: 0,
+                    z: i32::MAX,
+                },
+            ),
+        );
+        assert_eq!(snapshot_ids(&result.response), HashSet::from([101]));
+        assert!(result.pushes.player_enter.is_empty());
+    }
+
+    #[test]
+    fn aoi_reentry_moves_subscriptions_and_disconnect_removes_grid_membership() {
+        let mut manager = SceneManager::new(aoi_config(), test_tables());
+        manager.enter_scene(7, 1, enter_map(10, 100, 1001, vec3(0, 0, 0)));
+        manager.enter_scene(7, 1, enter_map(11, 101, 1001, vec3(0, 0, 1)));
+        manager.enter_scene(7, 3, enter_map(12, 102, 1001, vec3(0, 0, 100)));
+        let mut req = enter_map(21, 101, 1001, vec3(0, 0, 99));
+        req.appearance = Some(appearance(2, "reentered"));
+        let result = manager.enter_scene(7, 2, req);
+        assert_eq!(snapshot_ids(&result.response), HashSet::from([101, 102]));
+        assert_eq!(leave_pairs(&result.pushes), HashSet::from([(10, 101)]));
+        assert_eq!(enter_pairs(&result.pushes), HashSet::from([(12, 101)]));
+        assert_eq!(
+            result.pushes.player_enter[0]
+                .1
+                .player
+                .as_ref()
+                .unwrap()
+                .appearance,
+            Some(appearance(2, "reentered"))
+        );
+        assert!(player_neighbors(&manager, 100).is_empty());
+        assert_eq!(player_neighbors(&manager, 102), &HashSet::from([101]));
+        assert!(!manager.session_players.contains_key(&11));
+        assert_eq!(manager.session_players.get(&21), Some(&101));
+        assert!(manager.leave_session(11).player_leave.is_empty());
+        manager.leave_game_instance(1);
+        assert!(manager.player_scenes.contains_key(&101));
+        assert_eq!(
+            leave_pairs(&manager.leave_session(21)),
+            HashSet::from([(12, 101)])
+        );
+        assert!(player_neighbors(&manager, 102).is_empty());
+
+        let result = manager.enter_scene(7, 3, enter_map(13, 103, 1001, vec3(0, 0, 99)));
+        assert_eq!(snapshot_ids(&result.response), HashSet::from([102, 103]));
+        assert_eq!(enter_pairs(&result.pushes), HashSet::from([(12, 103)]));
+        assert_eq!(
+            leave_pairs(&manager.leave_session(12)),
+            HashSet::from([(13, 102)])
+        );
+        manager.leave_session(13);
+        assert!(manager.scenes.is_empty());
+        assert!(manager.scenes_by_key.is_empty());
+        assert!(manager.session_players.is_empty());
+        assert!(manager.player_scenes.is_empty());
+    }
+
+    #[test]
+    fn aoi_reentry_keeps_hysteresis_and_refreshes_retained_neighbors_appearance() {
+        let mut manager = SceneManager::new(aoi_config(), test_tables());
+        manager.enter_scene(7, 1, enter_map(10, 100, 1001, vec3(0, 0, 0)));
+        manager.enter_scene(7, 1, enter_map(11, 101, 1001, vec3(0, 0, 5)));
+        let mut req = enter_map(20, 100, 1001, vec3(0, 0, -6));
+        req.appearance = Some(appearance(3, "new appearance"));
+        let result = manager.enter_scene(7, 2, req);
+        assert_eq!(snapshot_ids(&result.response), HashSet::from([100, 101]));
+        assert!(result.pushes.player_enter.is_empty());
+        assert!(result.pushes.player_leave.is_empty());
+        assert_eq!(
+            result.pushes.player_appearance,
+            vec![(
+                11,
+                ScenePlayerAppearancePush {
+                    enter_id: 1,
+                    player_id: 100,
+                    appearance: Some(appearance(3, "new appearance")),
+                }
+            )]
+        );
+        assert!(manager.leave_session(10).player_leave.is_empty());
+        assert_eq!(
+            state_pairs(&manager.tick(1)),
+            HashSet::from([(20, 101), (11, 100)])
+        );
+    }
+
+    #[test]
+    fn reentry_on_another_players_session_removes_the_old_player_symmetrically() {
+        let mut manager = SceneManager::new(aoi_config(), test_tables());
+        manager.enter_scene(7, 1, enter_map(10, 100, 1001, vec3(0, 0, 0)));
+        manager.enter_scene(7, 1, enter_map(11, 101, 1001, vec3(1, 0, 0)));
+        manager.enter_scene(7, 1, enter_map(12, 102, 1001, vec3(2, 0, 0)));
+        let result = manager.enter_scene(7, 2, attempt(enter_map(11, 100, 1001, vec3(0, 0, 0)), 2));
+        assert_eq!(snapshot_ids(&result.response), HashSet::from([100, 102]));
+        assert_eq!(
+            leave_pairs(&result.pushes),
+            HashSet::from([(10, 101), (12, 101)])
+        );
+        assert_eq!(
+            manager.session_players,
+            HashMap::from([(11, 100), (12, 102)])
+        );
+        assert!(!manager.player_scenes.contains_key(&101));
+        assert_eq!(player_neighbors(&manager, 100), &HashSet::from([102]));
+        assert_eq!(player_neighbors(&manager, 102), &HashSet::from([100]));
+        assert_eq!(
+            leave_pairs(&manager.leave_session(11)),
+            HashSet::from([(12, 100)])
+        );
+    }
+
+    #[test]
+    fn aoi_scene_change_notifies_only_old_and_new_subscribers() {
+        let mut manager = SceneManager::new(aoi_config(), test_tables());
+        manager.enter_scene(7, 1, enter_map(10, 100, 1001, vec3(0, 0, 0)));
+        manager.enter_scene(7, 1, enter_map(11, 101, 1001, vec3(1, 0, 0)));
+        manager.enter_scene(7, 1, enter_map(12, 102, 1002, vec3(100, 0, 0)));
+        let result =
+            manager.enter_scene(7, 1, attempt(enter_map(10, 100, 1002, vec3(101, 0, 0)), 2));
+        assert_eq!(snapshot_ids(&result.response), HashSet::from([100, 102]));
+        assert_eq!(leave_pairs(&result.pushes), HashSet::from([(11, 100)]));
+        assert_eq!(enter_pairs(&result.pushes), HashSet::from([(12, 100)]));
+        assert!(player_neighbors(&manager, 101).is_empty());
+        assert_eq!(player_neighbors(&manager, 102), &HashSet::from([100]));
+        let result = manager.leave_scene(TownLeaveSceneReq {
+            session_id: 10,
+            player_id: 100,
+        });
+        assert_eq!(result.response.code, 0);
+        assert_eq!(leave_pairs(&result.pushes), HashSet::from([(12, 100)]));
+        assert!(player_neighbors(&manager, 102).is_empty());
+        manager.leave_game_instance(1);
+        assert!(manager.scenes.is_empty());
+    }
+
+    #[test]
+    fn disabled_aoi_preserves_scene_broadcasts_without_grid_or_neighbor_storage() {
+        let mut manager = SceneManager::new(validate_config(), test_tables());
+        manager.enter_scene(7, 1, enter_map(10, 100, 1001, vec3(-1000, 0, -1000)));
+        let result = manager.enter_scene(7, 1, enter_map(11, 101, 1001, vec3(0, 0, 0)));
+        assert_eq!(snapshot_ids(&result.response), HashSet::from([100, 101]));
+        assert_eq!(enter_pairs(&result.pushes), HashSet::from([(10, 101)]));
+        let result = manager.enter_scene(7, 1, enter_map(12, 102, 1001, vec3(1000, 0, 1000)));
+        assert_eq!(
+            snapshot_ids(&result.response),
+            HashSet::from([100, 101, 102])
+        );
+        assert_eq!(
+            enter_pairs(&result.pushes),
+            HashSet::from([(10, 102), (11, 102)])
+        );
+        manager.enter_scene(7, 1, enter_map(13, 103, 1002, vec3(0, 0, 0)));
+        assert_eq!(
+            state_pairs(&manager.tick(1)),
+            HashSet::from([
+                (10, 101),
+                (10, 102),
+                (11, 100),
+                (11, 102),
+                (12, 100),
+                (12, 101),
+            ])
+        );
+        let result = manager.move_report(10, report(vec3(-999, 0, -1000), 1));
+        assert!(result.correction.is_none());
+        assert!(result.pushes.player_enter.is_empty());
+        assert!(result.pushes.player_leave.is_empty());
+        assert_eq!(
+            state_pairs(&manager.tick(2)),
+            HashSet::from([(11, 100), (12, 100)])
+        );
+        let pushes = manager.update_appearance(TownUpdateAppearanceReq {
+            session_id: 11,
+            player_id: 101,
+            appearance: Some(appearance(2, "updated")),
+        });
+        assert_eq!(
+            pushes
+                .player_appearance
+                .iter()
+                .map(|(sid, _)| *sid)
+                .collect::<HashSet<_>>(),
+            HashSet::from([10, 12])
+        );
+        let pushes = manager.leave_session(11);
+        assert_eq!(leave_pairs(&pushes), HashSet::from([(10, 101), (12, 101)]));
+        for scene in manager.scenes.values() {
+            assert!(scene.grid.is_none());
+            for player in scene.players.values() {
+                assert!(player.neighbors.is_empty());
+                assert_eq!(player.neighbors.capacity(), 0);
+            }
+        }
+        manager.leave_game_instance(1);
+        assert!(manager.scenes.is_empty());
+    }
+
+    #[test]
     fn aoi_move_into_radius_sends_enter_push() {
         let mut manager = SceneManager::new(
             SyncConfig {
                 aoi_radius: 10.0,
+                aoi_leave_radius: 12.0,
                 ..SyncConfig::default()
             },
             test_tables(),
@@ -1351,11 +2274,7 @@ mod tests {
             "move should be within speed limit"
         );
         // 101 进入 100 的 AOI：100 收到 101 的进入推送。
-        assert!(result
-            .pushes
-            .player_enter
-            .iter()
-            .any(|(sid, _)| *sid == 10));
+        assert!(result.pushes.player_enter.iter().any(|(sid, _)| *sid == 10));
     }
 
     #[test]
@@ -1363,6 +2282,7 @@ mod tests {
         let mut manager = SceneManager::new(
             SyncConfig {
                 aoi_radius: 10.0,
+                aoi_leave_radius: 12.0,
                 ..SyncConfig::default()
             },
             test_tables(),
@@ -1373,11 +2293,13 @@ mod tests {
 
         let result = manager.move_report(11, report(vec3(20, 0, 0), 2));
         // 101 离开 100 的 AOI：100 收到 101 的离开推送。
-        assert!(result
-            .pushes
-            .player_leave
-            .iter()
-            .any(|(sid, pid)| *sid == 10 && *pid == 101));
+        assert!(
+            result
+                .pushes
+                .player_leave
+                .iter()
+                .any(|(sid, push)| *sid == 10 && push.player_id == 101)
+        );
     }
 
     // ── 传送门换图：进入新场景重置校验基线 ────────────────────
@@ -1389,13 +2311,23 @@ mod tests {
         manager.enter_scene(7, 1, enter_map(10, 100, 1001, vec3(0, 0, 0)));
 
         // 传送到场景 B，出生点远在 (10000, 0, 0)。
-        let result = manager.enter_scene(7, 1, enter_map(10, 100, 1002, vec3(10000, 0, 0)));
+        let result = manager.enter_scene(
+            7,
+            1,
+            attempt(enter_map(10, 100, 1002, vec3(10000, 0, 0)), 2),
+        );
         assert_eq!(result.response.code, 0);
         assert_eq!(result.response.scene.as_ref().map(|s| s.map_id), Some(1002));
 
         // 上报出生点附近的位置：若基线未重置到出生点（仍停留在旧场景原点），10500px
         // 会因超预算被校正；重置后预算置满（500px），500px 位移在预算内，不应校正。
-        let move_result = manager.move_report(10, report(vec3(10500, 0, 0), 1));
+        let move_result = manager.move_report(
+            10,
+            TownMoveReport {
+                enter_id: 2,
+                ..report(vec3(10500, 0, 0), 1)
+            },
+        );
         assert!(
             move_result.correction.is_none(),
             "teleport must reset the validation baseline so nearby movement is accepted"
@@ -1403,7 +2335,14 @@ mod tests {
 
         // 场景 A 已移除该玩家。
         if let Some(scene_a_id) = manager.scenes_by_key.get(&SceneKey::Map(1001)).copied() {
-            assert!(!manager.scenes.get(&scene_a_id).unwrap().players.contains_key(&100));
+            assert!(
+                !manager
+                    .scenes
+                    .get(&scene_a_id)
+                    .unwrap()
+                    .players
+                    .contains_key(&100)
+            );
         }
     }
 
@@ -1414,6 +2353,7 @@ mod tests {
         let mut manager = SceneManager::new(
             SyncConfig {
                 aoi_radius: 10.0,
+                aoi_leave_radius: 12.0,
                 ..SyncConfig::default()
             },
             test_tables(),
@@ -1425,7 +2365,7 @@ mod tests {
 
         let pushes = manager.leave_game_instance(1);
 
-        assert_eq!(pushes.player_leave, vec![(11, 100)]);
+        assert_eq!(leave_pairs(&pushes), HashSet::from([(11, 100)]));
         assert!(!manager.player_scenes.contains_key(&100));
         assert!(!manager.player_scenes.contains_key(&103));
         assert!(!manager.session_players.contains_key(&10));
@@ -1479,6 +2419,7 @@ mod tests {
         assert_eq!(manager.enter_scene(7, 1, req.clone()).response.code, 400);
 
         req.owner_uid = 100;
+        req.enter_id = 2;
         assert_eq!(manager.enter_scene(7, 1, req).response.code, 0);
     }
 
@@ -1488,7 +2429,7 @@ mod tests {
         manager.enter_scene(7, 1, enter_map(10, 100, 1001, vec3(0, 0, 0)));
         manager.enter_scene(7, 1, enter_map(11, 101, 1001, vec3(0, 0, 0)));
         // 100 换图：1001 仍有 101，不回收。
-        manager.enter_scene(7, 1, enter_map(10, 100, 1002, vec3(0, 0, 0)));
+        manager.enter_scene(7, 1, attempt(enter_map(10, 100, 1002, vec3(0, 0, 0)), 2));
         assert_eq!(manager.scenes.len(), 2);
 
         manager.leave_session(11);
@@ -1505,7 +2446,7 @@ mod tests {
         let mut manager = SceneManager::new(SyncConfig::default(), test_tables());
         manager.enter_scene(7, 1, enter_map(10, 100, 1001, vec3(0, 0, 0)));
         // 同一 session 换成另一玩家进入同一地图：旧玩家移除会让场景变空，目标场景须重新创建。
-        let result = manager.enter_scene(7, 1, enter_map(10, 101, 1001, vec3(0, 0, 0)));
+        let result = manager.enter_scene(7, 1, attempt(enter_map(10, 101, 1001, vec3(0, 0, 0)), 2));
         assert_eq!(result.response.code, 0);
         assert_eq!(result.response.players.len(), 1);
     }
@@ -1517,8 +2458,9 @@ mod tests {
         req.movement.as_mut().unwrap().state = "x".repeat(MAX_STATE_BYTES + 1);
         assert_eq!(manager.enter_scene(7, 1, req).response.code, 400);
 
-        manager.enter_scene(7, 1, enter_map(10, 100, 1001, vec3(0, 0, 0)));
+        manager.enter_scene(7, 1, attempt(enter_map(10, 100, 1001, vec3(0, 0, 0)), 2));
         let mut r = report(vec3(10, 0, 0), 1);
+        r.enter_id = 2;
         r.movement.as_mut().unwrap().vel = Some(TownVel {
             x: f32::NAN,
             y: 0.0,
@@ -1528,6 +2470,7 @@ mod tests {
         assert_eq!(player_pos(&manager, 100), vec3(0, 0, 0));
 
         let mut r = report(vec3(10, 0, 0), 2);
+        r.enter_id = 2;
         r.movement.as_mut().unwrap().vel = Some(TownVel {
             x: 1.0e6,
             y: 0.0,
@@ -1537,11 +2480,18 @@ mod tests {
         assert_eq!(player_pos(&manager, 100), vec3(0, 0, 0));
 
         let mut r = report(vec3(10, 0, 0), 3);
+        r.enter_id = 2;
         r.movement.as_mut().unwrap().state = "x".repeat(MAX_STATE_BYTES + 1);
         manager.move_report(10, r);
         assert_eq!(player_pos(&manager, 100), vec3(0, 0, 0));
 
-        manager.move_report(10, report(vec3(10, 0, 0), 4));
+        manager.move_report(
+            10,
+            TownMoveReport {
+                enter_id: 2,
+                ..report(vec3(10, 0, 0), 4)
+            },
+        );
         assert_eq!(player_pos(&manager, 100), vec3(10, 0, 0));
     }
 }

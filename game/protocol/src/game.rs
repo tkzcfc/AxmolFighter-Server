@@ -999,6 +999,9 @@ pub struct EnterSceneReq {
     /// 客户端出生运动状态（位置/朝向），外观由 game 服根据角色数据构造。
     #[prost(message, optional, tag = "4")]
     pub movement: ::core::option::Option<super::types::TownMovement>,
+    /// 客户端进程内跨场景递增的非零入场编号；每次重试也必须使用新编号。
+    #[prost(uint64, tag = "5")]
+    pub enter_id: u64,
 }
 /// Nested message and enum types in `EnterSceneReq`.
 pub mod enter_scene_req {
@@ -1060,6 +1063,9 @@ pub struct EnterSceneResp {
     /// 当前场景内的玩家快照（外观 + 运动状态），包含自己。
     #[prost(message, repeated, tag = "4")]
     pub players: ::prost::alloc::vec::Vec<super::types::TownPlayerInfo>,
+    /// 原样回传本次请求的入场编号，包括失败响应。
+    #[prost(uint64, tag = "5")]
+    pub enter_id: u64,
 }
 /// Nested message and enum types in `EnterSceneResp`.
 pub mod enter_scene_resp {

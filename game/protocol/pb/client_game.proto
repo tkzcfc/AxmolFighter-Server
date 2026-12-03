@@ -240,6 +240,8 @@ message EnterSceneReq {
     uint64 owner_uid = 3;
     // 客户端出生运动状态（位置/朝向），外观由 game 服根据角色数据构造。
     PB.Types.TownMovement movement = 4;
+    // 客户端进程内跨场景递增的非零入场编号；每次重试也必须使用新编号。
+    uint64 enter_id = 5;
 }
 
 // game 服返回给客户端的进入城镇场景结果。
@@ -254,6 +256,8 @@ message EnterSceneResp {
     PB.Types.SceneInfo scene = 3;
     // 当前场景内的玩家快照（外观 + 运动状态），包含自己。
     repeated PB.Types.TownPlayerInfo players = 4;
+    // 原样回传本次请求的入场编号，包括失败响应。
+    uint64 enter_id = 5;
 }
 
 // 客户端请求离开城镇场景。进入本地副本等离线战斗时调用，game 服据此通知 town 服

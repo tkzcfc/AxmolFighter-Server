@@ -31,6 +31,8 @@ message TownEnterSceneReq {
     PB.Types.TownMovement movement = 6;
     // 玩家外观，由 game 服根据角色数据构造。
     PB.Types.TownAppearance appearance = 7;
+    // 原样转发客户端的非零入场编号，同一会话内必须严格递增。
+    uint64 enter_id = 8;
 }
 
 // town 服返回给 game 服的进入场景结果。
@@ -47,6 +49,8 @@ message TownEnterSceneResp {
     PB.Types.SceneInfo scene = 4;
     // 当前场景内的玩家快照（外观 + 运动状态），包含自己。
     repeated PB.Types.TownPlayerInfo players = 5;
+    // 原样回传本次请求的入场编号，包括失败响应。
+    uint64 enter_id = 6;
 }
 
 // game 服请求 town 服执行离开场景。

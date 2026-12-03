@@ -1,6 +1,8 @@
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
+use crate::scene::SyncConfig;
+
 /// 城镇服配置。
 #[derive(Debug, Deserialize)]
 pub struct TownConfig {
@@ -77,9 +79,12 @@ pub struct SyncSection {
     /// 广播 tick 间隔（毫秒），默认 10 Hz。
     #[serde(default = "default_tick_ms")]
     pub tick_ms: u64,
-    /// AOI 半径（像素）。0 表示关闭 AOI，整个场景可见。
+    /// AOI 进入半径（地面 XZ 像素）。两个半径同时为 0 时整个场景可见。
     #[serde(default = "default_aoi_radius")]
     pub aoi_radius: f32,
+    /// AOI 退出半径（地面 XZ 像素），开启时必须大于进入半径。
+    #[serde(default = "default_aoi_radius")]
+    pub aoi_leave_radius: f32,
 }
 
 fn default_max_speed() -> f32 {
@@ -128,7 +133,24 @@ impl Default for SyncSection {
             burst_seconds: default_burst_seconds(),
             tick_ms: default_tick_ms(),
             aoi_radius: default_aoi_radius(),
+            aoi_leave_radius: default_aoi_radius(),
         }
+    }
+}
+
+impl SyncSection {
+    pub(crate) fn to_sync_config(&self) -> anyhow::Result<SyncConfig> {
+        let config = SyncConfig {
+            max_speed: self.max_speed,
+            tolerance: self.tolerance,
+            burst_seconds: self.burst_seconds,
+            tick_ms: self.tick_ms,
+            aoi_radius: self.aoi_radius,
+            aoi_leave_radius: self.aoi_leave_radius,
+            bounds: None,
+        };
+        config.validate().map_err(anyhow::Error::msg)?;
+        Ok(config)
     }
 }
 
@@ -143,5 +165,67 @@ impl TownConfig {
             config.tables.dir = base.join(&config.tables.dir);
         }
         Ok(config)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checked_in_config_keeps_aoi_disabled_until_viewport_limits_are_known() {
+        let config: TownConfig = toml::from_str(include_str!("../town.toml")).unwrap();
+        let sync = config.sync.to_sync_config().unwrap();
+        assert_eq!(sync.aoi_radius, 0.0);
+        assert_eq!(sync.aoi_leave_radius, 0.0);
+        assert_eq!(sync.tick_ms, 100);
+    }
+
+    #[test]
+    fn positive_aoi_requires_explicit_valid_hysteresis_without_fallback() {
+        for source in [
+            "aoi_radius = 10.0",
+            "aoi_leave_radius = 12.0",
+            "aoi_radius = -1.0",
+            "aoi_radius = nan\naoi_leave_radius = 12.0",
+            "aoi_radius = 10.0\naoi_leave_radius = inf",
+            "aoi_radius = 10.0\naoi_leave_radius = 10.0",
+            "aoi_radius = 10.0\naoi_leave_radius = 9.0",
+            "aoi_radius = 0.0001\naoi_leave_radius = 1.0",
+            "aoi_radius = 0.0011\naoi_leave_radius = 0.0012",
+            "aoi_radius = 1.0e30\naoi_leave_radius = 2.0e30",
+        ] {
+            let section: SyncSection = toml::from_str(source).unwrap();
+            let error = section.to_sync_config().unwrap_err().to_string();
+            assert!(
+                error.starts_with("sync "),
+                "unexpected error for {source}: {error}"
+            );
+        }
+        let section: SyncSection =
+            toml::from_str("aoi_radius = 4096.0\naoi_leave_radius = 4608.0").unwrap();
+        let sync = section.to_sync_config().unwrap();
+        assert_eq!(sync.aoi_radius, 4096.0);
+        assert_eq!(sync.aoi_leave_radius, 4608.0);
+    }
+
+    #[test]
+    fn invalid_movement_budget_and_tick_config_are_rejected() {
+        for source in [
+            "max_speed = nan",
+            "max_speed = 0.0",
+            "tolerance = -1.0",
+            "burst_seconds = inf",
+            "burst_seconds = 0.0",
+            "max_speed = 1.0e30\ntolerance = 1.0e30",
+            "tick_ms = 0",
+            "tick_ms = 9",
+        ] {
+            let section: SyncSection = toml::from_str(source).unwrap();
+            assert!(
+                section.to_sync_config().is_err(),
+                "accepted invalid config: {source}"
+            );
+        }
     }
 }

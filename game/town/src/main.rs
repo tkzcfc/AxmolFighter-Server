@@ -1,6 +1,7 @@
 mod config;
 mod delegate;
 mod scene;
+mod spatial_grid;
 mod tables;
 
 use std::env;
@@ -14,7 +15,6 @@ use tracing::info;
 
 use crate::config::TownConfig;
 use crate::delegate::TownDelegate;
-use crate::scene::SyncConfig;
 use crate::tables::TownTables;
 
 #[tokio::main]
@@ -30,6 +30,7 @@ async fn main() -> anyhow::Result<()> {
         .nth(1)
         .unwrap_or_else(|| "town.toml".to_string());
     let config = TownConfig::load(&config_path)?;
+    let sync = config.sync.to_sync_config()?;
     let tables = Arc::new(TownTables::load(&config.tables.dir)?);
     info!("config tables loaded from {}", config.tables.dir.display());
 
@@ -42,15 +43,6 @@ async fn main() -> anyhow::Result<()> {
         gateway_addr, SERVICE_ID_TOWN, instance_id
     );
 
-    let sync = SyncConfig {
-        max_speed: config.sync.max_speed,
-        tolerance: config.sync.tolerance,
-        burst_seconds: config.sync.burst_seconds,
-        tick_ms: config.sync.tick_ms,
-        aoi_radius: config.sync.aoi_radius,
-        bounds: None,
-    };
-
     let runtime = spawn_backend(
         BackendConfig {
             service_id: SERVICE_ID_TOWN,
@@ -60,8 +52,13 @@ async fn main() -> anyhow::Result<()> {
             auth_token: config.gateway.auth_token.clone(),
         },
         move |session, shutdown| {
-            Arc::new(TownDelegate::new(session, shutdown, instance_id, sync, tables))
-                as Arc<dyn BackendDelegate>
+            Arc::new(TownDelegate::new(
+                session,
+                shutdown,
+                instance_id,
+                sync,
+                tables,
+            )) as Arc<dyn BackendDelegate>
         },
     );
 

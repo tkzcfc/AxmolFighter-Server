@@ -16,6 +16,9 @@ pub struct TownMoveReport {
     /// 客户端已应用的最近一次位置校正的 client_seq（0 表示未应用过校正）。
     #[prost(uint32, tag = "4")]
     pub ack_correction_seq: u32,
+    /// 本次运动所属的入场编号，必须匹配发送者当前已接受的入场。
+    #[prost(uint64, tag = "5")]
+    pub enter_id: u64,
 }
 /// Nested message and enum types in `TownMoveReport`.
 pub mod town_move_report {
@@ -68,6 +71,9 @@ pub struct ScenePlayerEnterPush {
     /// 新进入玩家的公开信息（外观 + 运动状态）。
     #[prost(message, optional, tag = "1")]
     pub player: ::core::option::Option<super::types::TownPlayerInfo>,
+    /// 接收者的入场编号，与被通知玩家的编号无关。
+    #[prost(uint64, tag = "2")]
+    pub enter_id: u64,
 }
 /// Nested message and enum types in `ScenePlayerEnterPush`.
 pub mod scene_player_enter_push {
@@ -120,6 +126,9 @@ pub struct ScenePlayerLeavePush {
     /// 离开场景（或离开 AOI）的玩家 id。
     #[prost(int64, tag = "1")]
     pub player_id: i64,
+    /// 接收者的入场编号，与离开玩家的编号无关。
+    #[prost(uint64, tag = "2")]
+    pub enter_id: u64,
 }
 /// Nested message and enum types in `ScenePlayerLeavePush`.
 pub mod scene_player_leave_push {
@@ -175,6 +184,9 @@ pub struct ScenePlayerAppearancePush {
     /// 新外观。
     #[prost(message, optional, tag = "2")]
     pub appearance: ::core::option::Option<super::types::TownAppearance>,
+    /// 接收者的入场编号，与外观变化玩家的编号无关。
+    #[prost(uint64, tag = "3")]
+    pub enter_id: u64,
 }
 /// Nested message and enum types in `ScenePlayerAppearancePush`.
 pub mod scene_player_appearance_push {
@@ -242,6 +254,9 @@ pub struct ScenePlayerStatesPush {
     /// 状态变化的玩家条目；已剔除接收者自身。
     #[prost(message, repeated, tag = "1")]
     pub players: ::prost::alloc::vec::Vec<TownStateEntry>,
+    /// 接收者的入场编号，整批状态仅用于这次入场。
+    #[prost(uint64, tag = "2")]
+    pub enter_id: u64,
 }
 /// Nested message and enum types in `ScenePlayerStatesPush`.
 pub mod scene_player_states_push {
@@ -297,6 +312,9 @@ pub struct TownPositionCorrectionPush {
     /// 权威位置（定点，1/1000 像素）。
     #[prost(message, optional, tag = "2")]
     pub pos: ::core::option::Option<super::types::TownVec3>,
+    /// 接收者的入场编号，来自被接受的本次运动上报。
+    #[prost(uint64, tag = "3")]
+    pub enter_id: u64,
 }
 /// Nested message and enum types in `TownPositionCorrectionPush`.
 pub mod town_position_correction_push {

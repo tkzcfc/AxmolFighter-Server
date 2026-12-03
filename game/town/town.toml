@@ -16,8 +16,12 @@ tolerance = 1.5
 burst_seconds = 0.5
 # 广播 tick 间隔（毫秒），默认 10 Hz。
 tick_ms = 100
-# AOI 半径（像素）。0 表示关闭 AOI，整个场景可见。
+# AOI 进入/退出半径（地面 XZ 像素）。同时为 0 时整个场景可见。
+# 开启时必须 0 < aoi_radius < aoi_leave_radius，间隔用于避免边界抖动。
+# 进入半径须覆盖最大视口在最小缩放下的地面范围，并增加网络/加载预取距离。
+# 最大视口及缩放范围尚未确定，因此默认保持全场可见。
 aoi_radius = 0.0
+aoi_leave_radius = 0.0
 
 [tables]
 # Lua 源表目录（相对本文件所在目录）；合法的城镇地图 id 取自 town.lua。

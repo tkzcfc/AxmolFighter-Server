@@ -25,6 +25,9 @@ pub struct TownEnterSceneReq {
     /// 玩家外观，由 game 服根据角色数据构造。
     #[prost(message, optional, tag = "7")]
     pub appearance: ::core::option::Option<super::types::TownAppearance>,
+    /// 原样转发客户端的非零入场编号，同一会话内必须严格递增。
+    #[prost(uint64, tag = "8")]
+    pub enter_id: u64,
 }
 /// Nested message and enum types in `TownEnterSceneReq`.
 pub mod town_enter_scene_req {
@@ -89,6 +92,9 @@ pub struct TownEnterSceneResp {
     /// 当前场景内的玩家快照（外观 + 运动状态），包含自己。
     #[prost(message, repeated, tag = "5")]
     pub players: ::prost::alloc::vec::Vec<super::types::TownPlayerInfo>,
+    /// 原样回传本次请求的入场编号，包括失败响应。
+    #[prost(uint64, tag = "6")]
+    pub enter_id: u64,
 }
 /// Nested message and enum types in `TownEnterSceneResp`.
 pub mod town_enter_scene_resp {

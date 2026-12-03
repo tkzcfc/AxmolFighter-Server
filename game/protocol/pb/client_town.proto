@@ -28,6 +28,8 @@ message TownMoveReport {
     PB.Types.TownMovement movement = 3;
     // 客户端已应用的最近一次位置校正的 client_seq（0 表示未应用过校正）。
     uint32 ack_correction_seq = 4;
+    // 本次运动所属的入场编号，必须匹配发送者当前已接受的入场。
+    uint64 enter_id = 5;
 }
 
 // town 服通知客户端：同场景（AOI 内）有玩家进入。进入者快照携带外观 + 运动状态。
@@ -36,6 +38,8 @@ message ScenePlayerEnterPush {
 
     // 新进入玩家的公开信息（外观 + 运动状态）。
     PB.Types.TownPlayerInfo player = 1;
+    // 接收者的入场编号，与被通知玩家的编号无关。
+    uint64 enter_id = 2;
 }
 
 // town 服通知客户端：同场景（AOI 内）有玩家离开。
@@ -44,6 +48,8 @@ message ScenePlayerLeavePush {
 
     // 离开场景（或离开 AOI）的玩家 id。
     int64 player_id = 1;
+    // 接收者的入场编号，与离开玩家的编号无关。
+    uint64 enter_id = 2;
 }
 
 // town 服通知客户端：某玩家外观变化（换装 / 切换宠物）。
@@ -54,6 +60,8 @@ message ScenePlayerAppearancePush {
     int64 player_id = 1;
     // 新外观。
     PB.Types.TownAppearance appearance = 2;
+    // 接收者的入场编号，与外观变化玩家的编号无关。
+    uint64 enter_id = 3;
 }
 
 // 广播批次里单个玩家的状态条目（不含外观，外观经 EnterPush/AppearancePush 下发）。
@@ -72,6 +80,8 @@ message ScenePlayerStatesPush {
 
     // 状态变化的玩家条目；已剔除接收者自身。
     repeated TownStateEntry players = 1;
+    // 接收者的入场编号，整批状态仅用于这次入场。
+    uint64 enter_id = 2;
 }
 
 // town 服只发给发送者：位置校正（违规被 clamp/拒绝后的权威位置 + 序号）。
@@ -82,4 +92,6 @@ message TownPositionCorrectionPush {
     uint32 client_seq = 1;
     // 权威位置（定点，1/1000 像素）。
     PB.Types.TownVec3 pos = 2;
+    // 接收者的入场编号，来自被接受的本次运动上报。
+    uint64 enter_id = 3;
 }

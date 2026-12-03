@@ -132,16 +132,9 @@ impl BackendDelegate for TownDelegate {
         Ok(resp)
     }
 
-    async fn on_server_push(
-        &self,
-        source: ServerSource,
-        msg: MessageType,
-    ) -> anyhow::Result<()> {
+    async fn on_server_push(&self, source: ServerSource, msg: MessageType) -> anyhow::Result<()> {
         if source.service_id != SERVICE_ID_GAME {
-            warn!(
-                "rejected town server push from non-game source={}",
-                source
-            );
+            warn!("rejected town server push from non-game source={}", source);
             return Ok(());
         }
 
@@ -187,6 +180,7 @@ mod tests {
                 .on_server_request(
                     ServerSource::new(SERVICE_ID_GAME, instance_id),
                     TownEnterSceneReq {
+                        enter_id: 1,
                         session_id,
                         player_id,
                         r#type: SceneEnterType::Map as i32,
