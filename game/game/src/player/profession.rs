@@ -134,6 +134,10 @@ impl PlayerSessionDelegate {
         {
             character.profession_id = profession_id.0;
             character.skill_slots = slots.to_vec();
+            character.skill_levels = self
+                .shared
+                .tables
+                .confirmed_skill_levels(profession_id, &character.skill_levels);
         }
         if let Some(character) = guard.clone() {
             self.shared

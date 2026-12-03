@@ -128,6 +128,8 @@ message CharacterInfo {
 	int32 active_pet_id = 15;
 	// 当前职业（profession 表 id）。
 	int32 profession_id = 16;
+	// 服务端确认的技能等级；当前职业链未存档的叶子默认为已学 Lv1，保留其他职业已存等级。
+	repeated SkillLevelInfo skill_levels = 17;
 }
 
 
@@ -147,6 +149,12 @@ message SkillSlotInfo {
 	int32 slot = 1;
 	// 技能条目 id（skill_leaf 表 id），0 表示栏位为空。
 	int32 leaf_id = 2;
+}
+
+// 技能养成等级，leaf_id 是 skill_leaf 条目 id，不是 skillId。
+message SkillLevelInfo {
+	int32 leaf_id = 1;
+	int32 level = 2;
 }
 
 // 宠物实例。

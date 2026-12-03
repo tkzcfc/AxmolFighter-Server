@@ -6,6 +6,7 @@ mod character;
 mod fashion_defaults;
 mod profession;
 mod progress;
+mod skill_upgrade;
 mod town;
 
 use std::sync::{Arc, Mutex};
@@ -71,6 +72,7 @@ impl SessionDelegate for PlayerSessionDelegate {
             MessageType::GameProfessionChangeReq(req) => {
                 self.handle_profession_change(req).await.into()
             }
+            MessageType::GameSkillUpgradeReq(req) => self.handle_skill_upgrade(req).await.into(),
             other => {
                 warn!("no request handler for session={}", self.session_id);
                 drop(other);

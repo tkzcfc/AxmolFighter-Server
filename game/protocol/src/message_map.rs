@@ -41,6 +41,8 @@ pub enum MessageType {
     GamePetSyncResp(super::game::PetSyncResp),
     GameProfessionChangeReq(super::game::ProfessionChangeReq),
     GameProfessionChangeResp(super::game::ProfessionChangeResp),
+    GameSkillUpgradeReq(super::game::SkillUpgradeReq),
+    GameSkillUpgradeResp(super::game::SkillUpgradeResp),
     BattleBattleReadyReq(super::battle::BattleReadyReq),
     BattleBattleStartPush(super::battle::BattleStartPush),
     BattleBattleInputPush(super::battle::BattleInputPush),
@@ -277,6 +279,16 @@ impl From<super::game::ProfessionChangeReq> for MessageType {
 impl From<super::game::ProfessionChangeResp> for MessageType {
     fn from(v: super::game::ProfessionChangeResp) -> Self {
         MessageType::GameProfessionChangeResp(v)
+    }
+}
+impl From<super::game::SkillUpgradeReq> for MessageType {
+    fn from(v: super::game::SkillUpgradeReq) -> Self {
+        MessageType::GameSkillUpgradeReq(v)
+    }
+}
+impl From<super::game::SkillUpgradeResp> for MessageType {
+    fn from(v: super::game::SkillUpgradeResp) -> Self {
+        MessageType::GameSkillUpgradeResp(v)
     }
 }
 impl From<super::battle::BattleReadyReq> for MessageType {
@@ -544,6 +556,8 @@ pub fn get_message_id(message: &MessageType) -> Option<u32> {
         MessageType::GamePetSyncResp(_) => Some(1507u32),
         MessageType::GameProfessionChangeReq(_) => Some(1508u32),
         MessageType::GameProfessionChangeResp(_) => Some(1509u32),
+        MessageType::GameSkillUpgradeReq(_) => Some(1510u32),
+        MessageType::GameSkillUpgradeResp(_) => Some(1511u32),
         MessageType::BattleBattleReadyReq(_) => Some(20010u32),
         MessageType::BattleBattleStartPush(_) => Some(20011u32),
         MessageType::BattleBattleInputPush(_) => Some(20012u32),
@@ -741,6 +755,14 @@ pub fn decode_message(message_id: u32, bytes: &[u8]) -> Result<MessageType, Deco
         },
         1509u32 => match super::game::ProfessionChangeResp::decode(bytes) {
             Ok(message) => Ok(MessageType::GameProfessionChangeResp(message)),
+            Err(err) => Err(err),
+        },
+        1510u32 => match super::game::SkillUpgradeReq::decode(bytes) {
+            Ok(message) => Ok(MessageType::GameSkillUpgradeReq(message)),
+            Err(err) => Err(err),
+        },
+        1511u32 => match super::game::SkillUpgradeResp::decode(bytes) {
+            Ok(message) => Ok(MessageType::GameSkillUpgradeResp(message)),
             Err(err) => Err(err),
         },
         20010u32 => match super::battle::BattleReadyReq::decode(bytes) {
@@ -966,6 +988,8 @@ pub fn encode_message(message: &MessageType) -> Option<(u32, Vec<u8>)> {
         MessageType::GamePetSyncResp(msg) => Some((1507u32, msg.encode_to_vec())),
         MessageType::GameProfessionChangeReq(msg) => Some((1508u32, msg.encode_to_vec())),
         MessageType::GameProfessionChangeResp(msg) => Some((1509u32, msg.encode_to_vec())),
+        MessageType::GameSkillUpgradeReq(msg) => Some((1510u32, msg.encode_to_vec())),
+        MessageType::GameSkillUpgradeResp(msg) => Some((1511u32, msg.encode_to_vec())),
         MessageType::BattleBattleReadyReq(msg) => Some((20010u32, msg.encode_to_vec())),
         MessageType::BattleBattleStartPush(msg) => Some((20011u32, msg.encode_to_vec())),
         MessageType::BattleBattleInputPush(msg) => Some((20012u32, msg.encode_to_vec())),
@@ -1054,6 +1078,8 @@ pub fn get_message_size(message: &MessageType) -> usize {
         MessageType::GamePetSyncResp(msg) => msg.encoded_len(),
         MessageType::GameProfessionChangeReq(msg) => msg.encoded_len(),
         MessageType::GameProfessionChangeResp(msg) => msg.encoded_len(),
+        MessageType::GameSkillUpgradeReq(msg) => msg.encoded_len(),
+        MessageType::GameSkillUpgradeResp(msg) => msg.encoded_len(),
         MessageType::BattleBattleReadyReq(msg) => msg.encoded_len(),
         MessageType::BattleBattleStartPush(msg) => msg.encoded_len(),
         MessageType::BattleBattleInputPush(msg) => msg.encoded_len(),
@@ -1142,6 +1168,8 @@ pub fn encode_raw_message(message: &MessageType, buf: &mut impl BufMut) {
         MessageType::GamePetSyncResp(msg) => msg.encode_raw(buf),
         MessageType::GameProfessionChangeReq(msg) => msg.encode_raw(buf),
         MessageType::GameProfessionChangeResp(msg) => msg.encode_raw(buf),
+        MessageType::GameSkillUpgradeReq(msg) => msg.encode_raw(buf),
+        MessageType::GameSkillUpgradeResp(msg) => msg.encode_raw(buf),
         MessageType::BattleBattleReadyReq(msg) => msg.encode_raw(buf),
         MessageType::BattleBattleStartPush(msg) => msg.encode_raw(buf),
         MessageType::BattleBattleInputPush(msg) => msg.encode_raw(buf),
@@ -1231,6 +1259,8 @@ pub fn serialize_to_json(message: &MessageType) -> serde_json::Result<String> {
         MessageType::GamePetSyncResp(msg) => serde_json::to_string(&msg),
         MessageType::GameProfessionChangeReq(msg) => serde_json::to_string(&msg),
         MessageType::GameProfessionChangeResp(msg) => serde_json::to_string(&msg),
+        MessageType::GameSkillUpgradeReq(msg) => serde_json::to_string(&msg),
+        MessageType::GameSkillUpgradeResp(msg) => serde_json::to_string(&msg),
         MessageType::BattleBattleReadyReq(msg) => serde_json::to_string(&msg),
         MessageType::BattleBattleStartPush(msg) => serde_json::to_string(&msg),
         MessageType::BattleBattleInputPush(msg) => serde_json::to_string(&msg),

@@ -172,6 +172,9 @@ pub struct CharacterInfo {
     /// 当前职业（profession 表 id）。
     #[prost(int32, tag = "16")]
     pub profession_id: i32,
+    /// 服务端确认的技能等级；当前职业链未存档的叶子默认为已学 Lv1，保留其他职业已存等级。
+    #[prost(message, repeated, tag = "17")]
+    pub skill_levels: ::prost::alloc::vec::Vec<SkillLevelInfo>,
 }
 /// 武装实例（武装面板进度）。
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
@@ -202,6 +205,16 @@ pub struct SkillSlotInfo {
     /// 技能条目 id（skill_leaf 表 id），0 表示栏位为空。
     #[prost(int32, tag = "2")]
     pub leaf_id: i32,
+}
+/// 技能养成等级，leaf_id 是 skill_leaf 条目 id，不是 skillId。
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct SkillLevelInfo {
+    #[prost(int32, tag = "1")]
+    pub leaf_id: i32,
+    #[prost(int32, tag = "2")]
+    pub level: i32,
 }
 /// 宠物实例。
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]

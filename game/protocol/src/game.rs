@@ -2088,3 +2088,124 @@ pub mod profession_change_resp {
         }
     }
 }
+/// 免费单次升级当前职业链已学技能；客户端不得提交最终等级。
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct SkillUpgradeReq {
+    #[prost(int32, tag = "1")]
+    pub leaf_id: i32,
+    #[prost(int32, tag = "2")]
+    pub profession_id: i32,
+    /// 客户端已确认的当前等级；不匹配则拒绝，防止连点或重放重复升级。
+    #[prost(int32, tag = "3")]
+    pub expected_level: i32,
+}
+/// Nested message and enum types in `SkillUpgradeReq`.
+pub mod skill_upgrade_req {
+    #[cfg_attr(
+        feature = "serde-serialize",
+        derive(serde::Serialize, serde::Deserialize)
+    )]
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
+    #[repr(i32)]
+    pub enum MsgId {
+        None = 0,
+        Id = 1510,
+    }
+    impl MsgId {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                MsgId::None => "None",
+                MsgId::Id => "Id",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "None" => Some(Self::None),
+                "Id" => Some(Self::Id),
+                _ => None,
+            }
+        }
+    }
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct SkillUpgradeResp {
+    /// 0=成功，2=未选角色/无所有权，3=未知叶子，4=不属于当前职业链，
+    /// 5=已达上限，6=角色等级不足，7=期望等级不匹配，8=职业不匹配/无效，
+    /// 401=未登录/会话失效，405=战斗中，409=切换中，-1=内部错误。
+    #[prost(int32, tag = "1")]
+    pub code: i32,
+    #[prost(string, tag = "2")]
+    pub message: ::prost::alloc::string::String,
+    #[prost(int32, tag = "3")]
+    pub leaf_id: i32,
+    /// 服务端确认等级；未读取到当前等级时为 0。
+    #[prost(int32, tag = "4")]
+    pub level: i32,
+    #[prost(int32, tag = "5")]
+    pub profession_id: i32,
+    /// 用于丢弃切换角色前的迟到响应；未选角色时为 0。
+    #[prost(int64, tag = "6")]
+    pub character_id: i64,
+}
+/// Nested message and enum types in `SkillUpgradeResp`.
+pub mod skill_upgrade_resp {
+    #[cfg_attr(
+        feature = "serde-serialize",
+        derive(serde::Serialize, serde::Deserialize)
+    )]
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
+    #[repr(i32)]
+    pub enum MsgId {
+        None = 0,
+        Id = 1511,
+    }
+    impl MsgId {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                MsgId::None => "None",
+                MsgId::Id => "Id",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "None" => Some(Self::None),
+                "Id" => Some(Self::Id),
+                _ => None,
+            }
+        }
+    }
+}

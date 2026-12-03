@@ -432,3 +432,29 @@ message ProfessionChangeResp {
     // 成功时覆盖全部栏位，空栏位 leaf_id=0；相同职业保留已保存装配。
     repeated PB.Types.SkillSlotInfo slots = 4;
 }
+
+// 免费单次升级当前职业链已学技能；客户端不得提交最终等级。
+message SkillUpgradeReq {
+    enum MsgId { None = 0; Id = 1510; }
+
+    int32 leaf_id = 1;
+    int32 profession_id = 2;
+    // 客户端已确认的当前等级；不匹配则拒绝，防止连点或重放重复升级。
+    int32 expected_level = 3;
+}
+
+message SkillUpgradeResp {
+    enum MsgId { None = 0; Id = 1511; }
+
+    // 0=成功，2=未选角色/无所有权，3=未知叶子，4=不属于当前职业链，
+    // 5=已达上限，6=角色等级不足，7=期望等级不匹配，8=职业不匹配/无效，
+    // 401=未登录/会话失效，405=战斗中，409=切换中，-1=内部错误。
+    int32 code = 1;
+    string message = 2;
+    int32 leaf_id = 3;
+    // 服务端确认等级；未读取到当前等级时为 0。
+    int32 level = 4;
+    int32 profession_id = 5;
+    // 用于丢弃切换角色前的迟到响应；未选角色时为 0。
+    int64 character_id = 6;
+}

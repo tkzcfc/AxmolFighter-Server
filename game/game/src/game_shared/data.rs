@@ -2,7 +2,8 @@ use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
 use protocol::types::{
-    ArmamentInfo, CharacterInfo, DefaultSkin, EquipmentInfo, FashionInfo, PetInfo, SkillSlotInfo,
+    ArmamentInfo, CharacterInfo, DefaultSkin, EquipmentInfo, FashionInfo, PetInfo, SkillLevelInfo,
+    SkillSlotInfo,
 };
 
 use super::GameShared;
@@ -64,6 +65,7 @@ pub struct CharacterProgress {
     pub armaments: Vec<ArmamentInfo>,
     pub armament_appearance_id: i32,
     pub skill_slots: Vec<SkillSlotInfo>,
+    pub skill_levels: Vec<SkillLevelInfo>,
     pub pets: Vec<PetInfo>,
     pub active_pet_id: i32,
 }
@@ -74,6 +76,7 @@ impl Default for CharacterProgress {
             armaments: Vec::new(),
             armament_appearance_id: 0,
             skill_slots: Vec::new(),
+            skill_levels: Vec::new(),
             pets: Vec::new(),
             active_pet_id: 0,
         }
@@ -139,6 +142,7 @@ impl GameShared {
             armaments: progress.armaments,
             armament_appearance_id: progress.armament_appearance_id,
             skill_slots: progress.skill_slots,
+            skill_levels: progress.skill_levels,
             pets: progress.pets,
             active_pet_id: progress.active_pet_id,
         }
@@ -185,6 +189,16 @@ impl GameShared {
         .fetch_all(&self.pool)
         .await?;
 
+        let skill_levels = sqlx::query_as::<_, (i32, i32)>(
+            "SELECT leaf_id, level FROM character_skill_levels WHERE character_id = $1 ORDER BY leaf_id ASC",
+        )
+        .bind(character_id)
+        .fetch_all(&self.pool)
+        .await?
+        .into_iter()
+        .map(|(leaf_id, level)| SkillLevelInfo { leaf_id, level })
+        .collect();
+
         Ok(CharacterProgress {
             armaments: arm_rows
                 .into_iter()
@@ -204,6 +218,7 @@ impl GameShared {
                 .into_iter()
                 .map(|(slot, leaf_id)| SkillSlotInfo { slot, leaf_id })
                 .collect(),
+            skill_levels,
             pets: pet_rows
                 .into_iter()
                 .map(|(config_id, level, star)| PetInfo {
@@ -234,7 +249,10 @@ impl GameShared {
         self.validate_character_profession(&row)?;
 
         let (fashions, equipments) = self.load_character_lists(character_id).await?;
-        let progress = self.load_character_progress(character_id).await?;
+        let mut progress = self.load_character_progress(character_id).await?;
+        progress.skill_levels = self
+            .tables
+            .confirmed_skill_levels(ProfessionId(row.12), &progress.skill_levels);
         Ok(Some(row_to_character(row, fashions, equipments, progress)))
     }
 
@@ -253,16 +271,32 @@ impl GameShared {
 
         let ids: Vec<i64> = rows.iter().map(|r| r.0).collect();
         let mut lists = self.load_lists_for_ids(&ids).await?;
+        let mut levels: HashMap<i64, Vec<SkillLevelInfo>> = HashMap::new();
+        for (character_id, leaf_id, level) in sqlx::query_as::<_, (i64, i32, i32)>(
+            "SELECT character_id, leaf_id, level FROM character_skill_levels WHERE character_id = ANY($1) ORDER BY leaf_id ASC",
+        )
+        .bind(&ids)
+        .fetch_all(&self.pool)
+        .await? {
+            levels.entry(character_id).or_default().push(SkillLevelInfo { leaf_id, level });
+        }
         let mut out = Vec::with_capacity(rows.len());
         for row in rows {
             self.validate_character_profession(&row)?;
             let (fashions, equipments) = lists.remove(&row.0).unwrap_or_default();
-            // List view: skip heavy progress load (defaults); select loads full progress.
+            let skill_levels = self.tables.confirmed_skill_levels(
+                ProfessionId(row.12),
+                &levels.remove(&row.0).unwrap_or_default(),
+            );
+            // 列表也返回确认的养成等级，其余重进度由选角加载。
             out.push(row_to_character(
                 row,
                 fashions,
                 equipments,
-                CharacterProgress::default(),
+                CharacterProgress {
+                    skill_levels,
+                    ..Default::default()
+                },
             ));
         }
         Ok(out)
