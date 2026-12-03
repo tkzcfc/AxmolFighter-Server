@@ -6,6 +6,7 @@ use super::battle::{resolve_select_character, RejoinOutcome};
 use super::fashion_defaults;
 use super::PlayerSessionDelegate;
 use crate::game_shared::GameShared;
+use crate::tables::{CharacterClassId, ProfessionId};
 
 impl PlayerSessionDelegate {
     pub(crate) async fn handle_fetch_character_list(
@@ -57,6 +58,10 @@ impl PlayerSessionDelegate {
             };
         }
 
+        let Some(profession) = self.shared.tables.base_profession(CharacterClassId(req.class_id)) else {
+            return Self::create_character_error(4, "character class has no base profession");
+        };
+
         let Some(appearance) =
             fashion_defaults::resolve_create_appearance(req.class_id, req.hair_id, req.clothes_id)
         else {
@@ -76,7 +81,7 @@ impl PlayerSessionDelegate {
         };
 
         match self
-            .create_character_tx(account_id, &req, &appearance, max_count)
+            .create_character_tx(account_id, &req, profession, &appearance, max_count)
             .await
         {
             Ok(CreateOutcome::Created(character)) => CreateCharacterResp {
@@ -105,6 +110,7 @@ impl PlayerSessionDelegate {
         &self,
         account_id: i64,
         req: &CreateCharacterReq,
+        profession: ProfessionId,
         appearance: &fashion_defaults::CreateAppearance,
         max_count: i64,
     ) -> Result<CreateOutcome, sqlx::Error> {
@@ -126,8 +132,8 @@ impl PlayerSessionDelegate {
 
         let (id, name, class_id, gender, level, exp, gold, hair_id, clothes_id, skin_id) =
             sqlx::query_as::<_, (i64, String, i32, i32, i32, i64, i64, i32, i32, i32)>(
-                "INSERT INTO characters (player_id, name, class_id, gender, hair_fashion_id, clothes_fashion_id, skin_fashion_id) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7) \
+                "INSERT INTO characters (player_id, name, class_id, gender, hair_fashion_id, clothes_fashion_id, skin_fashion_id, profession_id) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
                  RETURNING id, name, class_id, gender, level, exp, gold, hair_fashion_id, clothes_fashion_id, skin_fashion_id",
             )
             .bind(account_id)
@@ -137,6 +143,7 @@ impl PlayerSessionDelegate {
             .bind(appearance.hair_id)
             .bind(appearance.clothes_id)
             .bind(appearance.skin_id)
+            .bind(profession.0)
             .fetch_one(&mut *tx)
             .await?;
 
@@ -157,6 +164,7 @@ impl PlayerSessionDelegate {
             id,
             name,
             class_id,
+            profession.0,
             gender,
             level,
             exp,
@@ -186,6 +194,17 @@ impl PlayerSessionDelegate {
             return SelectCharacterResp {
                 code: 401,
                 message: "please log in first".to_string(),
+                character: None,
+                inventory: None,
+                rejoin: None,
+            };
+        };
+
+        // 选角与职业、装配及场景切换互斥，避免旧角色加载覆盖新缓存。
+        let Some(_transition) = self.shared.try_begin_transition(&[self.session_id]) else {
+            return SelectCharacterResp {
+                code: 409,
+                message: "scene transition in progress".to_string(),
                 character: None,
                 inventory: None,
                 rejoin: None,

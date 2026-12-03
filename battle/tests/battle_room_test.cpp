@@ -450,6 +450,7 @@ void testStartCarriesAppearance()
     // 外观只是表现层数据：不进入 WorldSetup。
     mugen::sim::WorldSetup setup;
     expect(mugen::sim::net::decodeWorldSetup(start.setup(), setup), "setup decodes");
+    expect(setup.copyId == 0, "room/PVP request does not infer a PvE copy");
 }
 
 void testRejectsInvalidClass()

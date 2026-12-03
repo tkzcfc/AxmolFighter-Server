@@ -56,6 +56,7 @@ async fn main() -> anyhow::Result<()> {
     // 运行数据库迁移
     info!("applying database migrations...");
     sqlx::migrate!("./migrations").run(&pool).await?;
+    game_shared::backfill_character_professions(&pool, &tables).await?;
     info!("database migrations applied");
 
     // 启动后端服务:spawn_backend 内部创建 BackendSession,并通过闭包把它交给 GameShared

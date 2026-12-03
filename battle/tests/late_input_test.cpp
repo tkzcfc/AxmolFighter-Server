@@ -29,7 +29,6 @@ WorldSetup setup()
     result.seed = 31;
     result.mode = WorldMode::Battle;
     result.roomId = 30002;
-    result.mapKey = config.getById<conf::RoomConfig>(result.roomId).mapKey;
     result.aiEnabled = false;
     for (uint32_t slot = 0; slot < 2; ++slot)
     {
@@ -103,7 +102,7 @@ void commandAndRollback(const WorldSetup& config)
     bytes.resetPosition();
     Replay restored;
     std::string error;
-    expect(kReplayVersion == 12 && restored.deserialize(bytes, replay.configSchemaHash, error), "replay v12 roundtrip");
+    expect(kReplayVersion == 13 && restored.deserialize(bytes, replay.configSchemaHash, error), "replay v13 roundtrip");
     World replayed = worldFor(config);
     for (const auto& frame : restored.frames)
         replayed.tick(frame);

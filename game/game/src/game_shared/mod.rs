@@ -23,7 +23,7 @@ use crate::tables::GameTables;
 
 // 数据访问和业务辅助函数（battle id 序列、DB 查询、max_character_count 等）
 mod data;
-pub(crate) use data::CharacterProgress;
+pub(crate) use data::{CharacterProgress, backfill_character_professions};
 
 #[derive(Clone, Copy)]
 pub(crate) struct BattleSessionState {

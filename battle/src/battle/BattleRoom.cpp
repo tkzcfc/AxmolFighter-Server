@@ -21,31 +21,6 @@ namespace battle
 
 namespace
 {
-// 按房间查询默认关卡与副本，与客户端离线入口保持同一初始化参数。
-std::pair<int32_t, int32_t> resolveStageAndCopy(int32_t roomId)
-{
-    auto& config = mugen::conf::Config::instance();
-    int32_t stageId = 0;
-    int32_t copyId = 0;
-    for (const auto& stage : config.table<mugen::conf::StageConfig>())
-    {
-        if (stage.roomId == roomId)
-        {
-            stageId = stage.id;
-            break;
-        }
-    }
-    for (const auto& copy : config.table<mugen::conf::CopyConfig>())
-    {
-        if (copy.stageId == stageId)
-        {
-            copyId = copy.id;
-            break;
-        }
-    }
-    return {stageId, copyId};
-}
-
 // 把 spec 中按 HotbarSlotId 列出的装配栏条目展开为按 hotbar_slot 表顺序的稠密数组（0 为空）。
 // 栏位 id 必须在表内且不重复；违反时返回 false，并在 badSlot 中给出出错的栏位 id。
 bool buildHotbarLeafIds(const std::vector<PB::Types::SkillSlotInfo>& entries,
@@ -196,12 +171,10 @@ std::unique_ptr<BattleRoom> BattleRoom::create(IBattleSender& sender, const Batt
     setup.seed      = config.randomSeed != 0 ? config.randomSeed : 1;
     setup.mode      = mugen::sim::WorldMode::Battle;
     setup.roomId    = config.roomId;
-    setup.mapKey    = room->mapKey;
     setup.pvp       = config.pvp;
     setup.aiEnabled = !config.pvp;
-    const auto [stageId, copyId] = resolveStageAndCopy(config.roomId);
-    setup.stageId = stageId;
-    setup.copyId  = copyId;
+    // Network creation is room/PVP based; no selected PvE copy is provided.
+    setup.copyId = 0;
 
     for (const auto& slot : config.players)
     {

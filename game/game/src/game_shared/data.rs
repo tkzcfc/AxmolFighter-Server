@@ -6,13 +6,14 @@ use protocol::types::{
 };
 
 use super::GameShared;
+use crate::tables::{CharacterClassId, GameTables, ProfessionId};
 
 const POS_CLOTHES: i32 = 2;
 const POS_HAIR: i32 = 4;
 const POS_SKIN: i32 = 7;
 
 /// id, name, class_id, gender, level, exp, gold,
-/// hair, clothes, skin, armament_appearance_id, active_pet_id
+/// hair, clothes, skin, armament_appearance_id, active_pet_id, profession_id
 type CharacterRow = (
     i64,
     String,
@@ -26,7 +27,38 @@ type CharacterRow = (
     i32,
     i32,
     i32,
+    i32,
 );
+
+/// 只回填迁移新增的空列；已经保存但未知或跨 class 的职业必须在加载时拒绝。
+pub(crate) async fn backfill_character_professions(
+    pool: &sqlx::PgPool,
+    tables: &GameTables,
+) -> anyhow::Result<()> {
+    let mut tx = pool.begin().await?;
+    let rows = sqlx::query_as::<_, (i64, i32)>(
+        "SELECT id, class_id FROM characters WHERE profession_id IS NULL FOR UPDATE",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    for (character_id, class_id) in rows {
+        let profession = tables
+            .base_profession(CharacterClassId(class_id))
+            .ok_or_else(|| {
+                anyhow::anyhow!("character {character_id}: class {class_id} has no base profession")
+            })?;
+        sqlx::query("UPDATE characters SET profession_id = $2 WHERE id = $1")
+            .bind(character_id)
+            .bind(profession.0)
+            .execute(&mut *tx)
+            .await?;
+    }
+    sqlx::query("ALTER TABLE characters ALTER COLUMN profession_id SET NOT NULL")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
 
 pub struct CharacterProgress {
     pub armaments: Vec<ArmamentInfo>,
@@ -80,6 +112,7 @@ impl GameShared {
         character_id: i64,
         name: String,
         class_id: i32,
+        profession_id: i32,
         gender: i32,
         level: i32,
         exp: i64,
@@ -95,6 +128,7 @@ impl GameShared {
             character_id,
             name,
             class_id,
+            profession_id,
             gender,
             level,
             exp,
@@ -154,14 +188,16 @@ impl GameShared {
         Ok(CharacterProgress {
             armaments: arm_rows
                 .into_iter()
-                .map(|(config_id, level, star, grade, skin_id, skill_id)| ArmamentInfo {
+                .map(
+                    |(config_id, level, star, grade, skin_id, skill_id)| ArmamentInfo {
                     config_id,
                     level,
                     star,
                     grade,
                     skin_id,
                     skill_id,
-                })
+                    },
+                )
                 .collect(),
             armament_appearance_id,
             skill_slots: slot_rows
@@ -186,7 +222,7 @@ impl GameShared {
     ) -> Result<Option<CharacterInfo>, sqlx::Error> {
         let row = sqlx::query_as::<_, CharacterRow>(
             "SELECT id, name, class_id, gender, level, exp, gold, hair_fashion_id, clothes_fashion_id, skin_fashion_id, \
-             armament_appearance_id, active_pet_id \
+             armament_appearance_id, active_pet_id, profession_id \
              FROM characters WHERE id = $1",
         )
         .bind(character_id)
@@ -195,6 +231,7 @@ impl GameShared {
         let Some(row) = row else {
             return Ok(None);
         };
+        self.validate_character_profession(&row)?;
 
         let (fashions, equipments) = self.load_character_lists(character_id).await?;
         let progress = self.load_character_progress(character_id).await?;
@@ -207,7 +244,7 @@ impl GameShared {
     ) -> Result<Vec<CharacterInfo>, sqlx::Error> {
         let rows = sqlx::query_as::<_, CharacterRow>(
             "SELECT id, name, class_id, gender, level, exp, gold, hair_fashion_id, clothes_fashion_id, skin_fashion_id, \
-             armament_appearance_id, active_pet_id \
+             armament_appearance_id, active_pet_id, profession_id \
              FROM characters WHERE player_id = $1 ORDER BY id ASC",
         )
         .bind(player_id)
@@ -218,6 +255,7 @@ impl GameShared {
         let mut lists = self.load_lists_for_ids(&ids).await?;
         let mut out = Vec::with_capacity(rows.len());
         for row in rows {
+            self.validate_character_profession(&row)?;
             let (fashions, equipments) = lists.remove(&row.0).unwrap_or_default();
             // List view: skip heavy progress load (defaults); select loads full progress.
             out.push(row_to_character(
@@ -228,6 +266,21 @@ impl GameShared {
             ));
         }
         Ok(out)
+    }
+
+    fn validate_character_profession(&self, row: &CharacterRow) -> Result<(), sqlx::Error> {
+        self.tables
+            .validate_profession(CharacterClassId(row.2), ProfessionId(row.12))
+            .map(|_| ())
+            .map_err(|err| {
+                sqlx::Error::Protocol(format!(
+                    "character {} has invalid profession {} for class {}: {}",
+                    row.0,
+                    row.12,
+                    row.2,
+                    err.message(),
+                ))
+            })
     }
 
     async fn load_lists_for_ids(
@@ -323,7 +376,7 @@ fn row_to_character(
         progress.active_pet_id = row.11;
     }
     GameShared::character_to_proto(
-        row.0, row.1, row.2, row.3, row.4, row.5, row.6, row.7, row.8, row.9, fashions,
+        row.0, row.1, row.2, row.12, row.3, row.4, row.5, row.6, row.7, row.8, row.9, fashions,
         equipments, progress,
     )
 }

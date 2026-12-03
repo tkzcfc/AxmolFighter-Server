@@ -388,6 +388,8 @@ message SkillSlotsSyncReq {
     enum MsgId { None = 0; Id = 1504; }
 
     repeated PB.Types.SkillSlotInfo slots = 1;
+    // 保存时的期望职业，防止旧职业装配覆盖转职后的装配。
+    int32 profession_id = 2;
 }
 
 message SkillSlotsSyncResp {
@@ -410,4 +412,23 @@ message PetSyncResp {
 
     int32 code = 1;
     string message = 2;
+}
+
+// 同一基础职业内切换已配置的进阶职业，无等级或消耗门槛。
+message ProfessionChangeReq {
+    enum MsgId { None = 0; Id = 1508; }
+
+    int32 profession_id = 1;
+}
+
+message ProfessionChangeResp {
+    enum MsgId { None = 0; Id = 1509; }
+
+    // 0=成功，2=未选角色，3=未知职业，4=跨基础职业，5=基础职业不可转入，
+    // 6=缺少默认装配，8=当前职业无效，401=未登录，405=战斗中，409=切换中，-1=内部错误。
+    int32 code = 1;
+    string message = 2;
+    int32 profession_id = 3;
+    // 成功时覆盖全部栏位，空栏位 leaf_id=0；相同职业保留已保存装配。
+    repeated PB.Types.SkillSlotInfo slots = 4;
 }

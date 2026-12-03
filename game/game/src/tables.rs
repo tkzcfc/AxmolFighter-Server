@@ -42,6 +42,7 @@ pub struct DefaultLoadoutRow {
 #[derive(Debug)]
 pub struct GameTables {
     hotbar_slots: Vec<HotbarSlotId>,
+    professions: HashMap<ProfessionId, ProfessionRow>,
     base_professions: HashMap<CharacterClassId, ProfessionId>,
     /// 职业 → 默认装配（只含非空栏位，按栏位顺序）。
     default_loadouts: HashMap<ProfessionId, Vec<SkillSlotInfo>>,
@@ -113,6 +114,12 @@ impl GameTables {
         ensure!(by_id.len() == professions.len(), "duplicate profession id");
         let mut base_professions = HashMap::new();
         for p in &professions {
+            ensure!(p.id.0 > 0, "profession id {} must be positive", p.id.0);
+            ensure!(
+                p.base_class_id.0 > 0,
+                "profession {} has invalid baseClassId",
+                p.id.0
+            );
             match p.parent {
                 None => {
                     if base_professions.insert(p.base_class_id, p.id).is_some() {
@@ -133,6 +140,19 @@ impl GameTables {
                         parent.0
                     );
                 }
+            }
+        }
+
+        for p in &professions {
+            let mut ancestors = HashSet::new();
+            let mut current = p;
+            while let Some(parent) = current.parent {
+                ensure!(
+                    ancestors.insert(current.id),
+                    "profession {} has a parent cycle",
+                    p.id.0
+                );
+                current = &by_id[&parent];
             }
         }
 
@@ -167,6 +187,7 @@ impl GameTables {
 
         Ok(Self {
             hotbar_slots,
+            professions: by_id,
             base_professions,
             default_loadouts,
         })
@@ -181,9 +202,67 @@ impl GameTables {
         self.base_professions.get(&class_id).copied()
     }
 
+    pub fn profession(&self, profession_id: ProfessionId) -> Option<&ProfessionRow> {
+        self.professions.get(&profession_id)
+    }
+
+    pub fn validate_profession(
+        &self,
+        class_id: CharacterClassId,
+        profession_id: ProfessionId,
+    ) -> Result<&ProfessionRow, ProfessionError> {
+        let row = self
+            .profession(profession_id)
+            .ok_or(ProfessionError::Unknown)?;
+        if row.base_class_id != class_id {
+            return Err(ProfessionError::DifferentClass);
+        }
+        Ok(row)
+    }
+
+    /// 幂等请求不生成替换装配，避免重置玩家的自定义栏位。
+    pub fn profession_change(
+        &self,
+        class_id: CharacterClassId,
+        current: ProfessionId,
+        target: ProfessionId,
+    ) -> Result<ProfessionChange, ProfessionError> {
+        self.validate_profession(class_id, current)
+            .map_err(|_| ProfessionError::InvalidCurrent)?;
+        let row = self.validate_profession(class_id, target)?;
+        if row.parent.is_none() {
+            return Err(ProfessionError::BaseTarget);
+        }
+        if current == target {
+            return Ok(ProfessionChange::Unchanged);
+        }
+        self.default_hotbar_full(target)
+            .map(ProfessionChange::Replace)
+            .ok_or(ProfessionError::MissingLoadout)
+    }
+
     /// 职业的默认装配（只含非空栏位）；该职业没有默认装配时返回 None。
     pub fn default_hotbar(&self, profession_id: ProfessionId) -> Option<&[SkillSlotInfo]> {
         self.default_loadouts.get(&profession_id).map(Vec::as_slice)
+    }
+
+    /// 持久化和客户端响应必须包括空栏位，不能把空装配误认为从未保存。
+    pub fn default_hotbar_full(&self, profession_id: ProfessionId) -> Option<Vec<SkillSlotInfo>> {
+        self.default_hotbar(profession_id)
+            .map(|sparse| self.complete_hotbar(sparse))
+    }
+
+    pub fn complete_hotbar(&self, sparse: &[SkillSlotInfo]) -> Vec<SkillSlotInfo> {
+        self.hotbar_slots
+            .iter()
+            .map(|slot| SkillSlotInfo {
+                slot: slot.0,
+                leaf_id: sparse
+                    .iter()
+                    .find(|entry| entry.slot == slot.0)
+                    .map_or(0, |entry| entry.leaf_id),
+            })
+            .collect()
     }
 
     /// 校验客户端上报的装配栏绑定；必须覆盖全部栏位（空栏位写 leaf_id=0）。
@@ -193,6 +272,43 @@ impl GameTables {
             return Err(HotbarError::IncompleteCoverage);
         }
         Ok(())
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub enum ProfessionChange {
+    Unchanged,
+    Replace(Vec<SkillSlotInfo>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProfessionError {
+    Unknown,
+    DifferentClass,
+    BaseTarget,
+    MissingLoadout,
+    InvalidCurrent,
+}
+
+impl ProfessionError {
+    pub const fn code(self) -> i32 {
+        match self {
+            Self::Unknown => 3,
+            Self::DifferentClass => 4,
+            Self::BaseTarget => 5,
+            Self::MissingLoadout => 6,
+            Self::InvalidCurrent => 8,
+        }
+    }
+
+    pub const fn message(self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown profession",
+            Self::DifferentClass => "profession belongs to a different character class",
+            Self::BaseTarget => "target profession must be advanced",
+            Self::MissingLoadout => "profession has no default loadout",
+            Self::InvalidCurrent => "invalid current profession",
+        }
     }
 }
 
@@ -277,7 +393,7 @@ fn eval_rows(lua: &Lua, dir: &Path, name: &str) -> anyhow::Result<Vec<Table>> {
 pub(crate) mod tests {
     use super::*;
 
-    /// 测试用的小表：3 个栏位；基础职业 1/2/4，转职 11（无默认装配）。
+    /// 测试用的小表：3 个栏位；基础职业 1/2/4，职业 11 缺少默认装配。
     pub(crate) fn sample_tables() -> GameTables {
         GameTables::from_rows(
             vec![HotbarSlotId(1), HotbarSlotId(2), HotbarSlotId(3)],
@@ -289,6 +405,11 @@ pub(crate) mod tests {
                 },
                 ProfessionRow {
                     id: ProfessionId(11),
+                    base_class_id: CharacterClassId(1),
+                    parent: Some(ProfessionId(1)),
+                },
+                ProfessionRow {
+                    id: ProfessionId(12),
                     base_class_id: CharacterClassId(1),
                     parent: Some(ProfessionId(1)),
                 },
@@ -307,6 +428,10 @@ pub(crate) mod tests {
                 DefaultLoadoutRow {
                     profession_id: ProfessionId(1),
                     hotbar_leaf_ids: vec![100, 0, 300],
+                },
+                DefaultLoadoutRow {
+                    profession_id: ProfessionId(12),
+                    hotbar_leaf_ids: vec![0, 1200, 0],
                 },
                 DefaultLoadoutRow {
                     profession_id: ProfessionId(2),
@@ -347,6 +472,47 @@ pub(crate) mod tests {
             &[slot(1, 100), slot(3, 300)]
         );
         assert!(t.default_hotbar(ProfessionId(11)).is_none());
+    }
+
+    #[test]
+    fn profession_change_switches_sibling_advanced_professions_with_full_loadout() {
+        let t = sample_tables();
+        let first = t
+            .profession_change(CharacterClassId(1), ProfessionId(1), ProfessionId(12))
+            .unwrap();
+        assert_eq!(
+            first,
+            ProfessionChange::Replace(vec![slot(1, 0), slot(2, 1200), slot(3, 0)])
+        );
+        assert_eq!(
+            t.profession_change(CharacterClassId(1), ProfessionId(12), ProfessionId(1)),
+            Err(ProfessionError::BaseTarget),
+        );
+        assert_eq!(
+            t.profession_change(CharacterClassId(1), ProfessionId(12), ProfessionId(12)),
+            Ok(ProfessionChange::Unchanged),
+        );
+        assert_eq!(
+            t.profession_change(CharacterClassId(1), ProfessionId(12), ProfessionId(11)),
+            Err(ProfessionError::MissingLoadout),
+        );
+    }
+
+    #[test]
+    fn profession_change_rejects_unknown_cross_class_and_invalid_current() {
+        let t = sample_tables();
+        assert_eq!(
+            t.profession_change(CharacterClassId(1), ProfessionId(1), ProfessionId(999)),
+            Err(ProfessionError::Unknown),
+        );
+        assert_eq!(
+            t.profession_change(CharacterClassId(1), ProfessionId(1), ProfessionId(2)),
+            Err(ProfessionError::DifferentClass),
+        );
+        assert_eq!(
+            t.profession_change(CharacterClassId(1), ProfessionId(999), ProfessionId(12)),
+            Err(ProfessionError::InvalidCurrent),
+        );
     }
 
     #[test]

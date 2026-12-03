@@ -8,7 +8,7 @@ use tracing::warn;
 use crate::game_shared::{ActivePlayerBattle, BattleRecord, PendingDuel};
 use crate::player::town::town_appearance_from_character;
 use crate::player::PlayerSessionDelegate;
-use crate::tables::{CharacterClassId, GameTables};
+use crate::tables::{CharacterClassId, GameTables, ProfessionId};
 use backend_framework::server_source::ServerSource;
 use backend_framework::service_id::SERVICE_ID_BATTLE;
 
@@ -533,10 +533,10 @@ fn battle_player_spec(
         );
         return Err(format!("hero level must be in 1..={MAX_HERO_LEVEL}"));
     }
-    // 目前没有转职数据，当前职业就是创角职业的基础职业。
-    let profession = tables
-        .base_profession(CharacterClassId(character.class_id))
-        .ok_or_else(|| format!("class {} has no base profession", character.class_id))?;
+    let profession = ProfessionId(character.profession_id);
+    tables
+        .validate_profession(CharacterClassId(character.class_id), profession)
+        .map_err(|err| err.message().to_string())?;
     Ok(BattlePlayerSpec {
         session_id,
         player_id,
@@ -593,6 +593,9 @@ mod tests {
             character_id: id,
             name: name.to_string(),
             class_id,
+            profession_id: tables()
+                .base_profession(CharacterClassId(class_id))
+                .map_or(0, |id| id.0),
             level,
             ..Default::default()
         }
@@ -819,7 +822,7 @@ mod tests {
     }
 
     #[test]
-    fn duel_specs_use_base_profession_and_default_loadout_when_nothing_saved() {
+    fn duel_specs_use_current_profession_and_default_loadout_when_nothing_saved() {
         let challenger = character(11, "Alice", 2, 42);
         let target = character(22, "Bob", 4, 37);
 
@@ -843,6 +846,33 @@ mod tests {
         assert_eq!(specs[0].profession_id, 1);
         assert_eq!(specs[0].hotbar, vec![slot(2, 900)]);
         assert!(specs[1].hotbar.is_empty(), "an all-empty saved hotbar stays empty");
+    }
+
+    #[test]
+    fn duel_specs_reject_unknown_or_cross_class_professions() {
+        let tables = tables();
+        let mut challenger = character(11, "Alice", 1, 42);
+        let target = character(22, "Bob", 4, 37);
+
+        challenger.profession_id = 999;
+        assert!(build_duel_player_specs(&tables, 100, 1000, &challenger, 200, 2000, &target).is_err());
+
+        challenger.profession_id = 2;
+        assert!(build_duel_player_specs(&tables, 100, 1000, &challenger, 200, 2000, &target).is_err());
+    }
+
+    #[test]
+    fn duel_specs_use_configured_advanced_profession_and_its_loadout() {
+        let mut challenger = character(11, "Alice", 1, 42);
+        challenger.profession_id = 12;
+
+        let specs = build_duel_player_specs(
+            &tables(), 100, 1000, &challenger, 200, 2000,
+            &character(22, "Bob", 4, 37),
+        ).unwrap();
+
+        assert_eq!(specs[0].profession_id, 12);
+        assert_eq!(specs[0].hotbar, vec![slot(2, 1200)]);
     }
 
     #[test]

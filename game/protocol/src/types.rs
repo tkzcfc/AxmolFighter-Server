@@ -130,7 +130,7 @@ pub struct CharacterInfo {
     /// 角色名。
     #[prost(string, tag = "2")]
     pub name: ::prost::alloc::string::String,
-    /// 职业 id。
+    /// 创角基础职业 class，转职后保持不变。
     #[prost(int32, tag = "3")]
     pub class_id: i32,
     /// 性别。
@@ -169,6 +169,9 @@ pub struct CharacterInfo {
     /// 跟随宠物 config_id（0=无）。
     #[prost(int32, tag = "15")]
     pub active_pet_id: i32,
+    /// 当前职业（profession 表 id）。
+    #[prost(int32, tag = "16")]
+    pub profession_id: i32,
 }
 /// 武装实例（武装面板进度）。
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]

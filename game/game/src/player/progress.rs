@@ -6,15 +6,16 @@ use protocol::types::FashionInfo;
 use tracing::warn;
 
 use super::PlayerSessionDelegate;
+use crate::tables::ProfessionId;
 
 impl PlayerSessionDelegate {
     fn require_selected_character_id(&self) -> Result<i64, (i32, String)> {
         if self.account_id().is_none() {
-            return Err((401, "请先登录".to_string()));
+            return Err((401, "please log in first".to_string()));
         }
         match self.selected_character() {
             Some(c) => Ok(c.character_id),
-            None => Err((2, "请先选择角色".to_string())),
+            None => Err((2, "please select character first".to_string())),
         }
     }
 
@@ -219,6 +220,27 @@ impl PlayerSessionDelegate {
             }
         };
 
+        let Some(account_id) = self.account_id() else {
+            return SkillSlotsSyncResp {
+                code: 401,
+                message: "please log in first".to_string(),
+            };
+        };
+        let Some(_transition) = self.shared.try_begin_transition(&[self.session_id]) else {
+            return SkillSlotsSyncResp {
+                code: 409,
+                message: "scene transition in progress".to_string(),
+            };
+        };
+        if self.shared.session_in_battle(self.session_id)
+            || self.shared.active_battle_for_player(account_id).is_some()
+        {
+            return SkillSlotsSyncResp {
+                code: 405,
+                message: "player is in battle".to_string(),
+            };
+        }
+
         // 条目是否学会、是否主动由 battle 服建房时校验；这里校验栏位覆盖、重复与空栏位。
         if let Err(err) = self.shared.tables.validate_hotbar(&req.slots) {
             return SkillSlotsSyncResp {
@@ -237,6 +259,39 @@ impl PlayerSessionDelegate {
                 };
             }
         };
+
+        let current = match sqlx::query_as::<_, (i32, i32)>(
+            "SELECT class_id, profession_id FROM characters WHERE id = $1 AND player_id = $2 FOR UPDATE",
+        )
+        .bind(character_id)
+        .bind(account_id)
+        .fetch_optional(&mut *tx)
+        .await
+        {
+            Ok(Some(row)) => row,
+            Ok(None) => {
+                return SkillSlotsSyncResp { code: 2, message: "character not found or not owned by this account".to_string() };
+            }
+            Err(e) => {
+                warn!("skill slots profession query failed: {}", e);
+                return SkillSlotsSyncResp { code: -1, message: "internal server error".to_string() };
+            }
+        };
+        if current.1 != req.profession_id
+            || self
+                .shared
+                .tables
+                .validate_profession(
+                    crate::tables::CharacterClassId(current.0),
+                    ProfessionId(current.1),
+                )
+                .is_err()
+        {
+            return SkillSlotsSyncResp {
+                code: 8,
+                message: "profession changed; reload character".to_string(),
+            };
+        }
 
         if let Err(e) = sqlx::query("DELETE FROM character_skill_slots WHERE character_id = $1")
             .bind(character_id)

@@ -100,7 +100,7 @@ message CharacterInfo {
 	int64 character_id = 1;
 	// 角色名。
 	string name = 2;
-	// 职业 id。
+	// 创角基础职业 class，转职后保持不变。
 	int32 class_id = 3;
 	// 性别。
 	int32 gender = 4;
@@ -126,6 +126,8 @@ message CharacterInfo {
 	repeated PetInfo pets = 14;
 	// 跟随宠物 config_id（0=无）。
 	int32 active_pet_id = 15;
+	// 当前职业（profession 表 id）。
+	int32 profession_id = 16;
 }
 
 

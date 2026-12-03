@@ -1774,6 +1774,9 @@ pub mod armament_sync_resp {
 pub struct SkillSlotsSyncReq {
     #[prost(message, repeated, tag = "1")]
     pub slots: ::prost::alloc::vec::Vec<super::types::SkillSlotInfo>,
+    /// 保存时的期望职业，防止旧职业装配覆盖转职后的装配。
+    #[prost(int32, tag = "2")]
+    pub profession_id: i32,
 }
 /// Nested message and enum types in `SkillSlotsSyncReq`.
 pub mod skill_slots_sync_req {
@@ -1953,6 +1956,116 @@ pub mod pet_sync_resp {
     pub enum MsgId {
         None = 0,
         Id = 1507,
+    }
+    impl MsgId {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                MsgId::None => "None",
+                MsgId::Id => "Id",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "None" => Some(Self::None),
+                "Id" => Some(Self::Id),
+                _ => None,
+            }
+        }
+    }
+}
+/// 同一基础职业内切换已配置的进阶职业，无等级或消耗门槛。
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ProfessionChangeReq {
+    #[prost(int32, tag = "1")]
+    pub profession_id: i32,
+}
+/// Nested message and enum types in `ProfessionChangeReq`.
+pub mod profession_change_req {
+    #[cfg_attr(
+        feature = "serde-serialize",
+        derive(serde::Serialize, serde::Deserialize)
+    )]
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
+    #[repr(i32)]
+    pub enum MsgId {
+        None = 0,
+        Id = 1508,
+    }
+    impl MsgId {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                MsgId::None => "None",
+                MsgId::Id => "Id",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "None" => Some(Self::None),
+                "Id" => Some(Self::Id),
+                _ => None,
+            }
+        }
+    }
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ProfessionChangeResp {
+    /// 0=成功，2=未选角色，3=未知职业，4=跨基础职业，5=基础职业不可转入，
+    /// 6=缺少默认装配，8=当前职业无效，401=未登录，405=战斗中，409=切换中，-1=内部错误。
+    #[prost(int32, tag = "1")]
+    pub code: i32,
+    #[prost(string, tag = "2")]
+    pub message: ::prost::alloc::string::String,
+    #[prost(int32, tag = "3")]
+    pub profession_id: i32,
+    /// 成功时覆盖全部栏位，空栏位 leaf_id=0；相同职业保留已保存装配。
+    #[prost(message, repeated, tag = "4")]
+    pub slots: ::prost::alloc::vec::Vec<super::types::SkillSlotInfo>,
+}
+/// Nested message and enum types in `ProfessionChangeResp`.
+pub mod profession_change_resp {
+    #[cfg_attr(
+        feature = "serde-serialize",
+        derive(serde::Serialize, serde::Deserialize)
+    )]
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
+    #[repr(i32)]
+    pub enum MsgId {
+        None = 0,
+        Id = 1509,
     }
     impl MsgId {
         /// String value of the enum field names used in the ProtoBuf definition.

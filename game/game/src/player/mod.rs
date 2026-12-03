@@ -4,6 +4,7 @@ pub(crate) use account::{argon2_semaphore, generate_dummy_password_hash};
 mod battle;
 mod character;
 mod fashion_defaults;
+mod profession;
 mod progress;
 mod town;
 
@@ -67,6 +68,9 @@ impl SessionDelegate for PlayerSessionDelegate {
                 self.handle_skill_slots_sync(req).await.into()
             }
             MessageType::GamePetSyncReq(req) => self.handle_pet_sync(req).await.into(),
+            MessageType::GameProfessionChangeReq(req) => {
+                self.handle_profession_change(req).await.into()
+            }
             other => {
                 warn!("no request handler for session={}", self.session_id);
                 drop(other);
