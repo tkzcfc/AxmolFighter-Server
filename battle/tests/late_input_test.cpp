@@ -102,8 +102,8 @@ void commandAndRollback(const WorldSetup& config)
     bytes.resetPosition();
     Replay restored;
     std::string error;
-    expect(kReplayVersion == 16, "replay format migrated to v16");
-    expect(restored.deserialize(bytes, replay.configSchemaHash, error), "replay v16 roundtrip");
+    expect(kReplayVersion == 17, "replay format migrated to v17");
+    expect(restored.deserialize(bytes, replay.configSchemaHash, error), "replay v17 roundtrip");
     World replayed = worldFor(config);
     for (const auto& frame : restored.frames)
         replayed.tick(frame);
