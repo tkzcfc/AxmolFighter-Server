@@ -2,29 +2,37 @@
 
 Clients connect only to the gateway.
 
+The current topology is exactly **1 gateway + 1 game + 1 town + N battle processes**. Do not load-balance across game or town instances. Gateway is a single point of failure. Postgres account/character data is durable; in-progress battle/rejoin indices and battle results are volatile.
+
 | Service | Lang | service_id | Notes |
 |---|---|---|---|
-| gateway | Rust | — | Clients on `0.0.0.0:17000`, internal services on `127.0.0.1:17100` by default. Config: `game/gateway/gateway.toml`. Binding to 17100 is not a trust boundary: `ServerRegReq.auth_token` must match `gateway.auth_token` (constant-time compare); mismatch disconnects. Game/town/battle send the same secret from their configs. |
-| game | Rust | 0 | PostgreSQL (`postgres:123456@127.0.0.1:5432/axmol_fighter`). Config: `game/game/game.toml` (`[tables] dir` points at `AxmolFighter-Config/table`; at startup `game/src/tables.rs` loads `hotbar_slot` / `profession` / `default_loadout` / `skill_tree` / skill-leaf upgrade rules via mlua) |
+| gateway | Rust | — | Clients on `0.0.0.0:17000`, internal services on `127.0.0.1:17100` by default. Config: `game/gateway/gateway.toml`. Binding to 17100 is not a trust boundary: `ServerRegReq.auth_token` must match `gateway.auth_token` (constant-time compare); mismatch disconnects. Game/town/battle send the same secret from their configs. A listener bind or accept failure is fatal; normal signal shutdown is successful. |
+| game | Rust | 0 | PostgreSQL (`postgres:123456@127.0.0.1:5432/axmol_fighter`, development only). Config: `game/game/game.toml` (`[tables] dir` points at `AxmolFighter-Config/table`; at startup `game/src/tables.rs` loads `hotbar_slot` / `profession` / `default_loadout` / `skill_tree` / skill-leaf upgrade rules via mlua) |
 | battle | C++20 | 1 | `battle/`. Compiles the client's `AxmolFighter-Client/Source/mugen` (`mugen::sim`) with `RUNTIME_IN_AXMOL=0` |
 | town | Rust | 2 | Config: `game/town/town.toml` (gateway + `[sync]` movement/AOI + required `[tables] dir`). At startup town loads `town.lua` for valid town map ids; relative table paths resolve from the config file's directory |
 
 ## Commands (PowerShell; start the gateway first)
 - Start: `.\run-gateway.ps1`, then `.\run-game.ps1`, `.\run-town.ps1`, `.\run-battle.ps1 [config\battle_2.toml]`
 - Start or stop gateway + game + town together: `start-stack.ps1` / `start-stack-bg.ps1` / `stop-stack.ps1`. **These don't include battle.**
+- Battle supervision: `.\watch-battle.ps1 [config\battle_2.toml]` builds once and restarts only nonzero battle exits. `run-battle.ps1` remains the one-shot debugging path.
 - Rust: in `game/`, run `cargo build` / `cargo test`. The Cargo workspace is `game/Cargo.toml` (edition 2024, Rust 1.85 or newer).
-- Battle: `run-battle.ps1` runs cmake configure/build Release and then the built binary (`battle/bin/Release/battle_server.exe` on Windows, `battle/bin/battle_server` on macOS/Linux). To build manually: `cmake -S battle -B battle/build && cmake --build battle/build --config Release`. Headless room-logic tests (no network): build and run `battle/bin/battle_tests` (or `battle/bin/Release/battle_tests.exe` on Windows).
+- Battle: to build manually: `cmake -S battle -B battle/build && cmake --build battle/build --config Release`. Headless room-logic tests (no network): build and run `battle/bin/battle_tests` (or `battle/bin/Release/battle_tests.exe` on Windows).
 
 ## Rust workspace (`game/`)
 `protocol` (protobuf sources in `pb/*.proto`), `base`, `backend-framework` (service ids in `src/service_id.rs`), `game`, `gateway`, `town`.
+
+## Configuration and secrets
+- `AXMOL_INTERNAL_AUTH_TOKEN` overrides the TOML internal token for gateway/game/town/battle when nonempty. An explicitly empty environment value or an effective empty token is a startup error. The checked-in `axmol-dev-internal-token` is local-development-only and has no Rust/C++ code default.
+- Game and town read their required Lua source tables directly through mlua at startup. Client and battle instead read packed `config.bin` and validate its schema hash. After editing source tables, run `AxmolFighter-Tools/config_converter/run_config_converter.ps1`, rebuild/restart client and battle as required, and restart game/town to reload Lua. There is intentionally no runtime schema handshake at this stage.
 
 Accounts store salted Argon2 hashes in `accounts.password_hash VARCHAR(255) NOT NULL`. The initial accounts migration creates `password VARCHAR(128)`; `20261217000009_accounts_password_hash.sql` deletes existing plaintext rows (they cannot be converted) and renames the column. Development databases apply this on the next game-service start; they do not need a manual rebuild.
 
 Skill progression is server-authoritative and free. Migration `20261219000011_character_skill_levels.sql` adds `character_skill_levels(character_id, leaf_id, level)` with a cascading character FK, composite primary key and `level >= 1`. Missing rows mean learned Lv1 only for leaves in the current profession's ancestor-chain skill trees; saved levels from other professions are retained. Each upgrade locks the owned character row (also used by profession changes), compares `expected_level`, then persists exactly +1. `upgradeLevelLimit` is the clickable cap; the next-level role requirement is `unlockRoleLevel + currentLevel * upgradeLevelStep`, preserving signed config values. Do not use `overflowLevelLimit`, charge `upgradeConsumeFactor`, or alter battle damage. Selection and progression share the session transition guard; cache confirmations must match the live account session, character and profession. Run the PostgreSQL integration test against an isolated schema with `AXMOL_TEST_DATABASE_URL=... cargo test -p game skill_upgrade_postgres -- --ignored`.
 
 ## Disconnect semantics
-- Game reconnects to its gateway through `backend-framework/src/gateway_client.rs`. A gateway disconnect clears account/session routes, battle/town session indices, pending duels, selected characters and scene transition locks; it preserves `active_battles` and `player_battles` for late results and re-login/rejoin. Full shutdown still clears everything. Accepted results remove the `battle_id` record for deduplication, including when no player session is live.
-- Battle and town exit on their own gateway disconnect; an external watchdog restarts them. Neither exits merely because a game instance goes offline.
+- Game reconnects to its gateway through `backend-framework/src/gateway_client.rs`. A gateway disconnect clears account/session routes, battle/town session indices, pending duels, selected characters and scene transition locks; it preserves `active_battles` and `player_battles` for late results and re-login/rejoin. A game process restart loses those in-progress indices. Accepted results remove the `battle_id` record for deduplication, including when no player session is live.
+- Battle exits with code 1 on its own gateway disconnect/failure; `watch-battle.ps1` restarts nonzero exits. A game instance going offline leaves rooms running. Its result queue is process-local, capped at 1024 with drop-oldest overflow, and has no ACK or restart durability.
+- Town clears all transient scene/player/AOI/session/enter state on gateway disconnect, then retries and re-registers the same instance. It does not restore players or old session IDs; players re-enter through game. Intentional shutdown still exits normally.
 - Town records the source game instance on each successful enter (including re-entry). When that instance goes offline, town removes only its players through normal scene removal, broadcasts leave to AOI neighbors and reclaims empty scenes.
 
 ## Protocol

@@ -3,6 +3,7 @@ pub mod codec;
 pub mod delegate;
 pub(crate) mod gateway_client;
 pub(crate) mod handler;
+pub mod internal_auth;
 pub mod rpc;
 pub mod server_source;
 pub mod service_id;

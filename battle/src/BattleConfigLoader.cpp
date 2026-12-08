@@ -1,5 +1,6 @@
 #include "BattleConfigLoader.h"
 
+#include <cstdlib>
 #include <fstream>
 #include <spdlog/spdlog.h>
 
@@ -21,16 +22,52 @@ std::string stripQuotes(const std::string& s)
     return s;
 }
 
+void fail(std::string* error, const char* message)
+{
+    spdlog::error("{}", message);
+    if (error)
+        *error = message;
 }
 
-BattleServerConfig loadBattleServerConfig(const std::string& path)
+bool applyInternalAuthToken(BattleServerConfig& config, const char* authTokenEnv, std::string* error)
 {
-    BattleServerConfig config;
+    if (authTokenEnv != nullptr)
+    {
+        if (authTokenEnv[0] == '\0')
+        {
+            fail(error, "AXMOL_INTERNAL_AUTH_TOKEN is set empty; a nonempty token is required");
+            return false;
+        }
+        config.authToken = authTokenEnv;
+    }
+
+    if (config.authToken.empty())
+    {
+        fail(error, "gateway.auth_token must not be empty; set it in TOML or AXMOL_INTERNAL_AUTH_TOKEN");
+        return false;
+    }
+    return true;
+}
+
+}
+
+bool loadBattleServerConfig(const std::string& path, BattleServerConfig& config, std::string* error)
+{
+    return loadBattleServerConfig(path, config, std::getenv("AXMOL_INTERNAL_AUTH_TOKEN"), error);
+}
+
+bool loadBattleServerConfig(const std::string& path,
+                            BattleServerConfig& config,
+                            const char* authTokenEnv,
+                            std::string* error)
+{
+    config = BattleServerConfig{};
+
     std::ifstream file(path);
     if (!file.is_open())
     {
         spdlog::warn("Config file not found: {}, using defaults", path);
-        return config;
+        return applyInternalAuthToken(config, authTokenEnv, error);
     }
 
     std::string section;
@@ -82,5 +119,5 @@ BattleServerConfig loadBattleServerConfig(const std::string& path)
         }
     }
 
-    return config;
+    return applyInternalAuthToken(config, authTokenEnv, error);
 }

@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
@@ -47,8 +48,10 @@ pub struct BackendSession {
     self_weak: OnceLock<Weak<Self>>,
     /// 全部 per-session task
     sessions: DashMap<u32, SessionHandle>,
-    /// 服务间消息分发通道
-    server_dispatch_tx: OnceLock<mpsc::UnboundedSender<(ServerSource, BackendFrame)>>,
+    /// 服务间消息分发通道。每条消息携带入队时的网关连接代次。
+    server_dispatch_tx: OnceLock<mpsc::UnboundedSender<(ServerSource, BackendFrame, u64)>>,
+    /// 网关连接代次：断开/重连时递增，用于丢弃旧连接遗留的排队消息。
+    gateway_generation: AtomicU64,
     /// 每个 session task 持 clone,退出时 drop;shutdown 先 take 自身再等 recv(None)
     shutdown_complete_tx: Mutex<Option<mpsc::Sender<()>>>,
     shutdown_complete_rx: tokio::sync::Mutex<mpsc::Receiver<()>>,
@@ -67,6 +70,7 @@ impl BackendSession {
                 self_weak: OnceLock::new(),
                 sessions: DashMap::new(),
                 server_dispatch_tx: OnceLock::new(),
+                gateway_generation: AtomicU64::new(0),
                 shutdown_complete_tx: Mutex::new(Some(shutdown_complete_tx)),
                 shutdown_complete_rx: tokio::sync::Mutex::new(shutdown_complete_rx),
             };
@@ -92,7 +96,7 @@ impl BackendSession {
         self: &Arc<Self>,
         shutdown: CancellationToken,
     ) -> JoinHandle<()> {
-        let (tx, mut rx) = mpsc::unbounded_channel::<(ServerSource, BackendFrame)>();
+        let (tx, mut rx) = mpsc::unbounded_channel::<(ServerSource, BackendFrame, u64)>();
         let _ = self.server_dispatch_tx.set(tx);
         let session = self.clone();
         tokio::spawn(async move {
@@ -101,7 +105,14 @@ impl BackendSession {
                     biased; // 加了 biased 后改为按书写顺序轮询——上面的分支优先
                     _ = shutdown.cancelled() => break,
                     item = rx.recv() => {
-                        let Some((source, inner)) = item else { break };
+                        let Some((source, inner, generation)) = item else { break };
+                        if generation != session.gateway_generation.load(Ordering::SeqCst) {
+                            debug!(
+                                "dropped server message from previous gateway connection source={}",
+                                source
+                            );
+                            continue;
+                        }
                         session.process_server_message(source, inner).await;
                     }
                 }
@@ -494,10 +505,11 @@ impl BackendSession {
             return;
         }
 
-        if let Some(tx) = self.server_dispatch_tx.get()
-            && tx.send((source, inner)).is_err()
-        {
-            warn!("server dispatch channel closed");
+        if let Some(tx) = self.server_dispatch_tx.get() {
+            let generation = self.gateway_generation.load(Ordering::SeqCst);
+            if tx.send((source, inner, generation)).is_err() {
+                warn!("server dispatch channel closed");
+            }
         }
     }
 
@@ -548,6 +560,7 @@ impl BackendSession {
 
 impl MessageHandler for BackendSession {
     fn on_gateway_connected(&self, tx: GatewaySender) {
+        self.gateway_generation.fetch_add(1, Ordering::SeqCst);
         self.set_gateway_tx(tx);
         if let Some(delegate) = self.delegate() {
             delegate.on_connected();
@@ -555,6 +568,8 @@ impl MessageHandler for BackendSession {
     }
 
     fn on_gateway_disconnected(&self) {
+        // 先推进代次，令旧连接排队中的服务间消息在分发时被丢弃。
+        self.gateway_generation.fetch_add(1, Ordering::SeqCst);
         if let Some(delegate) = self.delegate() {
             delegate.on_disconnected();
         }
@@ -574,7 +589,100 @@ impl MessageHandler for BackendSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use async_trait::async_trait;
     use bytes::Bytes;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct PushCounter {
+        pushes: AtomicUsize,
+    }
+
+    #[async_trait]
+    impl BackendDelegate for PushCounter {
+        fn create_session_delegate(
+            &self,
+            _session_id: u32,
+            _session: Arc<BackendSession>,
+        ) -> Box<dyn SessionDelegate> {
+            unreachable!("test does not create client sessions")
+        }
+
+        async fn on_server_push(
+            &self,
+            _source: ServerSource,
+            _msg: MessageType,
+        ) -> anyhow::Result<()> {
+            self.pushes.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    fn appearance_push_frame() -> BackendFrame {
+        let (msg_id, payload) = encode_message(&MessageType::TownInternalTownUpdateAppearanceReq(
+            Default::default(),
+        ))
+        .unwrap();
+        BackendFrame {
+            cmd: BACKEND_CMD_BUSINESS,
+            msg_id: msg_id as u16,
+            serial: 0,
+            session_id: 0,
+            payload: payload.into(),
+        }
+    }
+
+    async fn wait_for_pushes(delegate: &PushCounter, expected: usize) {
+        for _ in 0..200 {
+            if delegate.pushes.load(Ordering::SeqCst) >= expected {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!(
+            "expected {expected} pushes, got {}",
+            delegate.pushes.load(Ordering::SeqCst)
+        );
+    }
+
+    #[tokio::test]
+    async fn stale_server_messages_are_dropped_after_gateway_disconnect() {
+        let session = BackendSession::new(0, 1);
+        let delegate = Arc::new(PushCounter {
+            pushes: AtomicUsize::new(0),
+        });
+        session.set_delegate(delegate.clone());
+        let shutdown = CancellationToken::new();
+        let dispatcher = session.start_server_dispatcher(shutdown.clone());
+
+        let (gateway_tx, _gateway_rx) = mpsc::unbounded_channel();
+        session.on_gateway_connected(gateway_tx);
+        let dispatch_tx = session.server_dispatch_tx.get().unwrap().clone();
+        let source = ServerSource::new(0, 1);
+        let generation = session.gateway_generation.load(Ordering::SeqCst);
+
+        dispatch_tx
+            .send((source, appearance_push_frame(), generation))
+            .unwrap();
+        wait_for_pushes(&delegate, 1).await;
+
+        session.on_gateway_disconnected();
+        dispatch_tx
+            .send((source, appearance_push_frame(), generation))
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(delegate.pushes.load(Ordering::SeqCst), 1);
+
+        let (gateway_tx, _gateway_rx) = mpsc::unbounded_channel();
+        session.on_gateway_connected(gateway_tx);
+        let generation = session.gateway_generation.load(Ordering::SeqCst);
+        dispatch_tx
+            .send((source, appearance_push_frame(), generation))
+            .unwrap();
+        wait_for_pushes(&delegate, 2).await;
+
+        shutdown.cancel();
+        let _ = dispatcher.await;
+    }
 
     #[test]
     fn client_frame_with_response_serial_cannot_resolve_rpc() {

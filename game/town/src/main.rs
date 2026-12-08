@@ -51,27 +51,15 @@ async fn main() -> anyhow::Result<()> {
             reconnect_interval,
             auth_token: config.gateway.auth_token.clone(),
         },
-        move |session, shutdown| {
-            Arc::new(TownDelegate::new(
-                session,
-                shutdown,
-                instance_id,
-                sync,
-                tables,
-            )) as Arc<dyn BackendDelegate>
+        move |session, _shutdown| {
+            Arc::new(TownDelegate::new(session, instance_id, sync, tables))
+                as Arc<dyn BackendDelegate>
         },
     );
 
     info!("town server started");
-    let shutdown_token = runtime.shutdown_token();
-    tokio::select! {
-        result = wait_for_shutdown_signal() => {
-            result?;
-        }
-        _ = shutdown_token.cancelled() => {
-            info!("town server shutdown requested");
-        }
-    }
+    // 网关断线只触发清理和重连；进程只响应外部信号退出。
+    wait_for_shutdown_signal().await?;
     info!("shutting down...");
     runtime.shutdown().await;
     info!("town server stopped");

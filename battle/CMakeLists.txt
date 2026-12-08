@@ -183,7 +183,11 @@ if(BATTLE_TEST_SOURCES)
         ${CLIENT_PROTO_SOURCES}
         ${BATTLE_PROTO_SOURCES}
     )
-    target_link_libraries(battle_tests PRIVATE battle_core)
+    target_sources(battle_tests PRIVATE
+        src/BattleConfigLoader.cpp
+        src/BattleConfigLoader.h
+    )
+    target_link_libraries(battle_tests PRIVATE battle_core yasio)
     target_compile_definitions(battle_tests PRIVATE
         MUGEN_CONTENT_DIR="${CLIENT_SOURCE_DIR}/../Content"
     )

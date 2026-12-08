@@ -1,3 +1,4 @@
+use backend_framework::internal_auth::resolve_internal_auth_token;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
@@ -26,16 +27,13 @@ pub struct GatewaySection {
     #[serde(default = "default_reconnect_interval")]
     pub reconnect_interval: u64,
     /// Shared secret sent as ServerRegReq.auth_token.
-    #[serde(default = "default_auth_token")]
+    /// Missing values fail after the environment override is resolved.
+    #[serde(default)]
     pub auth_token: String,
 }
 
 fn default_reconnect_interval() -> u64 {
     3
-}
-
-fn default_auth_token() -> String {
-    "axmol-dev-internal-token".to_string()
 }
 
 /// 数据库配置
@@ -68,6 +66,33 @@ impl GameConfig {
             let base = path.parent().unwrap_or(Path::new(""));
             config.tables.dir = base.join(&config.tables.dir);
         }
+        config.gateway.auth_token = resolve_internal_auth_token(config.gateway.auth_token)?;
         Ok(config)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gateway_auth_token_has_no_code_default() {
+        let config: GameConfig = toml::from_str(
+            r#"
+[server]
+instance_id = 1
+
+[gateway]
+addr = "127.0.0.1:17100"
+
+[database]
+url = "postgres://localhost/axmol"
+
+[tables]
+dir = "tables"
+"#,
+        )
+        .unwrap();
+        assert!(config.gateway.auth_token.is_empty());
     }
 }

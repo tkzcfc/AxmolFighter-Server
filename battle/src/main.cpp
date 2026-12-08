@@ -26,7 +26,12 @@ int main(int argc, char* argv[])
     if (argc > 1)
         configPath = argv[1];
 
-    const auto config = loadBattleServerConfig(configPath);
+    BattleServerConfig config;
+    if (!loadBattleServerConfig(configPath, config))
+    {
+        battle::shutdownLogger();
+        return 1;
+    }
 
     spdlog::info("Battle Server starting instance_id={} gateway={}:{} tick_rate={} max_battles={} max_sessions={} content_root={}",
                  config.instanceId,

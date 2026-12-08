@@ -135,16 +135,18 @@ impl Builder {
             shutdown_complete_tx,
         };
 
-        select! {
+        let result = select! {
             res = server.start_server(listener, self.create_session_delegate_callback, self.stream_init_callback, self.tls_configuration) => {
-                if let Err(err) = res {
+                if let Err(err) = &res {
                     error!("TCP Server error: {}", err);
                 }
+                res
             },
             _ = shutdown_condition => {
                 info!("TCP Server shutting down");
+                Ok(())
             }
-        }
+        };
 
         // 解构server中的变量
         let Server {
@@ -172,7 +174,7 @@ impl Builder {
 
         info!("TCP Server shutdown finish");
 
-        Ok(())
+        result
     }
 
     pub async fn build<A: ToSocketAddrs>(
@@ -182,5 +184,68 @@ impl Builder {
     ) -> anyhow::Result<()> {
         let listener = TcpListener::bind(&addr).await?;
         self.build_with_listener(listener, shutdown_condition).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::net::WriterMessage;
+    use crate::net::session_delegate::SessionDelegate;
+    use async_trait::async_trait;
+    use bytes::Bytes;
+    use std::net::SocketAddr;
+    use tokio::sync::mpsc::UnboundedSender;
+
+    struct TestDelegate;
+
+    #[async_trait]
+    impl SessionDelegate for TestDelegate {
+        async fn on_session_start(
+            &mut self,
+            _session_id: u32,
+            _addr: &SocketAddr,
+            _tx: UnboundedSender<WriterMessage>,
+        ) -> anyhow::Result<()> {
+            Ok(())
+        }
+
+        async fn on_session_close(&mut self) -> anyhow::Result<()> {
+            Ok(())
+        }
+
+        async fn on_recv_frame(&mut self, _frame: Bytes) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn test_builder() -> Builder {
+        Builder::new(Box::new(|| Box::new(TestDelegate)))
+    }
+
+    #[tokio::test]
+    async fn normal_shutdown_returns_ok() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+        let task = tokio::spawn(async move {
+            test_builder()
+                .build_with_listener(listener, async move {
+                    let _ = stop_rx.await;
+                })
+                .await
+        });
+
+        stop_tx.send(()).unwrap();
+        assert!(task.await.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn bind_failure_returns_error() {
+        let occupied = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = occupied.local_addr().unwrap();
+        let result = test_builder()
+            .build(addr, std::future::pending::<()>())
+            .await;
+        assert!(result.is_err());
     }
 }

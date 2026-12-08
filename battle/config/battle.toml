@@ -10,7 +10,9 @@ reconnect_grace_seconds = 60.0
 content_root = "../../AxmolFighter-Client/Content"
 
 [gateway]
-# 不重连：与 gateway 断开或 game 下线时进程退出，由外部守护进程重启。
+# 与 gateway 断开或 gateway 失败时进程退出，由外部守护进程（watch-battle.ps1）重启。
+# game 实例下线不退出 battle，房间继续运行。
 host = "127.0.0.1"
 port = 17100
+# Local-development-only. Nonempty AXMOL_INTERNAL_AUTH_TOKEN overrides this value; an explicitly empty env or effective empty token is a startup error.
 auth_token = "axmol-dev-internal-token"

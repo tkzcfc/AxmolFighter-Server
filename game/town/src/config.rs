@@ -1,3 +1,4 @@
+use backend_framework::internal_auth::resolve_internal_auth_token;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
@@ -48,7 +49,8 @@ pub struct GatewaySection {
     #[serde(default = "default_reconnect_interval")]
     pub reconnect_interval: u64,
     /// Shared secret sent as ServerRegReq.auth_token.
-    #[serde(default = "default_auth_token")]
+    /// Missing values fail after the environment override is resolved.
+    #[serde(default)]
     pub auth_token: String,
 }
 
@@ -58,10 +60,6 @@ fn default_gateway_addr() -> String {
 
 fn default_reconnect_interval() -> u64 {
     3
-}
-
-fn default_auth_token() -> String {
-    "axmol-dev-internal-token".to_string()
 }
 
 /// 城镇同步（移动校验 / 广播 / AOI）配置。
@@ -120,7 +118,7 @@ impl Default for GatewaySection {
         Self {
             addr: default_gateway_addr(),
             reconnect_interval: default_reconnect_interval(),
-            auth_token: default_auth_token(),
+            auth_token: String::new(),
         }
     }
 }
@@ -164,6 +162,7 @@ impl TownConfig {
             let base = path.parent().unwrap_or(Path::new(""));
             config.tables.dir = base.join(&config.tables.dir);
         }
+        config.gateway.auth_token = resolve_internal_auth_token(config.gateway.auth_token)?;
         Ok(config)
     }
 }
@@ -207,6 +206,13 @@ mod tests {
         let sync = section.to_sync_config().unwrap();
         assert_eq!(sync.aoi_radius, 4096.0);
         assert_eq!(sync.aoi_leave_radius, 4608.0);
+    }
+
+    #[test]
+    fn checked_in_config_keeps_local_development_auth_token() {
+        let config: TownConfig = toml::from_str(include_str!("../town.toml")).unwrap();
+        assert_eq!(config.gateway.auth_token, "axmol-dev-internal-token");
+        assert!(GatewaySection::default().auth_token.is_empty());
     }
 
     #[test]

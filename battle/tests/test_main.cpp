@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <string>
 
+void runBattleConfigLoaderTests();
 void runBattleRoomTests();
 void runNetDuelTests();
 void runBattleResultQueueTests();
@@ -23,6 +24,7 @@ int main(int argc, char* argv[])
         return 1;
     }
 
+    runBattleConfigLoaderTests();
     runBattleRoomTests();
     runNetDuelTests();
     runBattleResultQueueTests();
