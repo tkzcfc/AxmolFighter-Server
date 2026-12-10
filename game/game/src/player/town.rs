@@ -236,7 +236,7 @@ impl PlayerSessionDelegate {
                 message: "scene transition in progress".to_string(),
             };
         };
-        if self.leave_town_scene().await {
+        if self.leave_town_scene(true).await {
             LeaveSceneResp {
                 code: 0,
                 message: String::new(),
@@ -249,12 +249,15 @@ impl PlayerSessionDelegate {
         }
     }
 
-    pub(crate) async fn leave_town_scene(&self) -> bool {
+    pub(crate) async fn leave_town_scene(&self, remove_party: bool) -> bool {
         let Some(account_id) = self.account_id() else {
             return false;
         };
 
         let Some(town_instance_id) = self.shared.town_instance_for_session(self.session_id) else {
+            if remove_party {
+                self.shared.remove_party_member(account_id);
+            }
             return true;
         };
 
@@ -288,6 +291,10 @@ impl PlayerSessionDelegate {
                 town_resp.code, town_resp.message
             );
             return false;
+        }
+
+        if remove_party {
+            self.shared.remove_party_member_for_session(self.session_id);
         }
 
         let unbind_result = self
@@ -660,8 +667,41 @@ mod tests {
         let delegate = test_delegate();
         *delegate.account_id.lock().unwrap() = Some(100);
 
-        let left = delegate.leave_town_scene().await;
+        let left = delegate.leave_town_scene(false).await;
 
         assert!(left);
+    }
+
+    #[tokio::test]
+    async fn leave_town_removes_party_even_without_town_binding() {
+        let delegate = test_delegate();
+        *delegate.account_id.lock().unwrap() = Some(100);
+        delegate
+            .shared
+            .account_sessions
+            .lock()
+            .unwrap()
+            .insert(100, 42);
+        delegate.shared.bind_town_session(42, 7);
+        let party = delegate.shared.create_party(
+            "Party".to_string(),
+            crate::game_shared::PartyMember {
+                player_id: 100,
+                name: "Alice".to_string(),
+                class_id: 1,
+                level: 10,
+            },
+            &crate::game_shared::PartyPresence {
+                participants: vec![(100, 42)],
+                town_instance_id: 7,
+            },
+        );
+        assert!(party.is_ok());
+        delegate.shared.clear_town_session(42);
+
+        let left = delegate.leave_town_scene(true).await;
+
+        assert!(left);
+        assert_eq!(delegate.shared.party_for_player(100), None);
     }
 }

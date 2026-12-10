@@ -28,6 +28,9 @@ pub trait BackendDelegate: Send + Sync {
     /// 其他后端服务实例下线。
     fn on_server_offline(&self, _service_id: u32, _instance_id: u32) {}
 
+    /// 客户端下线在读循环内同步通知；不等待该会话在途 RPC 结束。
+    fn on_session_offline(&self, _session_id: u32) {}
+
     /// 工厂:每个客户端 session online 时创建 per-session delegate。
     /// 框架管理其生命周期(on_start → 循环 on_client_* → on_stop)。
     fn create_session_delegate(

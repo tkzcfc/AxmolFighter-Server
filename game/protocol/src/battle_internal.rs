@@ -19,6 +19,15 @@ pub struct BattleCreateReq {
     /// 参战玩家。
     #[prost(message, repeated, tag = "5")]
     pub players: ::prost::alloc::vec::Vec<super::types::BattlePlayerSpec>,
+    /// 战斗模式；Duel 保持默认值 0。
+    #[prost(enumeration = "BattleMode", tag = "6")]
+    pub mode: i32,
+    /// 选中的 PvE 副本；Duel 必须为 0。
+    #[prost(int32, tag = "7")]
+    pub copy_id: i32,
+    /// 本次组队副本运行标识；Duel 必须为 0。
+    #[prost(uint64, tag = "8")]
+    pub party_dungeon_id: u64,
 }
 /// Nested message and enum types in `BattleCreateReq`.
 pub mod battle_create_req {
@@ -137,7 +146,7 @@ pub struct BattleResultReq {
     #[prost(int32, tag = "2")]
     pub winner_camp: i32,
     /// 结束原因：0=Ko（阵营被清空）、1=Timeout（限时）、2=Surrender（投降）、
-    /// 3=Disconnect（断线判负）、4=Abort（无人就绪中止）。前两项与
+    /// 3=Disconnect（断线判负）、4=Abort（无人就绪或组队副本主动中止）。前两项与
     /// mugen::sim::PvpRoundEndReason 数值对齐。
     #[prost(int32, tag = "3")]
     pub reason: i32,
@@ -147,6 +156,18 @@ pub struct BattleResultReq {
     /// 各玩家结果。
     #[prost(message, repeated, tag = "5")]
     pub players: ::prost::alloc::vec::Vec<super::types::BattlePlayerResult>,
+    /// 创建战斗时的模式。
+    #[prost(enumeration = "BattleMode", tag = "6")]
+    pub mode: i32,
+    /// 创建战斗时选择的 PvE 副本。
+    #[prost(int32, tag = "7")]
+    pub copy_id: i32,
+    /// 创建战斗时的组队副本运行标识。
+    #[prost(uint64, tag = "8")]
+    pub party_dungeon_id: u64,
+    /// PvE 结果；Duel 始终为 NONE。
+    #[prost(enumeration = "PveResult", tag = "9")]
+    pub pve_result: i32,
 }
 /// Nested message and enum types in `BattleResultReq`.
 pub mod battle_result_req {
@@ -406,6 +427,66 @@ pub mod battle_cancel_resp {
                 "Id" => Some(Self::Id),
                 _ => None,
             }
+        }
+    }
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum BattleMode {
+    Duel = 0,
+    PartyDungeon = 1,
+}
+impl BattleMode {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            BattleMode::Duel => "BATTLE_MODE_DUEL",
+            BattleMode::PartyDungeon => "BATTLE_MODE_PARTY_DUNGEON",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "BATTLE_MODE_DUEL" => Some(Self::Duel),
+            "BATTLE_MODE_PARTY_DUNGEON" => Some(Self::PartyDungeon),
+            _ => None,
+        }
+    }
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum PveResult {
+    None = 0,
+    Victory = 1,
+    Failure = 2,
+    Aborted = 3,
+}
+impl PveResult {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            PveResult::None => "PVE_RESULT_NONE",
+            PveResult::Victory => "PVE_RESULT_VICTORY",
+            PveResult::Failure => "PVE_RESULT_FAILURE",
+            PveResult::Aborted => "PVE_RESULT_ABORTED",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "PVE_RESULT_NONE" => Some(Self::None),
+            "PVE_RESULT_VICTORY" => Some(Self::Victory),
+            "PVE_RESULT_FAILURE" => Some(Self::Failure),
+            "PVE_RESULT_ABORTED" => Some(Self::Aborted),
+            _ => None,
         }
     }
 }

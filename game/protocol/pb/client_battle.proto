@@ -11,7 +11,7 @@ option optimize_for = LITE_RUNTIME;
 // 客户端和战斗服协议范围：20000-29999
 // ============================================================================
 
-// [战斗同步] 20010-20017
+// [战斗同步] 20010-20018
 // 客户端与 battle 服之间基于「服务器权威 lockstep + 客户端回滚」的帧同步。
 // battle 服确认每帧输入并广播；客户端本地预测并在确认不一致时回滚重推。
 
@@ -184,5 +184,12 @@ message BattleLeaveReq {
     enum MsgId { None = 0; Id = 20017; }
 
     // 战斗 id。
+    uint32 battle_id = 1;
+}
+
+// 队伍全灭等待时请求使用一次共用副本复活预算；由权威确认帧广播执行。
+message BattleReviveReq {
+    enum MsgId { None = 0; Id = 20018; }
+
     uint32 battle_id = 1;
 }

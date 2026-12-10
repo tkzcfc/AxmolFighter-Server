@@ -219,6 +219,15 @@ void BattleServer::onClientPush(battle::BackendClient& client,
             room->handleLeave(sessionId, req);
         break;
     }
+    case PB::Battle::BattleReviveReq::Id:
+    {
+        PB::Battle::BattleReviveReq req;
+        if (!battle::parsePayload(req, frame.payload))
+            return;
+        if (room)
+            room->handleRevive(sessionId, req);
+        break;
+    }
     default:
         spdlog::debug("Unhandled client push session={} msg_id={}", sessionId, frame.msgId);
         break;
@@ -239,31 +248,12 @@ battle::SerializedMessagePtr BattleServer::onBattleCreate(battle::ServerSource s
     if (!battle::parsePayload(req, frame.payload))
         return makeBattleCreateResp(1, "invalid BattleCreateReq", 0);
 
-    battle::BattleRoomConfig config;
-    config.battleId    = req.battle_id();
-    config.roomId      = req.room_id();
-    config.randomSeed  = req.random_seed();
-    config.pvp         = req.pvp();
-    config.reconnectGraceSeconds = m_config.reconnectGraceSeconds;
-    for (const auto& player : req.players())
-    {
-        battle::PlayerSlot slot;
-        slot.sessionId = player.session_id();
-        slot.playerId  = player.player_id();
-        slot.name      = player.name();
-        slot.classId   = player.class_id();
-        slot.slot      = player.slot();
-        slot.camp      = player.camp();
-        slot.level     = player.level();
-        slot.professionId = player.profession_id();
-        slot.hotbar.assign(player.hotbar().begin(), player.hotbar().end());
-        slot.appearance = player.appearance();
-        slot.clickRunModeCode = player.click_run_mode();
-        config.players.push_back(slot);
-    }
+    const auto config = battle::battleRoomConfigFromRequest(req, m_config.reconnectGraceSeconds);
+    if (!config)
+        return makeBattleCreateResp(7, "invalid battle mode", 0);
 
     // 非零 code 一律表示建房失败（1 为请求解析失败），game 只看是否为 0 并转发 message。
-    switch (m_roomManager->createRoom(*this, config))
+    switch (m_roomManager->createRoom(*this, *config))
     {
     case battle::CreateRoomResult::Ok:
         return makeBattleCreateResp(0, "", req.battle_id());

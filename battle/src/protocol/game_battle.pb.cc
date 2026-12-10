@@ -26,6 +26,9 @@ PROTOBUF_CONSTEXPR BattleCreateReq::BattleCreateReq(
   , /*decltype(_impl_.room_id_)*/0
   , /*decltype(_impl_.random_seed_)*/uint64_t{0u}
   , /*decltype(_impl_.pvp_)*/false
+  , /*decltype(_impl_.mode_)*/0
+  , /*decltype(_impl_.party_dungeon_id_)*/uint64_t{0u}
+  , /*decltype(_impl_.copy_id_)*/0
   , /*decltype(_impl_._cached_size_)*/{}} {}
 struct BattleCreateReqDefaultTypeInternal {
   PROTOBUF_CONSTEXPR BattleCreateReqDefaultTypeInternal()
@@ -59,6 +62,10 @@ PROTOBUF_CONSTEXPR BattleResultReq::BattleResultReq(
   , /*decltype(_impl_.winner_camp_)*/0
   , /*decltype(_impl_.reason_)*/0
   , /*decltype(_impl_.end_frame_)*/0u
+  , /*decltype(_impl_.mode_)*/0
+  , /*decltype(_impl_.copy_id_)*/0
+  , /*decltype(_impl_.party_dungeon_id_)*/uint64_t{0u}
+  , /*decltype(_impl_.pve_result_)*/0
   , /*decltype(_impl_._cached_size_)*/{}} {}
 struct BattleResultReqDefaultTypeInternal {
   PROTOBUF_CONSTEXPR BattleResultReqDefaultTypeInternal()
@@ -534,6 +541,116 @@ constexpr BattleCancelResp_MsgId BattleCancelResp::MsgId_MIN;
 constexpr BattleCancelResp_MsgId BattleCancelResp::MsgId_MAX;
 constexpr int BattleCancelResp::MsgId_ARRAYSIZE;
 #endif  // (__cplusplus < 201703) && (!defined(_MSC_VER) || (_MSC_VER >= 1900 && _MSC_VER < 1912))
+bool BattleMode_IsValid(int value) {
+  switch (value) {
+    case 0:
+    case 1:
+      return true;
+    default:
+      return false;
+  }
+}
+
+static ::PROTOBUF_NAMESPACE_ID::internal::ExplicitlyConstructed<std::string> BattleMode_strings[2] = {};
+
+static const char BattleMode_names[] =
+  "BATTLE_MODE_DUEL"
+  "BATTLE_MODE_PARTY_DUNGEON";
+
+static const ::PROTOBUF_NAMESPACE_ID::internal::EnumEntry BattleMode_entries[] = {
+  { {BattleMode_names + 0, 16}, 0 },
+  { {BattleMode_names + 16, 25}, 1 },
+};
+
+static const int BattleMode_entries_by_number[] = {
+  0, // 0 -> BATTLE_MODE_DUEL
+  1, // 1 -> BATTLE_MODE_PARTY_DUNGEON
+};
+
+const std::string& BattleMode_Name(
+    BattleMode value) {
+  static const bool dummy =
+      ::PROTOBUF_NAMESPACE_ID::internal::InitializeEnumStrings(
+          BattleMode_entries,
+          BattleMode_entries_by_number,
+          2, BattleMode_strings);
+  (void) dummy;
+  int idx = ::PROTOBUF_NAMESPACE_ID::internal::LookUpEnumName(
+      BattleMode_entries,
+      BattleMode_entries_by_number,
+      2, value);
+  return idx == -1 ? ::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString() :
+                     BattleMode_strings[idx].get();
+}
+bool BattleMode_Parse(
+    ::PROTOBUF_NAMESPACE_ID::ConstStringParam name, BattleMode* value) {
+  int int_value;
+  bool success = ::PROTOBUF_NAMESPACE_ID::internal::LookUpEnumValue(
+      BattleMode_entries, 2, name, &int_value);
+  if (success) {
+    *value = static_cast<BattleMode>(int_value);
+  }
+  return success;
+}
+bool PveResult_IsValid(int value) {
+  switch (value) {
+    case 0:
+    case 1:
+    case 2:
+    case 3:
+      return true;
+    default:
+      return false;
+  }
+}
+
+static ::PROTOBUF_NAMESPACE_ID::internal::ExplicitlyConstructed<std::string> PveResult_strings[4] = {};
+
+static const char PveResult_names[] =
+  "PVE_RESULT_ABORTED"
+  "PVE_RESULT_FAILURE"
+  "PVE_RESULT_NONE"
+  "PVE_RESULT_VICTORY";
+
+static const ::PROTOBUF_NAMESPACE_ID::internal::EnumEntry PveResult_entries[] = {
+  { {PveResult_names + 0, 18}, 3 },
+  { {PveResult_names + 18, 18}, 2 },
+  { {PveResult_names + 36, 15}, 0 },
+  { {PveResult_names + 51, 18}, 1 },
+};
+
+static const int PveResult_entries_by_number[] = {
+  2, // 0 -> PVE_RESULT_NONE
+  3, // 1 -> PVE_RESULT_VICTORY
+  1, // 2 -> PVE_RESULT_FAILURE
+  0, // 3 -> PVE_RESULT_ABORTED
+};
+
+const std::string& PveResult_Name(
+    PveResult value) {
+  static const bool dummy =
+      ::PROTOBUF_NAMESPACE_ID::internal::InitializeEnumStrings(
+          PveResult_entries,
+          PveResult_entries_by_number,
+          4, PveResult_strings);
+  (void) dummy;
+  int idx = ::PROTOBUF_NAMESPACE_ID::internal::LookUpEnumName(
+      PveResult_entries,
+      PveResult_entries_by_number,
+      4, value);
+  return idx == -1 ? ::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString() :
+                     PveResult_strings[idx].get();
+}
+bool PveResult_Parse(
+    ::PROTOBUF_NAMESPACE_ID::ConstStringParam name, PveResult* value) {
+  int int_value;
+  bool success = ::PROTOBUF_NAMESPACE_ID::internal::LookUpEnumValue(
+      PveResult_entries, 4, name, &int_value);
+  if (success) {
+    *value = static_cast<PveResult>(int_value);
+  }
+  return success;
+}
 
 // ===================================================================
 
@@ -559,12 +676,15 @@ BattleCreateReq::BattleCreateReq(const BattleCreateReq& from)
     , decltype(_impl_.room_id_){}
     , decltype(_impl_.random_seed_){}
     , decltype(_impl_.pvp_){}
+    , decltype(_impl_.mode_){}
+    , decltype(_impl_.party_dungeon_id_){}
+    , decltype(_impl_.copy_id_){}
     , /*decltype(_impl_._cached_size_)*/{}};
 
   _internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
   ::memcpy(&_impl_.battle_id_, &from._impl_.battle_id_,
-    static_cast<size_t>(reinterpret_cast<char*>(&_impl_.pvp_) -
-    reinterpret_cast<char*>(&_impl_.battle_id_)) + sizeof(_impl_.pvp_));
+    static_cast<size_t>(reinterpret_cast<char*>(&_impl_.copy_id_) -
+    reinterpret_cast<char*>(&_impl_.battle_id_)) + sizeof(_impl_.copy_id_));
   // @@protoc_insertion_point(copy_constructor:PB.BattleInternal.BattleCreateReq)
 }
 
@@ -578,6 +698,9 @@ inline void BattleCreateReq::SharedCtor(
     , decltype(_impl_.room_id_){0}
     , decltype(_impl_.random_seed_){uint64_t{0u}}
     , decltype(_impl_.pvp_){false}
+    , decltype(_impl_.mode_){0}
+    , decltype(_impl_.party_dungeon_id_){uint64_t{0u}}
+    , decltype(_impl_.copy_id_){0}
     , /*decltype(_impl_._cached_size_)*/{}
   };
 }
@@ -608,8 +731,8 @@ void BattleCreateReq::Clear() {
 
   _impl_.players_.Clear();
   ::memset(&_impl_.battle_id_, 0, static_cast<size_t>(
-      reinterpret_cast<char*>(&_impl_.pvp_) -
-      reinterpret_cast<char*>(&_impl_.battle_id_)) + sizeof(_impl_.pvp_));
+      reinterpret_cast<char*>(&_impl_.copy_id_) -
+      reinterpret_cast<char*>(&_impl_.battle_id_)) + sizeof(_impl_.copy_id_));
   _internal_metadata_.Clear<std::string>();
 }
 
@@ -661,6 +784,31 @@ const char* BattleCreateReq::_InternalParse(const char* ptr, ::_pbi::ParseContex
             CHK_(ptr);
             if (!ctx->DataAvailable(ptr)) break;
           } while (::PROTOBUF_NAMESPACE_ID::internal::ExpectTag<42>(ptr));
+        } else
+          goto handle_unusual;
+        continue;
+      // .PB.BattleInternal.BattleMode mode = 6;
+      case 6:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 48)) {
+          uint64_t val = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+          _internal_set_mode(static_cast<::PB::BattleInternal::BattleMode>(val));
+        } else
+          goto handle_unusual;
+        continue;
+      // int32 copy_id = 7;
+      case 7:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 56)) {
+          _impl_.copy_id_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint32(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // uint64 party_dungeon_id = 8;
+      case 8:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 64)) {
+          _impl_.party_dungeon_id_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
         } else
           goto handle_unusual;
         continue;
@@ -725,6 +873,25 @@ uint8_t* BattleCreateReq::_InternalSerialize(
         InternalWriteMessage(5, repfield, repfield.GetCachedSize(), target, stream);
   }
 
+  // .PB.BattleInternal.BattleMode mode = 6;
+  if (this->_internal_mode() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteEnumToArray(
+      6, this->_internal_mode(), target);
+  }
+
+  // int32 copy_id = 7;
+  if (this->_internal_copy_id() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteInt32ToArray(7, this->_internal_copy_id(), target);
+  }
+
+  // uint64 party_dungeon_id = 8;
+  if (this->_internal_party_dungeon_id() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt64ToArray(8, this->_internal_party_dungeon_id(), target);
+  }
+
   if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
     target = stream->WriteRaw(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).data(),
         static_cast<int>(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size()), target);
@@ -768,6 +935,22 @@ size_t BattleCreateReq::ByteSizeLong() const {
     total_size += 1 + 1;
   }
 
+  // .PB.BattleInternal.BattleMode mode = 6;
+  if (this->_internal_mode() != 0) {
+    total_size += 1 +
+      ::_pbi::WireFormatLite::EnumSize(this->_internal_mode());
+  }
+
+  // uint64 party_dungeon_id = 8;
+  if (this->_internal_party_dungeon_id() != 0) {
+    total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_party_dungeon_id());
+  }
+
+  // int32 copy_id = 7;
+  if (this->_internal_copy_id() != 0) {
+    total_size += ::_pbi::WireFormatLite::Int32SizePlusOne(this->_internal_copy_id());
+  }
+
   if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
     total_size += _internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size();
   }
@@ -802,6 +985,15 @@ void BattleCreateReq::MergeFrom(const BattleCreateReq& from) {
   if (from._internal_pvp() != 0) {
     _this->_internal_set_pvp(from._internal_pvp());
   }
+  if (from._internal_mode() != 0) {
+    _this->_internal_set_mode(from._internal_mode());
+  }
+  if (from._internal_party_dungeon_id() != 0) {
+    _this->_internal_set_party_dungeon_id(from._internal_party_dungeon_id());
+  }
+  if (from._internal_copy_id() != 0) {
+    _this->_internal_set_copy_id(from._internal_copy_id());
+  }
   _this->_internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
 }
 
@@ -821,8 +1013,8 @@ void BattleCreateReq::InternalSwap(BattleCreateReq* other) {
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   _impl_.players_.InternalSwap(&other->_impl_.players_);
   ::PROTOBUF_NAMESPACE_ID::internal::memswap<
-      PROTOBUF_FIELD_OFFSET(BattleCreateReq, _impl_.pvp_)
-      + sizeof(BattleCreateReq::_impl_.pvp_)
+      PROTOBUF_FIELD_OFFSET(BattleCreateReq, _impl_.copy_id_)
+      + sizeof(BattleCreateReq::_impl_.copy_id_)
       - PROTOBUF_FIELD_OFFSET(BattleCreateReq, _impl_.battle_id_)>(
           reinterpret_cast<char*>(&_impl_.battle_id_),
           reinterpret_cast<char*>(&other->_impl_.battle_id_));
@@ -1146,12 +1338,16 @@ BattleResultReq::BattleResultReq(const BattleResultReq& from)
     , decltype(_impl_.winner_camp_){}
     , decltype(_impl_.reason_){}
     , decltype(_impl_.end_frame_){}
+    , decltype(_impl_.mode_){}
+    , decltype(_impl_.copy_id_){}
+    , decltype(_impl_.party_dungeon_id_){}
+    , decltype(_impl_.pve_result_){}
     , /*decltype(_impl_._cached_size_)*/{}};
 
   _internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
   ::memcpy(&_impl_.battle_id_, &from._impl_.battle_id_,
-    static_cast<size_t>(reinterpret_cast<char*>(&_impl_.end_frame_) -
-    reinterpret_cast<char*>(&_impl_.battle_id_)) + sizeof(_impl_.end_frame_));
+    static_cast<size_t>(reinterpret_cast<char*>(&_impl_.pve_result_) -
+    reinterpret_cast<char*>(&_impl_.battle_id_)) + sizeof(_impl_.pve_result_));
   // @@protoc_insertion_point(copy_constructor:PB.BattleInternal.BattleResultReq)
 }
 
@@ -1165,6 +1361,10 @@ inline void BattleResultReq::SharedCtor(
     , decltype(_impl_.winner_camp_){0}
     , decltype(_impl_.reason_){0}
     , decltype(_impl_.end_frame_){0u}
+    , decltype(_impl_.mode_){0}
+    , decltype(_impl_.copy_id_){0}
+    , decltype(_impl_.party_dungeon_id_){uint64_t{0u}}
+    , decltype(_impl_.pve_result_){0}
     , /*decltype(_impl_._cached_size_)*/{}
   };
 }
@@ -1195,8 +1395,8 @@ void BattleResultReq::Clear() {
 
   _impl_.players_.Clear();
   ::memset(&_impl_.battle_id_, 0, static_cast<size_t>(
-      reinterpret_cast<char*>(&_impl_.end_frame_) -
-      reinterpret_cast<char*>(&_impl_.battle_id_)) + sizeof(_impl_.end_frame_));
+      reinterpret_cast<char*>(&_impl_.pve_result_) -
+      reinterpret_cast<char*>(&_impl_.battle_id_)) + sizeof(_impl_.pve_result_));
   _internal_metadata_.Clear<std::string>();
 }
 
@@ -1248,6 +1448,40 @@ const char* BattleResultReq::_InternalParse(const char* ptr, ::_pbi::ParseContex
             CHK_(ptr);
             if (!ctx->DataAvailable(ptr)) break;
           } while (::PROTOBUF_NAMESPACE_ID::internal::ExpectTag<42>(ptr));
+        } else
+          goto handle_unusual;
+        continue;
+      // .PB.BattleInternal.BattleMode mode = 6;
+      case 6:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 48)) {
+          uint64_t val = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+          _internal_set_mode(static_cast<::PB::BattleInternal::BattleMode>(val));
+        } else
+          goto handle_unusual;
+        continue;
+      // int32 copy_id = 7;
+      case 7:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 56)) {
+          _impl_.copy_id_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint32(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // uint64 party_dungeon_id = 8;
+      case 8:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 64)) {
+          _impl_.party_dungeon_id_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // .PB.BattleInternal.PveResult pve_result = 9;
+      case 9:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 72)) {
+          uint64_t val = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+          _internal_set_pve_result(static_cast<::PB::BattleInternal::PveResult>(val));
         } else
           goto handle_unusual;
         continue;
@@ -1312,6 +1546,32 @@ uint8_t* BattleResultReq::_InternalSerialize(
         InternalWriteMessage(5, repfield, repfield.GetCachedSize(), target, stream);
   }
 
+  // .PB.BattleInternal.BattleMode mode = 6;
+  if (this->_internal_mode() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteEnumToArray(
+      6, this->_internal_mode(), target);
+  }
+
+  // int32 copy_id = 7;
+  if (this->_internal_copy_id() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteInt32ToArray(7, this->_internal_copy_id(), target);
+  }
+
+  // uint64 party_dungeon_id = 8;
+  if (this->_internal_party_dungeon_id() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt64ToArray(8, this->_internal_party_dungeon_id(), target);
+  }
+
+  // .PB.BattleInternal.PveResult pve_result = 9;
+  if (this->_internal_pve_result() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteEnumToArray(
+      9, this->_internal_pve_result(), target);
+  }
+
   if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
     target = stream->WriteRaw(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).data(),
         static_cast<int>(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size()), target);
@@ -1355,6 +1615,28 @@ size_t BattleResultReq::ByteSizeLong() const {
     total_size += ::_pbi::WireFormatLite::UInt32SizePlusOne(this->_internal_end_frame());
   }
 
+  // .PB.BattleInternal.BattleMode mode = 6;
+  if (this->_internal_mode() != 0) {
+    total_size += 1 +
+      ::_pbi::WireFormatLite::EnumSize(this->_internal_mode());
+  }
+
+  // int32 copy_id = 7;
+  if (this->_internal_copy_id() != 0) {
+    total_size += ::_pbi::WireFormatLite::Int32SizePlusOne(this->_internal_copy_id());
+  }
+
+  // uint64 party_dungeon_id = 8;
+  if (this->_internal_party_dungeon_id() != 0) {
+    total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_party_dungeon_id());
+  }
+
+  // .PB.BattleInternal.PveResult pve_result = 9;
+  if (this->_internal_pve_result() != 0) {
+    total_size += 1 +
+      ::_pbi::WireFormatLite::EnumSize(this->_internal_pve_result());
+  }
+
   if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
     total_size += _internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size();
   }
@@ -1389,6 +1671,18 @@ void BattleResultReq::MergeFrom(const BattleResultReq& from) {
   if (from._internal_end_frame() != 0) {
     _this->_internal_set_end_frame(from._internal_end_frame());
   }
+  if (from._internal_mode() != 0) {
+    _this->_internal_set_mode(from._internal_mode());
+  }
+  if (from._internal_copy_id() != 0) {
+    _this->_internal_set_copy_id(from._internal_copy_id());
+  }
+  if (from._internal_party_dungeon_id() != 0) {
+    _this->_internal_set_party_dungeon_id(from._internal_party_dungeon_id());
+  }
+  if (from._internal_pve_result() != 0) {
+    _this->_internal_set_pve_result(from._internal_pve_result());
+  }
   _this->_internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
 }
 
@@ -1408,8 +1702,8 @@ void BattleResultReq::InternalSwap(BattleResultReq* other) {
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   _impl_.players_.InternalSwap(&other->_impl_.players_);
   ::PROTOBUF_NAMESPACE_ID::internal::memswap<
-      PROTOBUF_FIELD_OFFSET(BattleResultReq, _impl_.end_frame_)
-      + sizeof(BattleResultReq::_impl_.end_frame_)
+      PROTOBUF_FIELD_OFFSET(BattleResultReq, _impl_.pve_result_)
+      + sizeof(BattleResultReq::_impl_.pve_result_)
       - PROTOBUF_FIELD_OFFSET(BattleResultReq, _impl_.battle_id_)>(
           reinterpret_cast<char*>(&_impl_.battle_id_),
           reinterpret_cast<char*>(&other->_impl_.battle_id_));

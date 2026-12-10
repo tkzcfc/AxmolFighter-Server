@@ -223,6 +223,9 @@ impl BackendSession {
     /// 强停 session(取消令牌,任务自然退出 → on_stop → drop shutdown_complete)。
     fn stop_session(&self, sid: u32) {
         if let Some((_, handle)) = self.sessions.remove(&sid) {
+            if let Some(delegate) = self.delegate() {
+                delegate.on_session_offline(sid);
+            }
             handle.cancel_token.cancel();
             debug!("session {} cancel signalled", sid);
         }

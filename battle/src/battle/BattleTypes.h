@@ -1,17 +1,19 @@
 #pragma once
 
-#include "game_types.pb.h"
+#include "game_battle.pb.h"
 #include "mugen/sim/WorldSetup.h"
 
 #include <cstdint>
+#include <cstddef>
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace battle
 {
 
-// 服务器层战斗结束原因。前两项与 mugen::sim::PvpRoundEndReason 数值对齐，
-// 后三项是服务器主动终结（投降 / 断线 / 无人就绪）。
+// 服务器层战斗结束原因。前两项与 mugen::sim::PvpRoundEndReason 数值对齐；
+// 后三项是投降、断线和未开局或组队副本主动中止。
 enum class BattleEndReason : int32_t
 {
     // 一方阵营被清空（对齐 PvpRoundEndReason::Ko）。
@@ -22,8 +24,24 @@ enum class BattleEndReason : int32_t
     Surrender = 2,
     // 玩家断线超时判负。
     Disconnect = 3,
-    // 无人就绪，创建即中止。
+    // 未开局或组队副本主动中止。
     Abort = 4,
+};
+
+// BattleCreateReq 的模式。Duel 是 protobuf 的默认值，保持既有请求语义。
+enum class BattleMode : int32_t
+{
+    Duel = 0,
+    PartyDungeon = 1,
+};
+
+// 仅组队副本结算使用；Duel 通过 winnerCamp / reason 表达结果。
+enum class PveResult : int32_t
+{
+    None = 0,
+    Victory = 1,
+    Failure = 2,
+    Aborted = 3,
 };
 
 // 广播与墙钟调度沿用整数毫秒间隔；从共享模拟帧时长截断以保持现有节奏。
@@ -33,6 +51,9 @@ inline constexpr std::uint32_t kBattleFrameMs = static_cast<std::uint32_t>(mugen
 inline constexpr std::uint32_t kInputDelayFrames = 4;
 // 等待全部槽位 BattleReadyReq 的超时秒数。
 inline constexpr float kReadyTimeoutSeconds = 20.0f;
+// 合作副本必须由两至四名真人玩家共同入座。
+inline constexpr std::size_t kMinPartyDungeonPlayers = 1;
+inline constexpr std::size_t kMaxPartyDungeonPlayers = 4;
 // 玩家断线后允许重连的默认宽限秒数（可由 battle.toml 的 reconnect_grace_seconds 覆盖）。
 inline constexpr float kDefaultReconnectGraceSeconds = 60.0f;
 // 结束后销毁房间的宽限秒数。
@@ -87,11 +108,19 @@ struct BattleRoomConfig
     std::uint32_t battleId = 0;
     std::int32_t roomId = 0;
     std::uint64_t randomSeed = 0;
-    bool pvp = false;
+    BattleMode mode = BattleMode::Duel;
+    std::int32_t copyId = 0;
+    std::uint64_t partyDungeonId = 0;
     // 断线重连宽限秒数，超时未回来判负 Disconnect。
     float reconnectGraceSeconds = kDefaultReconnectGraceSeconds;
     std::vector<PlayerSlot> players;
 };
+
+// 校验模式与副本关联；由 Manager 和 BattleRoom 共用作为建房边界。
+bool validateBattleModeAndCopy(const BattleRoomConfig& config);
+// 只在协议边界读取原始模式码；模式与 pvp 冲突时拒绝，不猜测玩法。
+std::optional<BattleRoomConfig> battleRoomConfigFromRequest(const PB::BattleInternal::BattleCreateReq& request,
+                                                          float reconnectGraceSeconds);
 
 // BattleRoomManager::createRoom 的结果；非 Ok 时房间未创建、会话路由不变。
 enum class CreateRoomResult : int32_t

@@ -1,4 +1,4 @@
-use protocol::battle_internal::{BattleCancelReq, BattleCreateReq, BattleRejoinReq};
+use protocol::battle_internal::{BattleCancelReq, BattleCreateReq, BattleMode, BattleRejoinReq};
 use protocol::game::*;
 use protocol::gateway_internal::{BindServiceReq, UnbindServiceReq};
 use protocol::message_map::MessageType;
@@ -6,8 +6,8 @@ use protocol::types::{BattlePlayerSpec, CharacterInfo, SkillSlotInfo};
 use tracing::warn;
 
 use crate::game_shared::{ActivePlayerBattle, BattleRecord, PendingDuel};
-use crate::player::town::town_appearance_from_character;
 use crate::player::PlayerSessionDelegate;
+use crate::player::town::town_appearance_from_character;
 use crate::tables::{CharacterClassId, GameTables, ProfessionId};
 use backend_framework::server_source::ServerSource;
 use backend_framework::service_id::SERVICE_ID_BATTLE;
@@ -138,10 +138,7 @@ impl PlayerSessionDelegate {
 
     pub(crate) async fn handle_duel_respond(&self, req: DuelRespondReq) -> DuelRespondResp {
         self.expire_pending_duels();
-        let Some(pending) = self
-            .shared
-            .find_pending_duel_for_target(self.session_id)
-        else {
+        let Some(pending) = self.shared.find_pending_duel_for_target(self.session_id) else {
             return Self::duel_respond_error(404, "no pending duel invite");
         };
 
@@ -227,6 +224,9 @@ impl PlayerSessionDelegate {
             random_seed,
             pvp: true,
             players,
+            mode: BattleMode::Duel as i32,
+            copy_id: 0,
+            party_dungeon_id: 0,
         });
 
         let create_resp = match self
@@ -276,7 +276,10 @@ impl PlayerSessionDelegate {
         // 失败时先撤销同一实例上的房间，避免留下会话路由阻止下一次决斗。
         let mut bound_sessions = Vec::with_capacity(2);
         for session_id in [pending.challenger_session, pending.target_session] {
-            if let Err(err) = self.bind_battle_service(session_id, battle_instance_id).await {
+            if let Err(err) = self
+                .bind_battle_service(session_id, battle_instance_id)
+                .await
+            {
                 self.rollback_duel_battle(battle_id, battle_instance_id, &bound_sessions)
                     .await;
                 return Err(err);
@@ -291,7 +294,10 @@ impl PlayerSessionDelegate {
             if !self.leave_town_for_session(session_id).await {
                 self.rollback_duel_battle(battle_id, battle_instance_id, &bound_sessions)
                     .await;
-                return Err(format!("session {} failed to leave town scene for duel", session_id));
+                return Err(format!(
+                    "session {} failed to leave town scene for duel",
+                    session_id
+                ));
             }
         }
 
@@ -337,7 +343,8 @@ impl PlayerSessionDelegate {
             .await
         {
             // 房间可能已因等待超时清理；不存在与撤销成功有相同的回滚后置条件。
-            Ok(MessageType::BattleInternalBattleCancelResp(resp)) if matches!(resp.code, 0 | 1) => {}
+            Ok(MessageType::BattleInternalBattleCancelResp(resp)) if matches!(resp.code, 0 | 1) => {
+            }
             Ok(MessageType::BattleInternalBattleCancelResp(resp)) => warn!(
                 "cancel duel battle failed battle={} instance={} code={}",
                 battle_id, battle_instance_id, resp.code
@@ -360,7 +367,11 @@ impl PlayerSessionDelegate {
     }
 
     /// 请求 gateway 把会话绑定到指定 battle 实例（后续 20000–29999 的客户端消息据此路由）。
-    async fn bind_battle_service(&self, session_id: u32, battle_instance_id: u32) -> Result<(), String> {
+    pub(super) async fn bind_battle_service(
+        &self,
+        session_id: u32,
+        battle_instance_id: u32,
+    ) -> Result<(), String> {
         let bind_resp = self
             .shared
             .request_gateway(MessageType::GatewayInternalBindServiceReq(BindServiceReq {
@@ -387,7 +398,10 @@ impl PlayerSessionDelegate {
             service_id: SERVICE_ID_BATTLE,
         });
         if let Err(err) = self.shared.request_gateway(unbind).await {
-            warn!("unbind battle service failed session={}: {}", session_id, err);
+            warn!(
+                "unbind battle service failed session={}: {}",
+                session_id, err
+            );
         }
     }
 
@@ -444,7 +458,8 @@ impl PlayerSessionDelegate {
             );
             self.unbind_battle_service(self.session_id).await;
             // 战斗已不存在 / 已结束 / 玩家不在其中：记录已过期，丢弃后正常进城镇。
-            self.shared.clear_player_battle(account_id, active.battle_id);
+            self.shared
+                .clear_player_battle(account_id, active.battle_id);
             return RejoinOutcome::Stale;
         }
 
@@ -460,7 +475,10 @@ impl PlayerSessionDelegate {
         })
     }
 
-    fn character_for_session(&self, session_id: u32) -> Result<protocol::types::CharacterInfo, String> {
+    fn character_for_session(
+        &self,
+        session_id: u32,
+    ) -> Result<protocol::types::CharacterInfo, String> {
         if session_id == self.session_id {
             return self
                 .selected_character()
@@ -473,7 +491,7 @@ impl PlayerSessionDelegate {
 
     async fn leave_town_for_session(&self, session_id: u32) -> bool {
         if session_id == self.session_id {
-            return self.leave_town_scene().await;
+            return self.leave_town_scene(true).await;
         }
         self.shared.leave_town_for_session(session_id).await
     }
@@ -512,12 +530,19 @@ fn build_duel_player_specs(
     target: &CharacterInfo,
 ) -> Result<Vec<BattlePlayerSpec>, String> {
     Ok(vec![
-        battle_player_spec(tables, challenger_session, challenger_player_id, challenger, 0, 2)?,
+        battle_player_spec(
+            tables,
+            challenger_session,
+            challenger_player_id,
+            challenger,
+            0,
+            2,
+        )?,
         battle_player_spec(tables, target_session, target_player_id, target, 1, 8)?,
     ])
 }
 
-fn battle_player_spec(
+pub(super) fn battle_player_spec(
     tables: &GameTables,
     session_id: u32,
     player_id: i64,
@@ -620,7 +645,13 @@ mod tests {
             Arc::new(tables()),
             BackendSession::new(SERVICE_ID_GAME, 1),
         );
-        shared.register_battle(9, BattleRecord { battle_instance_id: 1, player_ids: vec![100, 200] });
+        shared.register_battle(
+            9,
+            BattleRecord {
+                battle_instance_id: 1,
+                player_ids: vec![100, 200],
+            },
+        );
         shared.bind_player_battle(100, active(9, 11));
         shared.bind_player_battle(200, active(9, 22));
         shared.bind_battle_session(7, 9, 1);
@@ -642,12 +673,15 @@ mod tests {
     #[tokio::test]
     async fn duel_rollback_cancels_owner_before_unbinding_and_clearing_records() {
         // 成功、不存在、拒绝和错误响应都必须继续清理本地状态。
-        let responses = [0, 1, 2, 3, 4].map(|code| {
-            MessageType::BattleInternalBattleCancelResp(BattleCancelResp { code })
-        });
-        for response in responses.into_iter().chain([MessageType::GameDuelRespondResp(
-            DuelRespondResp { code: -1, message: "unexpected response".to_string() },
-        )]) {
+        let responses = [0, 1, 2, 3, 4]
+            .map(|code| MessageType::BattleInternalBattleCancelResp(BattleCancelResp { code }));
+        for response in responses
+            .into_iter()
+            .chain([MessageType::GameDuelRespondResp(DuelRespondResp {
+                code: -1,
+                message: "unexpected response".to_string(),
+            })])
+        {
             let shared = rollback_shared();
             let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
             shared.session.set_gateway_tx(tx);
@@ -657,22 +691,30 @@ mod tests {
             });
 
             let frame = try_extract_frame(&mut BytesMut::from(rx.recv().await.unwrap().as_ref()))
-                .unwrap().unwrap();
+                .unwrap()
+                .unwrap();
             let MessageType::GatewayInternalForwardToServerReq(forward) =
                 decode_message(frame.msg_id as u32, &frame.payload).unwrap()
             else {
                 panic!("expected cancel forwarded to battle server");
             };
-            assert_eq!((forward.target_service_id, forward.target_instance_id), (SERVICE_ID_BATTLE, 1));
+            assert_eq!(
+                (forward.target_service_id, forward.target_instance_id),
+                (SERVICE_ID_BATTLE, 1)
+            );
             let cancel = try_extract_frame(&mut BytesMut::from(forward.payload.as_slice()))
-                .unwrap().unwrap();
+                .unwrap()
+                .unwrap();
             assert!(matches!(
                 decode_message(cancel.msg_id as u32, &cancel.payload).unwrap(),
                 MessageType::BattleInternalBattleCancelReq(req) if req.battle_id == 9
             ));
             assert!(shared.session_in_battle(7) && shared.session_in_battle(8));
             assert_eq!(shared.active_battle_for_player(100), Some(active(9, 11)));
-            assert!(rx.try_recv().is_err(), "local rollback waits for cancellation");
+            assert!(
+                rx.try_recv().is_err(),
+                "local rollback waits for cancellation"
+            );
 
             let response = rpc_response(cancel.serial, response);
             let forwarded = MessageType::GatewayInternalForwardToServerReq(ForwardToServerReq {
@@ -680,15 +722,24 @@ mod tests {
                 target_instance_id: 1,
                 source_service_id: SERVICE_ID_BATTLE,
                 source_instance_id: 1,
-                payload: encode_frame(BACKEND_CMD_BUSINESS, response.msg_id, response.serial, 0, &response.payload).to_vec(),
+                payload: encode_frame(
+                    BACKEND_CMD_BUSINESS,
+                    response.msg_id,
+                    response.serial,
+                    0,
+                    &response.payload,
+                )
+                .to_vec(),
             });
             let mut outer = rpc_response(0, forwarded);
             outer.serial = 0;
             shared.session.handle_control_frame(outer);
 
             for session_id in [7, 8] {
-                let frame = try_extract_frame(&mut BytesMut::from(rx.recv().await.unwrap().as_ref()))
-                    .unwrap().unwrap();
+                let frame =
+                    try_extract_frame(&mut BytesMut::from(rx.recv().await.unwrap().as_ref()))
+                        .unwrap()
+                        .unwrap();
                 assert!(matches!(
                     decode_message(frame.msg_id as u32, &frame.payload).unwrap(),
                     MessageType::GatewayInternalUnbindServiceReq(req)
@@ -697,7 +748,10 @@ mod tests {
                 shared.session.handle_control_frame(rpc_response(
                     frame.serial,
                     MessageType::GatewayInternalUnbindServiceResp(UnbindServiceResp {
-                        session_id, service_id: SERVICE_ID_BATTLE, code: 0, message: String::new(),
+                        session_id,
+                        service_id: SERVICE_ID_BATTLE,
+                        code: 0,
+                        message: String::new(),
                     }),
                 ));
             }
@@ -729,7 +783,10 @@ mod tests {
     fn select_character_in_active_battle_rejoins_with_battle_character() {
         let battle = active(9, 11);
         let (character_id, rejoin) = resolve_select_character(7, Some(battle.clone()));
-        assert_eq!(character_id, 11, "must select the character that is in the battle");
+        assert_eq!(
+            character_id, 11,
+            "must select the character that is in the battle"
+        );
         assert_eq!(rejoin, Some(battle));
     }
 
@@ -752,7 +809,8 @@ mod tests {
         });
         let target = character(22, "Bob", 4, 37);
 
-        let specs = build_duel_player_specs(&tables(), 100, 1000, &challenger, 200, 2000, &target).unwrap();
+        let specs =
+            build_duel_player_specs(&tables(), 100, 1000, &challenger, 200, 2000, &target).unwrap();
 
         let a = specs[0].appearance.as_ref().expect("challenger appearance");
         assert_eq!(a.class_id, 2);
@@ -773,7 +831,8 @@ mod tests {
         let challenger = character(11, "Alice", 2, 42);
         let target = character(22, "Bob", 4, 37);
 
-        let specs = build_duel_player_specs(&tables(), 100, 1000, &challenger, 200, 2000, &target).unwrap();
+        let specs =
+            build_duel_player_specs(&tables(), 100, 1000, &challenger, 200, 2000, &target).unwrap();
 
         assert_eq!(specs.len(), 2);
         assert_eq!(class_ids_by_slot(&specs), vec![2, 4]);
@@ -803,7 +862,9 @@ mod tests {
         let tables = tables();
         let challenger = character(11, "Alice", 2, 1);
         let target = character(22, "Bob", 4, MAX_HERO_LEVEL);
-        assert!(build_duel_player_specs(&tables, 100, 1000, &challenger, 200, 2000, &target).is_ok());
+        assert!(
+            build_duel_player_specs(&tables, 100, 1000, &challenger, 200, 2000, &target).is_ok()
+        );
         for invalid in [i32::MIN, -1, 0, MAX_HERO_LEVEL + 1, i32::MAX] {
             let mut bad_challenger = challenger.clone();
             bad_challenger.level = invalid;
@@ -827,12 +888,16 @@ mod tests {
         let challenger = character(11, "Alice", 2, 42);
         let target = character(22, "Bob", 4, 37);
 
-        let specs = build_duel_player_specs(&tables(), 100, 1000, &challenger, 200, 2000, &target).unwrap();
+        let specs =
+            build_duel_player_specs(&tables(), 100, 1000, &challenger, 200, 2000, &target).unwrap();
 
         assert_eq!(specs[0].profession_id, 2);
         assert_eq!(specs[0].hotbar, vec![slot(2, 200)]);
         assert_eq!(specs[1].profession_id, 4);
-        assert_eq!(specs[1].hotbar, vec![slot(1, 400), slot(2, 401), slot(3, 402)]);
+        assert_eq!(
+            specs[1].hotbar,
+            vec![slot(1, 400), slot(2, 401), slot(3, 402)]
+        );
     }
 
     #[test]
@@ -842,11 +907,15 @@ mod tests {
         let mut target = character(22, "Bob", 4, 37);
         target.skill_slots = vec![slot(1, 0), slot(2, 0), slot(3, 0)];
 
-        let specs = build_duel_player_specs(&tables(), 100, 1000, &challenger, 200, 2000, &target).unwrap();
+        let specs =
+            build_duel_player_specs(&tables(), 100, 1000, &challenger, 200, 2000, &target).unwrap();
 
         assert_eq!(specs[0].profession_id, 1);
         assert_eq!(specs[0].hotbar, vec![slot(2, 900)]);
-        assert!(specs[1].hotbar.is_empty(), "an all-empty saved hotbar stays empty");
+        assert!(
+            specs[1].hotbar.is_empty(),
+            "an all-empty saved hotbar stays empty"
+        );
     }
 
     #[test]
@@ -856,10 +925,14 @@ mod tests {
         let target = character(22, "Bob", 4, 37);
 
         challenger.profession_id = 999;
-        assert!(build_duel_player_specs(&tables, 100, 1000, &challenger, 200, 2000, &target).is_err());
+        assert!(
+            build_duel_player_specs(&tables, 100, 1000, &challenger, 200, 2000, &target).is_err()
+        );
 
         challenger.profession_id = 2;
-        assert!(build_duel_player_specs(&tables, 100, 1000, &challenger, 200, 2000, &target).is_err());
+        assert!(
+            build_duel_player_specs(&tables, 100, 1000, &challenger, 200, 2000, &target).is_err()
+        );
     }
 
     #[test]
@@ -868,9 +941,15 @@ mod tests {
         challenger.profession_id = 12;
 
         let specs = build_duel_player_specs(
-            &tables(), 100, 1000, &challenger, 200, 2000,
+            &tables(),
+            100,
+            1000,
+            &challenger,
+            200,
+            2000,
             &character(22, "Bob", 4, 37),
-        ).unwrap();
+        )
+        .unwrap();
 
         assert_eq!(specs[0].profession_id, 12);
         assert_eq!(specs[0].hotbar, vec![slot(2, 1200)]);
@@ -881,6 +960,8 @@ mod tests {
         let challenger = character(11, "Alice", 3, 42);
         let target = character(22, "Bob", 4, 37);
 
-        assert!(build_duel_player_specs(&tables(), 100, 1000, &challenger, 200, 2000, &target).is_err());
+        assert!(
+            build_duel_player_specs(&tables(), 100, 1000, &challenger, 200, 2000, &target).is_err()
+        );
     }
 }

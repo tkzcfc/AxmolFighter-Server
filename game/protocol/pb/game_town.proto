@@ -87,3 +87,41 @@ message TownUpdateAppearanceReq {
     // 新外观。
     PB.Types.TownAppearance appearance = 3;
 }
+
+// game 服验证多个玩家是否仍在请求者的同一城镇场景。
+message TownSameScenePlayersReq {
+    enum MsgId { None = 0; Id = 61010; }
+
+    uint32 session_id = 1;
+    int64 player_id = 2;
+    repeated int64 target_player_ids = 3;
+}
+
+message TownSameScenePlayersResp {
+    enum MsgId { None = 0; Id = 61011; }
+
+    int32 code = 1;
+    string message = 2;
+    repeated int64 same_scene_player_ids = 3;
+}
+
+message TownScenePlayersReq {
+    enum MsgId { None = 0; Id = 61012; }
+
+    uint32 session_id = 1;
+    int64 player_id = 2;
+}
+
+message TownScenePlayersResp {
+    enum MsgId { None = 0; Id = 61013; }
+
+    int32 code = 1;
+    string message = 2;
+    repeated int64 player_ids = 3;
+    PB.Types.SceneInfo scene = 4;
+    repeated PB.Types.TownPlayerInfo players = 5;
+    // Latest consumed enter id for each player, including attempts rejected after consuming the id.
+    repeated uint64 enter_ids = 6;
+    // Current accepted entry id for each player, or 0 when absent from Town.
+    repeated uint64 accepted_enter_ids = 7;
+}

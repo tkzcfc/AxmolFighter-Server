@@ -227,6 +227,50 @@ inline const std::string& BattleCancelResp_MsgId_Name(T enum_t_value) {
 }
 bool BattleCancelResp_MsgId_Parse(
     ::PROTOBUF_NAMESPACE_ID::ConstStringParam name, BattleCancelResp_MsgId* value);
+enum BattleMode : int {
+  BATTLE_MODE_DUEL = 0,
+  BATTLE_MODE_PARTY_DUNGEON = 1,
+  BattleMode_INT_MIN_SENTINEL_DO_NOT_USE_ = std::numeric_limits<int32_t>::min(),
+  BattleMode_INT_MAX_SENTINEL_DO_NOT_USE_ = std::numeric_limits<int32_t>::max()
+};
+bool BattleMode_IsValid(int value);
+constexpr BattleMode BattleMode_MIN = BATTLE_MODE_DUEL;
+constexpr BattleMode BattleMode_MAX = BATTLE_MODE_PARTY_DUNGEON;
+constexpr int BattleMode_ARRAYSIZE = BattleMode_MAX + 1;
+
+const std::string& BattleMode_Name(BattleMode value);
+template<typename T>
+inline const std::string& BattleMode_Name(T enum_t_value) {
+  static_assert(::std::is_same<T, BattleMode>::value ||
+    ::std::is_integral<T>::value,
+    "Incorrect type passed to function BattleMode_Name.");
+  return BattleMode_Name(static_cast<BattleMode>(enum_t_value));
+}
+bool BattleMode_Parse(
+    ::PROTOBUF_NAMESPACE_ID::ConstStringParam name, BattleMode* value);
+enum PveResult : int {
+  PVE_RESULT_NONE = 0,
+  PVE_RESULT_VICTORY = 1,
+  PVE_RESULT_FAILURE = 2,
+  PVE_RESULT_ABORTED = 3,
+  PveResult_INT_MIN_SENTINEL_DO_NOT_USE_ = std::numeric_limits<int32_t>::min(),
+  PveResult_INT_MAX_SENTINEL_DO_NOT_USE_ = std::numeric_limits<int32_t>::max()
+};
+bool PveResult_IsValid(int value);
+constexpr PveResult PveResult_MIN = PVE_RESULT_NONE;
+constexpr PveResult PveResult_MAX = PVE_RESULT_ABORTED;
+constexpr int PveResult_ARRAYSIZE = PveResult_MAX + 1;
+
+const std::string& PveResult_Name(PveResult value);
+template<typename T>
+inline const std::string& PveResult_Name(T enum_t_value) {
+  static_assert(::std::is_same<T, PveResult>::value ||
+    ::std::is_integral<T>::value,
+    "Incorrect type passed to function PveResult_Name.");
+  return PveResult_Name(static_cast<PveResult>(enum_t_value));
+}
+bool PveResult_Parse(
+    ::PROTOBUF_NAMESPACE_ID::ConstStringParam name, PveResult* value);
 // ===================================================================
 
 class BattleCreateReq final :
@@ -363,6 +407,9 @@ class BattleCreateReq final :
     kRoomIdFieldNumber = 2,
     kRandomSeedFieldNumber = 3,
     kPvpFieldNumber = 4,
+    kModeFieldNumber = 6,
+    kPartyDungeonIdFieldNumber = 8,
+    kCopyIdFieldNumber = 7,
   };
   // repeated .PB.Types.BattlePlayerSpec players = 5;
   int players_size() const;
@@ -418,6 +465,33 @@ class BattleCreateReq final :
   void _internal_set_pvp(bool value);
   public:
 
+  // .PB.BattleInternal.BattleMode mode = 6;
+  void clear_mode();
+  ::PB::BattleInternal::BattleMode mode() const;
+  void set_mode(::PB::BattleInternal::BattleMode value);
+  private:
+  ::PB::BattleInternal::BattleMode _internal_mode() const;
+  void _internal_set_mode(::PB::BattleInternal::BattleMode value);
+  public:
+
+  // uint64 party_dungeon_id = 8;
+  void clear_party_dungeon_id();
+  uint64_t party_dungeon_id() const;
+  void set_party_dungeon_id(uint64_t value);
+  private:
+  uint64_t _internal_party_dungeon_id() const;
+  void _internal_set_party_dungeon_id(uint64_t value);
+  public:
+
+  // int32 copy_id = 7;
+  void clear_copy_id();
+  int32_t copy_id() const;
+  void set_copy_id(int32_t value);
+  private:
+  int32_t _internal_copy_id() const;
+  void _internal_set_copy_id(int32_t value);
+  public:
+
   // @@protoc_insertion_point(class_scope:PB.BattleInternal.BattleCreateReq)
  private:
   class _Internal;
@@ -431,6 +505,9 @@ class BattleCreateReq final :
     int32_t room_id_;
     uint64_t random_seed_;
     bool pvp_;
+    int mode_;
+    uint64_t party_dungeon_id_;
+    int32_t copy_id_;
     mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
   };
   union { Impl_ _impl_; };
@@ -766,6 +843,10 @@ class BattleResultReq final :
     kWinnerCampFieldNumber = 2,
     kReasonFieldNumber = 3,
     kEndFrameFieldNumber = 4,
+    kModeFieldNumber = 6,
+    kCopyIdFieldNumber = 7,
+    kPartyDungeonIdFieldNumber = 8,
+    kPveResultFieldNumber = 9,
   };
   // repeated .PB.Types.BattlePlayerResult players = 5;
   int players_size() const;
@@ -821,6 +902,42 @@ class BattleResultReq final :
   void _internal_set_end_frame(uint32_t value);
   public:
 
+  // .PB.BattleInternal.BattleMode mode = 6;
+  void clear_mode();
+  ::PB::BattleInternal::BattleMode mode() const;
+  void set_mode(::PB::BattleInternal::BattleMode value);
+  private:
+  ::PB::BattleInternal::BattleMode _internal_mode() const;
+  void _internal_set_mode(::PB::BattleInternal::BattleMode value);
+  public:
+
+  // int32 copy_id = 7;
+  void clear_copy_id();
+  int32_t copy_id() const;
+  void set_copy_id(int32_t value);
+  private:
+  int32_t _internal_copy_id() const;
+  void _internal_set_copy_id(int32_t value);
+  public:
+
+  // uint64 party_dungeon_id = 8;
+  void clear_party_dungeon_id();
+  uint64_t party_dungeon_id() const;
+  void set_party_dungeon_id(uint64_t value);
+  private:
+  uint64_t _internal_party_dungeon_id() const;
+  void _internal_set_party_dungeon_id(uint64_t value);
+  public:
+
+  // .PB.BattleInternal.PveResult pve_result = 9;
+  void clear_pve_result();
+  ::PB::BattleInternal::PveResult pve_result() const;
+  void set_pve_result(::PB::BattleInternal::PveResult value);
+  private:
+  ::PB::BattleInternal::PveResult _internal_pve_result() const;
+  void _internal_set_pve_result(::PB::BattleInternal::PveResult value);
+  public:
+
   // @@protoc_insertion_point(class_scope:PB.BattleInternal.BattleResultReq)
  private:
   class _Internal;
@@ -834,6 +951,10 @@ class BattleResultReq final :
     int32_t winner_camp_;
     int32_t reason_;
     uint32_t end_frame_;
+    int mode_;
+    int32_t copy_id_;
+    uint64_t party_dungeon_id_;
+    int pve_result_;
     mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
   };
   union { Impl_ _impl_; };
@@ -1629,6 +1750,66 @@ BattleCreateReq::players() const {
   return _impl_.players_;
 }
 
+// .PB.BattleInternal.BattleMode mode = 6;
+inline void BattleCreateReq::clear_mode() {
+  _impl_.mode_ = 0;
+}
+inline ::PB::BattleInternal::BattleMode BattleCreateReq::_internal_mode() const {
+  return static_cast< ::PB::BattleInternal::BattleMode >(_impl_.mode_);
+}
+inline ::PB::BattleInternal::BattleMode BattleCreateReq::mode() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.BattleCreateReq.mode)
+  return _internal_mode();
+}
+inline void BattleCreateReq::_internal_set_mode(::PB::BattleInternal::BattleMode value) {
+  
+  _impl_.mode_ = value;
+}
+inline void BattleCreateReq::set_mode(::PB::BattleInternal::BattleMode value) {
+  _internal_set_mode(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.BattleCreateReq.mode)
+}
+
+// int32 copy_id = 7;
+inline void BattleCreateReq::clear_copy_id() {
+  _impl_.copy_id_ = 0;
+}
+inline int32_t BattleCreateReq::_internal_copy_id() const {
+  return _impl_.copy_id_;
+}
+inline int32_t BattleCreateReq::copy_id() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.BattleCreateReq.copy_id)
+  return _internal_copy_id();
+}
+inline void BattleCreateReq::_internal_set_copy_id(int32_t value) {
+  
+  _impl_.copy_id_ = value;
+}
+inline void BattleCreateReq::set_copy_id(int32_t value) {
+  _internal_set_copy_id(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.BattleCreateReq.copy_id)
+}
+
+// uint64 party_dungeon_id = 8;
+inline void BattleCreateReq::clear_party_dungeon_id() {
+  _impl_.party_dungeon_id_ = uint64_t{0u};
+}
+inline uint64_t BattleCreateReq::_internal_party_dungeon_id() const {
+  return _impl_.party_dungeon_id_;
+}
+inline uint64_t BattleCreateReq::party_dungeon_id() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.BattleCreateReq.party_dungeon_id)
+  return _internal_party_dungeon_id();
+}
+inline void BattleCreateReq::_internal_set_party_dungeon_id(uint64_t value) {
+  
+  _impl_.party_dungeon_id_ = value;
+}
+inline void BattleCreateReq::set_party_dungeon_id(uint64_t value) {
+  _internal_set_party_dungeon_id(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.BattleCreateReq.party_dungeon_id)
+}
+
 // -------------------------------------------------------------------
 
 // BattleCreateResp
@@ -1864,6 +2045,86 @@ BattleResultReq::players() const {
   return _impl_.players_;
 }
 
+// .PB.BattleInternal.BattleMode mode = 6;
+inline void BattleResultReq::clear_mode() {
+  _impl_.mode_ = 0;
+}
+inline ::PB::BattleInternal::BattleMode BattleResultReq::_internal_mode() const {
+  return static_cast< ::PB::BattleInternal::BattleMode >(_impl_.mode_);
+}
+inline ::PB::BattleInternal::BattleMode BattleResultReq::mode() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.BattleResultReq.mode)
+  return _internal_mode();
+}
+inline void BattleResultReq::_internal_set_mode(::PB::BattleInternal::BattleMode value) {
+  
+  _impl_.mode_ = value;
+}
+inline void BattleResultReq::set_mode(::PB::BattleInternal::BattleMode value) {
+  _internal_set_mode(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.BattleResultReq.mode)
+}
+
+// int32 copy_id = 7;
+inline void BattleResultReq::clear_copy_id() {
+  _impl_.copy_id_ = 0;
+}
+inline int32_t BattleResultReq::_internal_copy_id() const {
+  return _impl_.copy_id_;
+}
+inline int32_t BattleResultReq::copy_id() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.BattleResultReq.copy_id)
+  return _internal_copy_id();
+}
+inline void BattleResultReq::_internal_set_copy_id(int32_t value) {
+  
+  _impl_.copy_id_ = value;
+}
+inline void BattleResultReq::set_copy_id(int32_t value) {
+  _internal_set_copy_id(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.BattleResultReq.copy_id)
+}
+
+// uint64 party_dungeon_id = 8;
+inline void BattleResultReq::clear_party_dungeon_id() {
+  _impl_.party_dungeon_id_ = uint64_t{0u};
+}
+inline uint64_t BattleResultReq::_internal_party_dungeon_id() const {
+  return _impl_.party_dungeon_id_;
+}
+inline uint64_t BattleResultReq::party_dungeon_id() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.BattleResultReq.party_dungeon_id)
+  return _internal_party_dungeon_id();
+}
+inline void BattleResultReq::_internal_set_party_dungeon_id(uint64_t value) {
+  
+  _impl_.party_dungeon_id_ = value;
+}
+inline void BattleResultReq::set_party_dungeon_id(uint64_t value) {
+  _internal_set_party_dungeon_id(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.BattleResultReq.party_dungeon_id)
+}
+
+// .PB.BattleInternal.PveResult pve_result = 9;
+inline void BattleResultReq::clear_pve_result() {
+  _impl_.pve_result_ = 0;
+}
+inline ::PB::BattleInternal::PveResult BattleResultReq::_internal_pve_result() const {
+  return static_cast< ::PB::BattleInternal::PveResult >(_impl_.pve_result_);
+}
+inline ::PB::BattleInternal::PveResult BattleResultReq::pve_result() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.BattleResultReq.pve_result)
+  return _internal_pve_result();
+}
+inline void BattleResultReq::_internal_set_pve_result(::PB::BattleInternal::PveResult value) {
+  
+  _impl_.pve_result_ = value;
+}
+inline void BattleResultReq::set_pve_result(::PB::BattleInternal::PveResult value) {
+  _internal_set_pve_result(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.BattleResultReq.pve_result)
+}
+
 // -------------------------------------------------------------------
 
 // BattleRejoinReq
@@ -2080,6 +2341,8 @@ template <> struct is_proto_enum< ::PB::BattleInternal::BattleRejoinReq_MsgId> :
 template <> struct is_proto_enum< ::PB::BattleInternal::BattleRejoinResp_MsgId> : ::std::true_type {};
 template <> struct is_proto_enum< ::PB::BattleInternal::BattleCancelReq_MsgId> : ::std::true_type {};
 template <> struct is_proto_enum< ::PB::BattleInternal::BattleCancelResp_MsgId> : ::std::true_type {};
+template <> struct is_proto_enum< ::PB::BattleInternal::BattleMode> : ::std::true_type {};
+template <> struct is_proto_enum< ::PB::BattleInternal::PveResult> : ::std::true_type {};
 
 PROTOBUF_NAMESPACE_CLOSE
 

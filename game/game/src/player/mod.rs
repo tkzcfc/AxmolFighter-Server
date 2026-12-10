@@ -5,11 +5,13 @@ mod artifact_slot;
 mod battle;
 mod character;
 mod fashion_defaults;
+mod party;
 mod profession;
 mod progress;
 mod skill_upgrade;
 mod story;
 mod town;
+pub(crate) use town::town_appearance_from_character;
 
 use std::sync::{Arc, Mutex};
 
@@ -63,6 +65,23 @@ impl SessionDelegate for PlayerSessionDelegate {
             }
             MessageType::GameDuelInviteReq(req) => self.handle_duel_invite(req).await.into(),
             MessageType::GameDuelRespondReq(req) => self.handle_duel_respond(req).await.into(),
+            MessageType::GamePartyCreateReq(req) => self.handle_party_create(req).await.into(),
+            MessageType::GamePartyInviteReq(req) => self.handle_party_invite(req).await.into(),
+            MessageType::GamePartyRespondReq(req) => self.handle_party_respond(req).await.into(),
+            MessageType::GamePartyLeaveReq(req) => self.handle_party_leave(req).await.into(),
+            MessageType::GamePartyBrowseReq(req) => self.handle_party_browse(req).await.into(),
+            MessageType::GamePartyInspectReq(req) => self.handle_party_inspect(req).await.into(),
+            MessageType::GamePartyNearbyReq(req) => self.handle_party_nearby(req).await.into(),
+            MessageType::GamePartyJoinReq(req) => self.handle_party_join(req).await.into(),
+            MessageType::GamePartyJoinRespondReq(req) => {
+                self.handle_party_join_respond(req).await.into()
+            }
+            MessageType::GamePartyTransferCaptainReq(req) => {
+                self.handle_party_transfer(req).await.into()
+            }
+            MessageType::GamePartyEnterDungeonReq(req) => {
+                self.handle_party_enter_dungeon(req).await.into()
+            }
             MessageType::GameEnterSceneReq(req) => self.handle_enter_scene(req).await.into(),
             MessageType::GameLeaveSceneReq(req) => self.handle_leave_scene(req).await.into(),
             MessageType::GameFashionWearReq(req) => self.handle_fashion_wear(req).await.into(),
@@ -100,6 +119,11 @@ impl SessionDelegate for PlayerSessionDelegate {
 
     async fn on_stop(&self) {
         debug!("session {} stopped", self.session_id);
+        if let Some(account_id) = self.account_id()
+            && self.shared.session_for_player(account_id) == Some(self.session_id)
+        {
+            self.shared.remove_party_member_for_session(self.session_id);
+        }
         self.shared.clear_session_runtime_state(self.session_id);
         if let Some(account_id) = self.account_id() {
             info!(

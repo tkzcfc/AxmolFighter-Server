@@ -8,6 +8,7 @@
 
 void runBattleConfigLoaderTests();
 void runBattleRoomTests();
+void runPartyDungeonTests();
 void runNetDuelTests();
 void runBattleResultQueueTests();
 void runLateInputTests();
@@ -26,6 +27,7 @@ int main(int argc, char* argv[])
 
     runBattleConfigLoaderTests();
     runBattleRoomTests();
+    runPartyDungeonTests();
     runNetDuelTests();
     runBattleResultQueueTests();
     runLateInputTests();

@@ -27,6 +27,9 @@ CreateRoomResult BattleRoomManager::createRoom(IBattleSender& sender, const Batt
         return CreateRoomResult::DuplicateBattle;
     }
 
+    if (!validateBattleModeAndCopy(config))
+        return CreateRoomResult::Rejected;
+
     if (m_rooms.size() >= m_maxRooms)
     {
         spdlog::warn("Max battle count reached: {}/{}", m_rooms.size(), m_maxRooms);

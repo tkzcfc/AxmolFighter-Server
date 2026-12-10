@@ -8,6 +8,7 @@
 #include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/tables/LoadoutTables.h"
+#include "mugen/conf/tables/MapTables.h"
 #include "mugen/sim/skill/LoadoutRules.h"
 
 #include <cstdint>
@@ -99,7 +100,7 @@ inline battle::BattleRoomConfig makeDuelConfig(std::uint32_t battleId)
     config.battleId   = battleId;
     config.roomId     = 30002;
     config.randomSeed = 42;
-    config.pvp        = true;
+    config.mode       = battle::BattleMode::Duel;
 
     battle::PlayerSlot challenger;
     challenger.sessionId = 1001;
@@ -124,6 +125,30 @@ inline battle::BattleRoomConfig makeDuelConfig(std::uint32_t battleId)
     for (auto& player : config.players)
         setDefaultLoadout(player);
 
+    return config;
+}
+
+inline battle::BattleRoomConfig makePartyDungeonConfig(std::uint32_t battleId, std::size_t playerCount = 2)
+{
+    auto config = makeDuelConfig(battleId);
+    config.mode = battle::BattleMode::PartyDungeon;
+    config.copyId = 101;
+    config.partyDungeonId = 9000000001ULL;
+    config.roomId = mugen::conf::Config::instance().get<mugen::conf::StageConfig>(
+        mugen::conf::Config::instance().get<mugen::conf::CopyConfig>(config.copyId).stageId).roomId;
+    config.players.resize(playerCount);
+    for (std::size_t i = 0; i < playerCount; ++i)
+    {
+        auto& player = config.players[i];
+        player.sessionId = 1001u + static_cast<std::uint32_t>(i);
+        player.playerId = 11 + static_cast<std::int64_t>(i) * 11;
+        player.name = "Party" + std::to_string(i);
+        player.classId = i % 3 == 0 ? 1 : (i % 3 == 1 ? 2 : 4);
+        player.slot = static_cast<std::int32_t>(i);
+        player.camp = static_cast<std::int32_t>(i == 0 ? mugen::EntityCamp::Our : mugen::EntityCamp::OurFriend);
+        player.level = 1;
+        battle_test::setDefaultLoadout(player);
+    }
     return config;
 }
 

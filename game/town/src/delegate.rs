@@ -120,6 +120,12 @@ impl BackendDelegate for TownDelegate {
                 self.shared.enter_scene(game_instance_id, req).into()
             }
             MessageType::TownInternalTownLeaveSceneReq(req) => self.shared.leave_scene(req).into(),
+            MessageType::TownInternalTownSameScenePlayersReq(req) => {
+                self.shared.same_scene_players(game_instance_id, req).into()
+            }
+            MessageType::TownInternalTownScenePlayersReq(req) => {
+                self.shared.scene_players(game_instance_id, req).into()
+            }
             other => {
                 warn!("unhandled town server request source={}", source);
                 drop(other);
@@ -186,7 +192,7 @@ mod tests {
             BackendSession::new(SERVICE_ID_TOWN, 7),
             7,
             SyncConfig::default(),
-            Arc::new(TownTables::from_ids([TownMapId(1001)]).unwrap()),
+            Arc::new(TownTables::from_ids([TownMapId(1001), TownMapId(1002)]).unwrap()),
         )
     }
 
@@ -257,5 +263,95 @@ mod tests {
         assert_eq!(resp.code, 0);
         assert_eq!(resp.players.len(), 1);
         assert_eq!(resp.players[0].player_id, 100);
+    }
+
+    #[tokio::test]
+    async fn same_scene_query_only_returns_live_members_of_requester_scene() {
+        let delegate = test_delegate();
+        for (session_id, player_id, map_id) in [(10, 100, 1001), (11, 101, 1001), (12, 102, 1002)] {
+            let (source, mut request) = enter_request(1, session_id, player_id, 1);
+            if let MessageType::TownInternalTownEnterSceneReq(ref mut enter) = request {
+                enter.map_id = map_id;
+            }
+            delegate.on_server_request(source, request).await.unwrap();
+        }
+
+        let response = delegate
+            .on_server_request(
+                ServerSource::new(SERVICE_ID_GAME, 1),
+                protocol::town_internal::TownSameScenePlayersReq {
+                    session_id: 10,
+                    player_id: 100,
+                    target_player_ids: vec![101, 102, 999],
+                }
+                .into(),
+            )
+            .await
+            .unwrap();
+        let MessageType::TownInternalTownSameScenePlayersResp(response) = response else {
+            panic!("expected same-scene query response");
+        };
+        assert_eq!(response.code, 0);
+        assert_eq!(response.same_scene_player_ids, vec![101]);
+    }
+
+    #[tokio::test]
+    async fn scene_snapshot_preserves_entry_high_water_across_leave_and_reports_acceptance() {
+        let delegate = test_delegate();
+        let (source, request) = enter_request(1, 40, 400, 5);
+        assert!(
+            matches!(delegate.on_server_request(source, request).await.unwrap(),
+            MessageType::TownInternalTownEnterSceneResp(resp) if resp.code == 0 && resp.enter_id == 5)
+        );
+        let source = ServerSource::new(SERVICE_ID_GAME, 1);
+        let query = || {
+            protocol::town_internal::TownScenePlayersReq {
+                session_id: 40,
+                player_id: 400,
+            }
+            .into()
+        };
+        let snapshot = delegate.on_server_request(source, query()).await.unwrap();
+        assert!(
+            matches!(snapshot, MessageType::TownInternalTownScenePlayersResp(resp)
+            if resp.code == 0 && resp.enter_ids == vec![5] && resp.accepted_enter_ids == vec![5])
+        );
+
+        delegate
+            .on_server_request(
+                source,
+                TownLeaveSceneReq {
+                    session_id: 40,
+                    player_id: 400,
+                }
+                .into(),
+            )
+            .await
+            .unwrap();
+        let absent = delegate.on_server_request(source, query()).await.unwrap();
+        assert!(
+            matches!(absent, MessageType::TownInternalTownScenePlayersResp(resp)
+            if resp.code == 0 && resp.scene.is_none() && resp.enter_ids == vec![5]
+                && resp.accepted_enter_ids == vec![0])
+        );
+
+        let (source, stale) = enter_request(1, 40, 400, 5);
+        assert!(
+            matches!(delegate.on_server_request(source, stale).await.unwrap(),
+            MessageType::TownInternalTownEnterSceneResp(resp) if resp.code == 409)
+        );
+        let (source, fresh) = enter_request(1, 40, 400, 6);
+        assert!(
+            matches!(delegate.on_server_request(source, fresh).await.unwrap(),
+            MessageType::TownInternalTownEnterSceneResp(resp) if resp.code == 0 && resp.enter_id == 6)
+        );
+        let snapshot = delegate
+            .on_server_request(ServerSource::new(SERVICE_ID_GAME, 1), query())
+            .await
+            .unwrap();
+        assert!(
+            matches!(snapshot, MessageType::TownInternalTownScenePlayersResp(resp)
+            if resp.enter_ids == vec![6] && resp.accepted_enter_ids == vec![6])
+        );
     }
 }

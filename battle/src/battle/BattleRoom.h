@@ -34,6 +34,8 @@ public:
     void handleResync(std::uint32_t sessionId, const PB::Battle::BattleResyncReq& req);
     // 处理投降 / 主动离开；battle_id 不匹配时忽略。
     void handleLeave(std::uint32_t sessionId, const PB::Battle::BattleLeaveReq& req);
+    // 仅团灭等待且预算可用时，将复活请求排入下一权威帧，不直接修改世界。
+    void handleRevive(std::uint32_t sessionId, const PB::Battle::BattleReviveReq& req);
     // 会话上线 / 下线（断线标记与宽限计时）。下线后该槽位的输入被替换为空输入并松开所有按键，
     // 战斗继续运行，直到重连宽限耗尽才判负。
     void setSessionOnline(std::uint32_t sessionId, bool online);
@@ -70,7 +72,7 @@ private:
     BattleRoom(IBattleSender& sender, BattleRoomConfig config);
 
     void start();
-    void end(BattleEndReason reason, int32_t winnerCamp);
+    void end(BattleEndReason reason, int32_t winnerCamp, PveResult pveResult = PveResult::None);
     // 向每个已同步且在线的会话发送本 tick 的确认帧、新哈希与输入到达反馈。
     void broadcastFrames(const std::vector<ConfirmedFrame>& stepped,
                          const std::vector<std::pair<std::uint64_t, std::uint64_t>>& newHashes);
@@ -79,7 +81,9 @@ private:
     // 向会话下发当前世界快照（重同步与重连共用）。
     void sendWorldSnapshot(std::uint32_t sessionId);
     // 广播结束并上报 game 服。
-    void pushEnd(BattleEndReason reason, int32_t winnerCamp);
+    void pushEnd(BattleEndReason reason, int32_t winnerCamp, PveResult pveResult);
+    // PvE 终局只读取权威世界已完成的房间事实。
+    PveResult authoritativePveResult() const;
     // 找到除离场会话外的剩余阵营，作为判负的胜方。
     int32_t opponentCamp(std::uint32_t leavingSession) const;
 

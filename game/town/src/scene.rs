@@ -10,6 +10,7 @@ use protocol::town::{
 };
 use protocol::town_internal::{
     TownEnterSceneReq, TownEnterSceneResp, TownLeaveSceneReq, TownLeaveSceneResp,
+    TownSameScenePlayersReq, TownSameScenePlayersResp, TownScenePlayersReq, TownScenePlayersResp,
     TownUpdateAppearanceReq,
 };
 use protocol::types::{
@@ -692,6 +693,146 @@ impl SceneManager {
         }
     }
 
+    fn same_scene_players(
+        &self,
+        game_instance_id: u32,
+        req: TownSameScenePlayersReq,
+    ) -> TownSameScenePlayersResp {
+        let Some(session_player_id) = self.session_players.get(&req.session_id).copied() else {
+            return TownSameScenePlayersResp {
+                code: 404,
+                message: "requester is not in town".to_string(),
+                same_scene_player_ids: vec![],
+            };
+        };
+        if session_player_id != req.player_id {
+            return TownSameScenePlayersResp {
+                code: 403,
+                message: "session player mismatch".to_string(),
+                same_scene_player_ids: vec![],
+            };
+        }
+        let Some(player) = self
+            .player_scenes
+            .get(&req.player_id)
+            .and_then(|scene_id| self.scenes.get(scene_id))
+            .and_then(|scene| scene.players.get(&req.player_id))
+        else {
+            return TownSameScenePlayersResp {
+                code: 404,
+                message: "requester is not in town".to_string(),
+                same_scene_player_ids: vec![],
+            };
+        };
+        if player.game_instance_id != game_instance_id {
+            return TownSameScenePlayersResp {
+                code: 403,
+                message: "requester game instance mismatch".to_string(),
+                same_scene_player_ids: vec![],
+            };
+        }
+        let Some(scene_id) = self.player_scenes.get(&req.player_id).copied() else {
+            return TownSameScenePlayersResp {
+                code: 404,
+                message: "requester is not in town".to_string(),
+                same_scene_player_ids: vec![],
+            };
+        };
+
+        TownSameScenePlayersResp {
+            code: 0,
+            message: String::new(),
+            same_scene_player_ids: req
+                .target_player_ids
+                .into_iter()
+                .filter(|player_id| self.player_scenes.get(player_id).copied() == Some(scene_id))
+                .collect(),
+        }
+    }
+
+    fn scene_players(
+        &self,
+        game_instance_id: u32,
+        req: TownScenePlayersReq,
+    ) -> TownScenePlayersResp {
+        let Some(player_id) = self.session_players.get(&req.session_id).copied() else {
+            let attempt = self.session_enter_attempts.get(&req.session_id);
+            if attempt.is_some_and(|attempt| attempt.game_instance_id != game_instance_id) {
+                return TownScenePlayersResp {
+                    code: 403,
+                    message: "session game instance mismatch".into(),
+                    ..Default::default()
+                };
+            }
+            return TownScenePlayersResp {
+                code: 0,
+                message: String::new(),
+                player_ids: vec![req.player_id],
+                scene: None,
+                players: vec![],
+                enter_ids: vec![attempt.map_or(0, |attempt| attempt.enter_id)],
+                accepted_enter_ids: vec![0],
+            };
+        };
+        if player_id != req.player_id {
+            return TownScenePlayersResp {
+                code: 403,
+                message: "session player mismatch".into(),
+                player_ids: vec![],
+                scene: None,
+                players: vec![],
+                enter_ids: vec![],
+                accepted_enter_ids: vec![],
+            };
+        }
+        let Some(scene_id) = self.player_scenes.get(&player_id).copied() else {
+            return TownScenePlayersResp {
+                code: 404,
+                message: "requester is not in town".into(),
+                player_ids: vec![],
+                scene: None,
+                players: vec![],
+                enter_ids: vec![],
+                accepted_enter_ids: vec![],
+            };
+        };
+        let scene = &self.scenes[&scene_id];
+        if scene.players[&player_id].game_instance_id != game_instance_id {
+            return TownScenePlayersResp {
+                code: 403,
+                message: "requester game instance mismatch".into(),
+                player_ids: vec![],
+                scene: None,
+                players: vec![],
+                enter_ids: vec![],
+                accepted_enter_ids: vec![],
+            };
+        }
+        let mut player_ids: Vec<_> = scene.players.keys().copied().collect();
+        player_ids.sort_unstable();
+        let players: Vec<_> = player_ids
+            .iter()
+            .map(|id| scene.players[id].to_info(*id))
+            .collect();
+        let enter_ids: Vec<_> = player_ids
+            .iter()
+            .map(|id| self.session_enter_attempts[&scene.players[id].session_id].enter_id)
+            .collect();
+        let accepted_enter_ids = player_ids
+            .iter()
+            .map(|id| scene.players[id].enter_id)
+            .collect();
+        TownScenePlayersResp {
+            code: 0,
+            message: String::new(),
+            player_ids,
+            scene: Some(scene.info.clone()),
+            players,
+            enter_ids,
+            accepted_enter_ids,
+        }
+    }
+
     fn leave_session(&mut self, session_id: u32) -> PushBatch {
         self.session_enter_attempts.remove(&session_id);
         let mut pushes = PushBatch::default();
@@ -1093,6 +1234,28 @@ impl TownShared {
         self.send_pushes(result.pushes);
         drop(manager);
         result.response
+    }
+
+    pub(crate) fn same_scene_players(
+        &self,
+        game_instance_id: u32,
+        req: TownSameScenePlayersReq,
+    ) -> TownSameScenePlayersResp {
+        self.manager
+            .lock()
+            .unwrap()
+            .same_scene_players(game_instance_id, req)
+    }
+
+    pub(crate) fn scene_players(
+        &self,
+        game_instance_id: u32,
+        req: TownScenePlayersReq,
+    ) -> TownScenePlayersResp {
+        self.manager
+            .lock()
+            .unwrap()
+            .scene_players(game_instance_id, req)
     }
 
     pub(crate) fn leave_session(&self, session_id: u32) {

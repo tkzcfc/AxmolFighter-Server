@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -18,12 +18,18 @@ use backend_framework::service_id::{SERVICE_ID_BATTLE, SERVICE_ID_TOWN};
 use backend_framework::session::BackendSession;
 use backend_framework::session_delegate::SessionDelegate;
 
-use crate::player::{argon2_semaphore, generate_dummy_password_hash, PlayerSessionDelegate};
+use crate::player::{PlayerSessionDelegate, argon2_semaphore, generate_dummy_password_hash};
 use crate::tables::GameTables;
 
 // 数据访问和业务辅助函数（battle id 序列、DB 查询、max_character_count 等）
 mod data;
 pub(crate) use data::{CharacterProgress, backfill_character_professions};
+mod party;
+pub(crate) use party::{
+    PARTY_MEMBER_LIMIT, PartyDungeonMemberReturn, PartyDungeonRecord, PartyError, PartyMember,
+    PartyPresence, PartyRemoval, PartySnapshot, PendingPartyInvite, PendingPartyJoin,
+    validate_name,
+};
 
 #[derive(Clone, Copy)]
 pub(crate) struct BattleSessionState {
@@ -102,14 +108,27 @@ pub struct GameShared {
     town_sessions: Mutex<HashMap<u32, u32>>,
     town_instance_sessions: Mutex<HashMap<u32, HashSet<u32>>>,
     pending_duels: Mutex<HashMap<u32, PendingDuel>>,
+    party_authority: Mutex<party::PartyAuthority>,
+    party_dungeons: Mutex<HashMap<u32, PartyDungeonRecord>>,
+    party_recovery_tasks: Mutex<HashSet<u32>>,
     selected_characters: Mutex<HashMap<u32, protocol::types::CharacterInfo>>,
     pub dummy_password_hash: String,
     pub argon2_limiter: Semaphore,
     self_weak: OnceLock<Weak<Self>>,
     random_seed_counter: AtomicU64,
+    party_dungeon_counter: AtomicU64,
 }
 
 impl GameShared {
+    pub(crate) fn next_party_dungeon_id(&self) -> u64 {
+        loop {
+            let id = self.party_dungeon_counter.fetch_add(1, Ordering::Relaxed);
+            if id != 0 {
+                return id;
+            }
+        }
+    }
+
     pub fn new(pool: PgPool, tables: Arc<GameTables>, session: Arc<BackendSession>) -> Arc<Self> {
         let seed_init = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -129,11 +148,15 @@ impl GameShared {
                 town_sessions: Mutex::new(HashMap::new()),
                 town_instance_sessions: Mutex::new(HashMap::new()),
                 pending_duels: Mutex::new(HashMap::new()),
+                party_authority: Mutex::new(party::PartyAuthority::default()),
+                party_dungeons: Mutex::new(HashMap::new()),
+                party_recovery_tasks: Mutex::new(HashSet::new()),
                 selected_characters: Mutex::new(HashMap::new()),
                 dummy_password_hash: generate_dummy_password_hash(),
                 argon2_limiter: argon2_semaphore(),
                 self_weak: OnceLock::new(),
                 random_seed_counter: AtomicU64::new(seed_init.max(1)),
+                party_dungeon_counter: AtomicU64::new(seed_init.rotate_left(17).max(1)),
             };
             s.self_weak.set(weak.clone()).ok();
             s
@@ -221,7 +244,10 @@ impl GameShared {
     // ── 玩家进行中的战斗（跨 session，用于断线重连） ─────────
 
     pub(crate) fn bind_player_battle(&self, player_id: i64, battle: ActivePlayerBattle) {
-        self.player_battles.lock().unwrap().insert(player_id, battle);
+        self.player_battles
+            .lock()
+            .unwrap()
+            .insert(player_id, battle);
     }
 
     pub(crate) fn active_battle_for_player(&self, player_id: i64) -> Option<ActivePlayerBattle> {
@@ -251,7 +277,10 @@ impl GameShared {
     }
 
     pub(crate) fn register_battle(&self, battle_id: u32, record: BattleRecord) {
-        self.active_battles.lock().unwrap().insert(battle_id, record);
+        self.active_battles
+            .lock()
+            .unwrap()
+            .insert(battle_id, record);
     }
 
     /// 撤销尚未真正开始的战斗（编排中途失败）：删除战斗记录与仍指向它的玩家记录。
@@ -279,7 +308,11 @@ impl GameShared {
     }
 
     pub(crate) fn session_for_player(&self, player_id: i64) -> Option<u32> {
-        self.account_sessions.lock().unwrap().get(&player_id).copied()
+        self.account_sessions
+            .lock()
+            .unwrap()
+            .get(&player_id)
+            .copied()
     }
 
     pub(crate) fn bind_town_session(&self, session_id: u32, town_instance_id: u32) {
@@ -314,11 +347,480 @@ impl GameShared {
     }
 
     pub(crate) fn session_in_battle(&self, session_id: u32) -> bool {
-        self.battle_sessions.lock().unwrap().contains_key(&session_id)
+        self.battle_sessions
+            .lock()
+            .unwrap()
+            .contains_key(&session_id)
     }
 
     pub(crate) fn session_in_town(&self, session_id: u32) -> bool {
         self.town_sessions.lock().unwrap().contains_key(&session_id)
+    }
+
+    pub(crate) fn create_party(
+        &self,
+        name: String,
+        leader: PartyMember,
+        presence: &PartyPresence,
+    ) -> Result<PartySnapshot, PartyError> {
+        self.with_party_presence(presence, |authority, sessions| {
+            let party = authority.create(name, leader)?;
+            self.notify_party_with_sessions(&party, sessions);
+            Ok(party)
+        })
+    }
+
+    pub(crate) fn invite_to_party(
+        &self,
+        from: PartyMember,
+        target_player_id: i64,
+        expected: &PartySnapshot,
+        presence: &PartyPresence,
+        now: Instant,
+    ) -> Result<PendingPartyInvite, PartyError> {
+        self.with_party_presence(presence, |authority, sessions| {
+            if authority.party_for(from.player_id).as_ref() != Some(expected) {
+                return Err(PartyError::PartyChanged);
+            }
+            if expected.leader_player_id != from.player_id {
+                return Err(PartyError::NotCaptain);
+            }
+            let invite = authority.invite(from.player_id, target_player_id, now)?;
+            let push = MessageType::GamePartyInvitePush(protocol::game::PartyInvitePush {
+                party_id: invite.party_id,
+                from_player_id: from.player_id,
+                from_name: from.name,
+                from_class_id: from.class_id,
+                invitation_id: invite.invitation_id,
+            });
+            self.send_msg(&push, 0, sessions[&target_player_id]);
+            Ok(invite)
+        })
+    }
+
+    pub(crate) fn party_invitation_for(
+        &self,
+        target_player_id: i64,
+        from_player_id: i64,
+        now: Instant,
+    ) -> Option<PendingPartyInvite> {
+        self.party_authority
+            .lock()
+            .unwrap()
+            .invitation_for(target_player_id, from_player_id, now)
+    }
+
+    pub(crate) fn respond_party_invitation(
+        &self,
+        session_id: u32,
+        invitation: PendingPartyInvite,
+        invitation_id: u64,
+        accept: bool,
+        member: PartyMember,
+        expected: &PartySnapshot,
+        presence: Option<&PartyPresence>,
+        now: Instant,
+    ) -> Result<Option<PartySnapshot>, PartyError> {
+        let commit = |authority: &mut party::PartyAuthority, sessions: &HashMap<i64, u32>| {
+            if sessions.get(&member.player_id).copied() != Some(session_id) {
+                return Err(PartyError::InactiveSession);
+            }
+            if invitation.invitation_id != invitation_id {
+                return Err(PartyError::PartyChanged);
+            }
+            if authority.party_for(invitation.from_player_id).as_ref() != Some(expected)
+                || authority.invitation_for(member.player_id, invitation.from_player_id, now)
+                    != Some(invitation)
+            {
+                return Err(PartyError::PartyChanged);
+            }
+            let actor_player_id = member.player_id;
+            let actor_name = member.name.clone();
+            let result = authority.respond(
+                member.player_id,
+                invitation.from_player_id,
+                invitation.party_id,
+                accept,
+                member,
+                now,
+            )?;
+            if let Some(party) = &result {
+                self.notify_party_with_sessions(party, sessions);
+            }
+            if let Some(recipient) = sessions.get(&invitation.from_player_id) {
+                self.send_msg(
+                    &MessageType::GamePartyActionResultPush(
+                        protocol::game::PartyActionResultPush {
+                            party_id: invitation.party_id,
+                            action_id: invitation.invitation_id,
+                            kind: protocol::game::PartyActionKind::PartyActionInvite as i32,
+                            actor_player_id,
+                            actor_name,
+                            accepted: accept,
+                        },
+                    ),
+                    0,
+                    *recipient,
+                );
+            }
+            Ok(result)
+        };
+        if let Some(presence) = presence {
+            self.with_party_presence(presence, commit)
+        } else {
+            let sessions = self.account_sessions.lock().unwrap();
+            let mut authority = self.party_authority.lock().unwrap();
+            commit(&mut authority, &sessions)
+        }
+    }
+
+    fn with_party_presence<T>(
+        &self,
+        presence: &PartyPresence,
+        commit: impl FnOnce(&mut party::PartyAuthority, &HashMap<i64, u32>) -> Result<T, PartyError>,
+    ) -> Result<T, PartyError> {
+        // Membership commits and their pushes finish before an offline event can invalidate these routes.
+        let sessions = self.account_sessions.lock().unwrap();
+        let towns = self.town_sessions.lock().unwrap();
+        for (player_id, session_id) in &presence.participants {
+            if sessions.get(player_id) != Some(session_id) {
+                return Err(PartyError::InactiveSession);
+            }
+            if towns.get(session_id) != Some(&presence.town_instance_id) {
+                return Err(PartyError::NotInTown);
+            }
+        }
+        let mut authority = self.party_authority.lock().unwrap();
+        commit(&mut authority, &sessions)
+    }
+
+    pub(crate) fn party_for_player(&self, player_id: i64) -> Option<PartySnapshot> {
+        self.party_authority.lock().unwrap().party_for(player_id)
+    }
+
+    pub(crate) fn remove_party_member(&self, player_id: i64) -> Option<PartyRemoval> {
+        let sessions = self.account_sessions.lock().unwrap();
+        self.remove_party_member_with_sessions(player_id, &sessions)
+    }
+
+    pub(crate) fn remove_party_member_for_session(&self, session_id: u32) -> Option<PartyRemoval> {
+        let sessions = self.account_sessions.lock().unwrap();
+        let player_id = sessions
+            .iter()
+            .find_map(|(id, sid)| (*sid == session_id).then_some(*id))?;
+        self.remove_party_member_with_sessions(player_id, &sessions)
+    }
+
+    fn remove_party_member_with_sessions(
+        &self,
+        player_id: i64,
+        sessions: &HashMap<i64, u32>,
+    ) -> Option<PartyRemoval> {
+        let mut authority = self.party_authority.lock().unwrap();
+        let removal = authority.remove_member(player_id)?;
+        for member_id in &removal.previous_member_ids {
+            let Some(session_id) = sessions.get(member_id).copied() else {
+                continue;
+            };
+            let message = if *member_id == removal.removed_player_id {
+                protocol::game::PartyStatePush {
+                    party_id: removal.party_id,
+                    members: vec![],
+                    leader_player_id: 0,
+                    name: String::new(),
+                    revision: removal.revision,
+                    in_dungeon: false,
+                }
+            } else if let Some(party) = &removal.remaining {
+                protocol::game::PartyStatePush {
+                    party_id: party.party_id,
+                    members: party.member_info(),
+                    leader_player_id: party.leader_player_id,
+                    name: party.name.clone(),
+                    revision: party.revision,
+                    in_dungeon: party.in_dungeon,
+                }
+            } else {
+                protocol::game::PartyStatePush {
+                    party_id: removal.party_id,
+                    members: vec![],
+                    leader_player_id: 0,
+                    name: String::new(),
+                    revision: removal.revision,
+                    in_dungeon: false,
+                }
+            };
+            self.send_msg(&MessageType::GamePartyStatePush(message), 0, session_id);
+        }
+        Some(removal)
+    }
+
+    fn notify_party_with_sessions(&self, party: &PartySnapshot, sessions: &HashMap<i64, u32>) {
+        let push = MessageType::GamePartyStatePush(protocol::game::PartyStatePush {
+            party_id: party.party_id,
+            members: party.member_info(),
+            leader_player_id: party.leader_player_id,
+            name: party.name.clone(),
+            revision: party.revision,
+            in_dungeon: party.in_dungeon,
+        });
+        for member in &party.members {
+            if let Some(session_id) = sessions.get(&member.player_id).copied() {
+                self.send_msg(&push, 0, session_id);
+            }
+        }
+    }
+
+    pub(crate) fn browse_parties(&self) -> Vec<PartySnapshot> {
+        self.party_authority.lock().unwrap().browse()
+    }
+
+    pub(crate) fn inspect_party(&self, party_id: u64) -> Option<PartySnapshot> {
+        self.party_authority.lock().unwrap().inspect(party_id)
+    }
+
+    pub(crate) fn party_for_member(&self, player_id: i64) -> Option<PartySnapshot> {
+        self.party_authority.lock().unwrap().party_for(player_id)
+    }
+
+    pub(crate) fn invite_to_party_complete(
+        &self,
+        from: PartyMember,
+        target_player_id: i64,
+        expected: &PartySnapshot,
+        presence: &PartyPresence,
+        now: Instant,
+    ) -> Result<PendingPartyInvite, PartyError> {
+        self.invite_to_party(from, target_player_id, expected, presence, now)
+    }
+
+    pub(crate) fn set_party_dungeon(
+        &self,
+        party_id: u64,
+        captain_player_id: i64,
+        in_dungeon: bool,
+    ) -> Result<PartySnapshot, PartyError> {
+        let sessions = self.account_sessions.lock().unwrap();
+        let mut authority = self.party_authority.lock().unwrap();
+        let party = authority.set_in_dungeon(party_id, captain_player_id, in_dungeon)?;
+        self.notify_party_with_sessions(&party, &sessions);
+        Ok(party)
+    }
+
+    pub(crate) fn reserve_party_dungeon(
+        &self,
+        expected: &PartySnapshot,
+        presence: &PartyPresence,
+    ) -> Result<PartySnapshot, PartyError> {
+        self.with_party_presence(presence, |authority, _| {
+            if authority.party_for(expected.leader_player_id).as_ref() != Some(expected) {
+                return Err(PartyError::PartyChanged);
+            }
+            authority.set_in_dungeon(expected.party_id, expected.leader_player_id, true)
+        })
+    }
+
+    pub(crate) async fn town_scene_players(
+        &self,
+        session_id: u32,
+        player_id: i64,
+    ) -> Result<protocol::town_internal::TownScenePlayersResp, RpcError> {
+        let town_instance = self
+            .town_instance_for_session(session_id)
+            .ok_or_else(|| RpcError::Send("player is not in town".to_string()))?;
+        let response = self
+            .request_server(
+                ServerSource::new(SERVICE_ID_TOWN, town_instance as i32),
+                MessageType::TownInternalTownScenePlayersReq(
+                    protocol::town_internal::TownScenePlayersReq {
+                        session_id,
+                        player_id,
+                    },
+                ),
+            )
+            .await?;
+        match response {
+            MessageType::TownInternalTownScenePlayersResp(resp) if resp.code == 0 => Ok(resp),
+            MessageType::TownInternalTownScenePlayersResp(resp) => {
+                Err(RpcError::Send(resp.message))
+            }
+            _ => Err(RpcError::Send(
+                "invalid town scene-player response".to_string(),
+            )),
+        }
+    }
+
+    pub(crate) fn register_party_dungeon(
+        &self,
+        record: PartyDungeonRecord,
+    ) -> Result<(), PartyError> {
+        for member in &record.members {
+            let attempt = member
+                .enter_id
+                .checked_add(1)
+                .ok_or(PartyError::IdExhausted)?;
+            if member.enter_id == 0 || member.return_enter_id != attempt {
+                return Err(PartyError::InvalidMember);
+            }
+        }
+        let battle_id = record.battle_id;
+        self.party_dungeons
+            .lock()
+            .unwrap()
+            .insert(battle_id, record);
+        Ok(())
+    }
+
+    pub(crate) fn publish_party_dungeon_start(
+        &self,
+        expected: &PartySnapshot,
+        record: &PartyDungeonRecord,
+    ) -> bool {
+        let sessions = self.account_sessions.lock().unwrap();
+        let authority = self.party_authority.lock().unwrap();
+        let active = self.active_battles.lock().unwrap();
+        if authority.inspect(expected.party_id).as_ref() != Some(expected)
+            || !active.contains_key(&record.battle_id)
+            || record
+                .members
+                .iter()
+                .any(|member| sessions.get(&member.player_id) != Some(&member.session_id))
+        {
+            return false;
+        }
+        let roster = expected.member_info();
+        let push = MessageType::GamePartyDungeonStartPush(protocol::game::PartyDungeonStartPush {
+            battle_id: record.battle_id,
+            room_id: record.room_id,
+            copy_id: record.copy_id,
+            party_dungeon_id: record.party_dungeon_id,
+            class_ids: roster.iter().map(|member| member.class_id).collect(),
+            roster,
+        });
+        // Enqueue the complete batch before an offline event can alter its recipients.
+        for member in &record.members {
+            self.send_msg(&push, 0, member.session_id);
+        }
+        true
+    }
+
+    fn take_party_dungeon(&self, battle_id: u32) -> Option<PartyDungeonRecord> {
+        self.party_dungeons.lock().unwrap().remove(&battle_id)
+    }
+
+    pub(crate) fn clear_party_dungeon(&self, battle_id: u32) {
+        self.party_dungeons.lock().unwrap().remove(&battle_id);
+    }
+
+    pub(crate) fn party_dungeon(&self, battle_id: u32) -> Option<PartyDungeonRecord> {
+        self.party_dungeons.lock().unwrap().get(&battle_id).cloned()
+    }
+
+    pub(crate) fn request_party_join(
+        &self,
+        party_id: u64,
+        requester_player_id: i64,
+        presence: &PartyPresence,
+        now: Instant,
+    ) -> Result<PendingPartyJoin, PartyError> {
+        self.with_party_presence(presence, |authority, sessions| {
+            let request = authority.request_join(party_id, requester_player_id, now)?;
+            if !sessions.contains_key(&requester_player_id) {
+                return Err(PartyError::InactiveSession);
+            }
+            Ok(request)
+        })
+    }
+
+    pub(crate) fn party_join_request_for(
+        &self,
+        party_id: u64,
+        requester_player_id: i64,
+        now: Instant,
+    ) -> Option<PendingPartyJoin> {
+        self.party_authority
+            .lock()
+            .unwrap()
+            .join_request_for(party_id, requester_player_id, now)
+    }
+
+    pub(crate) fn respond_party_join(
+        &self,
+        captain_session_id: u32,
+        request: PendingPartyJoin,
+        captain_player_id: i64,
+        accept: bool,
+        member: PartyMember,
+        presence: Option<&PartyPresence>,
+        now: Instant,
+    ) -> Result<Option<PartySnapshot>, PartyError> {
+        let commit = |authority: &mut party::PartyAuthority, sessions: &HashMap<i64, u32>| {
+            if sessions.get(&captain_player_id) != Some(&captain_session_id) {
+                return Err(PartyError::InactiveSession);
+            }
+            let actor = authority
+                .party_for(captain_player_id)
+                .and_then(|party| {
+                    party
+                        .members
+                        .into_iter()
+                        .find(|member| member.player_id == captain_player_id)
+                })
+                .ok_or(PartyError::NotCaptain)?;
+            let party =
+                authority.respond_join_request(request, captain_player_id, accept, member, now)?;
+            if let Some(party) = &party {
+                self.notify_party_with_sessions(party, sessions);
+            }
+            if let Some(recipient) = sessions.get(&request.requester_player_id) {
+                self.send_msg(
+                    &MessageType::GamePartyActionResultPush(
+                        protocol::game::PartyActionResultPush {
+                            party_id: request.party_id,
+                            action_id: request.request_id,
+                            kind: protocol::game::PartyActionKind::PartyActionJoinRequest as i32,
+                            actor_player_id: captain_player_id,
+                            actor_name: actor.name,
+                            accepted: accept,
+                        },
+                    ),
+                    0,
+                    *recipient,
+                );
+            }
+            Ok(party)
+        };
+        if let Some(presence) = presence {
+            self.with_party_presence(presence, commit)
+        } else {
+            let sessions = self.account_sessions.lock().unwrap();
+            let mut authority = self.party_authority.lock().unwrap();
+            commit(&mut authority, &sessions)
+        }
+    }
+
+    pub(crate) fn transfer_party_captain(
+        &self,
+        session_id: u32,
+        expected: &PartySnapshot,
+        captain_player_id: i64,
+        target_player_id: i64,
+        presence: &PartyPresence,
+    ) -> Result<PartySnapshot, PartyError> {
+        self.with_party_presence(presence, |authority, sessions| {
+            if sessions.get(&captain_player_id) != Some(&session_id)
+                || authority.party_for(captain_player_id).as_ref() != Some(expected)
+            {
+                return Err(PartyError::PartyChanged);
+            }
+            let party = authority.transfer_captain(
+                expected.party_id,
+                captain_player_id,
+                target_player_id,
+            )?;
+            self.notify_party_with_sessions(&party, sessions);
+            Ok(party)
+        })
     }
 
     // ── 待定决斗 ───────────────────────────────────────────
@@ -342,7 +844,11 @@ impl GameShared {
     /// 移除并返回所有已过期的邀请，由调用方通知挑战者。
     pub(crate) fn take_expired_duels(&self, now: Instant) -> Vec<PendingDuel> {
         let mut duels = self.pending_duels.lock().unwrap();
-        let expired: Vec<PendingDuel> = duels.values().filter(|p| p.is_expired(now)).copied().collect();
+        let expired: Vec<PendingDuel> = duels
+            .values()
+            .filter(|p| p.is_expired(now))
+            .copied()
+            .collect();
         for p in &expired {
             duels.remove(&p.challenger_session);
         }
@@ -394,6 +900,10 @@ impl GameShared {
 
     /// 代指定 session 离开城镇场景（用于决斗等需要同时移动双方的流程）。
     pub(crate) async fn leave_town_for_session(&self, session_id: u32) -> bool {
+        self.leave_town_session(session_id, true).await
+    }
+
+    async fn leave_town_session(&self, session_id: u32, remove_party: bool) -> bool {
         use protocol::town_internal::TownLeaveSceneReq;
 
         let Some(town_instance_id) = self.town_instance_for_session(session_id) else {
@@ -421,7 +931,14 @@ impl GameShared {
             )
             .await
         {
-            Ok(MessageType::TownInternalTownLeaveSceneResp(resp)) => resp.code == 0,
+            Ok(MessageType::TownInternalTownLeaveSceneResp(resp)) if resp.code == 0 => {
+                self.clear_town_session(session_id);
+                if remove_party {
+                    self.remove_party_member_for_session(session_id);
+                }
+                true
+            }
+            Ok(MessageType::TownInternalTownLeaveSceneResp(_)) => false,
             Ok(_) => {
                 warn!("unexpected town leave scene response type");
                 false
@@ -433,8 +950,46 @@ impl GameShared {
         }
     }
 
-    /// 会话断开 / 被踢时清理。注意不清 `player_battles`：战斗在 battle 服继续，玩家可重连。
+    pub(crate) async fn leave_town_for_party_dungeon(&self, session_id: u32) -> bool {
+        if !self.leave_town_session(session_id, false).await {
+            return false;
+        }
+        match self
+            .request_gateway(MessageType::GatewayInternalUnbindServiceReq(
+                protocol::gateway_internal::UnbindServiceReq {
+                    session_id,
+                    service_id: SERVICE_ID_TOWN,
+                },
+            ))
+            .await
+        {
+            Ok(MessageType::GatewayInternalUnbindServiceResp(resp)) if resp.code == 0 => {
+                self.clear_town_session(session_id);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn clear_party_player_battle_for_session(&self, session_id: u32) {
+        let records = self.party_dungeons.lock().unwrap();
+        let mut battles = self.player_battles.lock().unwrap();
+        for record in records.values() {
+            for member in &record.members {
+                if member.session_id == session_id
+                    && battles
+                        .get(&member.player_id)
+                        .is_some_and(|battle| battle.battle_id == record.battle_id)
+                {
+                    battles.remove(&member.player_id);
+                }
+            }
+        }
+    }
+
+    /// Party dungeon disconnect is a departure; only Duel keeps a rejoin index.
     pub(crate) fn clear_session_runtime_state(&self, session_id: u32) {
+        self.clear_party_player_battle_for_session(session_id);
         self.clear_battle_session(session_id);
         self.clear_town_session(session_id);
         self.remove_pending_duels_for_session(session_id);
@@ -443,11 +998,22 @@ impl GameShared {
 
     // gateway 重连会换掉会话路由，战斗及玩家归属仍用于接收迟到结果和重新登录。
     fn clear_gateway_session_state(&self) {
+        let sessions: Vec<_> = self
+            .account_sessions
+            .lock()
+            .unwrap()
+            .values()
+            .copied()
+            .collect();
+        for session_id in sessions {
+            self.clear_party_player_battle_for_session(session_id);
+        }
         self.account_sessions.lock().unwrap().clear();
         self.battle_sessions.lock().unwrap().clear();
         self.battle_instance_sessions.lock().unwrap().clear();
         self.session_transitions.lock().unwrap().clear();
         self.pending_duels.lock().unwrap().clear();
+        self.party_authority.lock().unwrap().clear();
         self.selected_characters.lock().unwrap().clear();
         self.town_sessions.lock().unwrap().clear();
         self.town_instance_sessions.lock().unwrap().clear();
@@ -457,6 +1023,8 @@ impl GameShared {
         self.clear_gateway_session_state();
         self.player_battles.lock().unwrap().clear();
         self.active_battles.lock().unwrap().clear();
+        self.party_dungeons.lock().unwrap().clear();
+        self.party_recovery_tasks.lock().unwrap().clear();
     }
 
     fn is_session_logged_in(&self, session_id: u32) -> bool {
@@ -468,7 +1036,11 @@ impl GameShared {
     }
 
     /// 校验战斗结果来源：必须是 game 服创建的战斗，来自创建它的 battle 实例，且参战玩家一致。
-    fn accept_battle_result(&self, source: ServerSource, req: &BattleResultReq) -> Result<(), String> {
+    fn accept_battle_result(
+        &self,
+        source: ServerSource,
+        req: &BattleResultReq,
+    ) -> Result<(), String> {
         let battles = self.active_battles.lock().unwrap();
         let Some(record) = battles.get(&req.battle_id) else {
             return Err(format!("unknown battle_id={}", req.battle_id));
@@ -489,6 +1061,41 @@ impl GameShared {
                 req.battle_id, expected, reported
             ));
         }
+        let party_dungeon = self
+            .party_dungeons
+            .lock()
+            .unwrap()
+            .get(&req.battle_id)
+            .cloned();
+        match (req.mode, party_dungeon) {
+            (mode, Some(party_dungeon))
+                if mode == protocol::battle_internal::BattleMode::PartyDungeon as i32
+                    && req.copy_id == party_dungeon.copy_id
+                    && req.party_dungeon_id == party_dungeon.party_dungeon_id
+                    && matches!(
+                        req.pve_result,
+                        value if value == protocol::battle_internal::PveResult::Victory as i32
+                            || value == protocol::battle_internal::PveResult::Failure as i32
+                            || value == protocol::battle_internal::PveResult::Aborted as i32
+                    )
+                    && record.player_ids.iter().copied().collect::<HashSet<_>>()
+                        == party_dungeon
+                            .members
+                            .iter()
+                            .map(|member| member.player_id)
+                            .collect() => {}
+            (mode, None)
+                if mode == protocol::battle_internal::BattleMode::Duel as i32
+                    && req.copy_id == 0
+                    && req.party_dungeon_id == 0
+                    && req.pve_result == protocol::battle_internal::PveResult::None as i32 => {}
+            _ => {
+                return Err(format!(
+                    "battle result mode metadata mismatch battle_id={}",
+                    req.battle_id
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -497,7 +1104,17 @@ impl GameShared {
             warn!("rejected battle result: {}", reason);
             return;
         }
-        self.active_battles.lock().unwrap().remove(&req.battle_id);
+        // Claim the battle before any asynchronous work, including concurrent duplicate deliveries.
+        if self
+            .active_battles
+            .lock()
+            .unwrap()
+            .remove(&req.battle_id)
+            .is_none()
+        {
+            return;
+        }
+        let party_dungeon = self.party_dungeon(req.battle_id);
 
         let session_ids: Vec<u32> = {
             let battles = self.battle_sessions.lock().unwrap();
@@ -508,6 +1125,11 @@ impl GameShared {
                 .collect()
         };
 
+        if let Some(record) = party_dungeon {
+            self.schedule_party_recovery(record, session_ids);
+            return;
+        }
+
         // 玩家记录与 session 无关：断线中的玩家没有 session，也必须清掉，否则重新登录会误入已结束的战斗。
         self.clear_player_battles_of(req.battle_id);
 
@@ -516,7 +1138,7 @@ impl GameShared {
             req.battle_id, req.winner_camp, req.reason, req.end_frame
         );
 
-        for session_id in session_ids {
+        for &session_id in &session_ids {
             let unbind = MessageType::GatewayInternalUnbindServiceReq(UnbindServiceReq {
                 session_id,
                 service_id: SERVICE_ID_BATTLE,
@@ -530,38 +1152,414 @@ impl GameShared {
                     );
                 }
                 Ok(_) => {
-                    warn!("unexpected unbind battle service response session={}", session_id);
+                    warn!(
+                        "unexpected unbind battle service response session={}",
+                        session_id
+                    );
                 }
                 Err(err) => {
-                    warn!("unbind battle service failed session={}: {}", session_id, err);
+                    warn!(
+                        "unbind battle service failed session={}: {}",
+                        session_id, err
+                    );
                 }
             }
             self.clear_battle_session(session_id);
         }
     }
 
-    fn handle_battle_server_offline(&self, battle_instance_id: u32) {
+    fn schedule_party_recovery(&self, record: PartyDungeonRecord, session_ids: Vec<u32>) {
+        if !self
+            .party_recovery_tasks
+            .lock()
+            .unwrap()
+            .insert(record.battle_id)
+        {
+            return;
+        }
+        let shared = self.arc_self();
+        tokio::spawn(async move {
+            shared.run_party_recovery(record, session_ids).await;
+        });
+    }
+
+    pub(crate) fn party_recovery_pending(&self, battle_id: u32) -> bool {
+        self.party_recovery_tasks
+            .lock()
+            .unwrap()
+            .contains(&battle_id)
+    }
+
+    async fn run_party_recovery(&self, record: PartyDungeonRecord, session_ids: Vec<u32>) {
+        let connected: Vec<_> = record
+            .members
+            .iter()
+            .filter(|member| {
+                session_ids.contains(&member.session_id)
+                    && self.session_for_player(member.player_id) == Some(member.session_id)
+            })
+            .map(|member| member.session_id)
+            .collect();
+        let _guard = loop {
+            if let Some(guard) = self.try_begin_transition(&connected) {
+                break guard;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        };
+        // Entry rollback may have completed while this task waited for its guard.
+        if self.party_dungeon(record.battle_id).is_none() {
+            self.party_recovery_tasks
+                .lock()
+                .unwrap()
+                .remove(&record.battle_id);
+            return;
+        }
+        for member in &record.members {
+            if connected.contains(&member.session_id) {
+                self.unbind_party_battle(member, Duration::from_secs(10))
+                    .await;
+            } else {
+                self.clear_battle_session(member.session_id);
+            }
+        }
+        self.return_party_dungeon(record.clone(), &connected).await;
+        self.clear_player_battles_of(record.battle_id);
         self.active_battles
             .lock()
             .unwrap()
-            .retain(|_, b| b.battle_instance_id != battle_instance_id);
-        self.player_battles
+            .remove(&record.battle_id);
+        self.clear_party_dungeon(record.battle_id);
+        self.party_recovery_tasks
             .lock()
             .unwrap()
-            .retain(|_, b| b.battle_instance_id != battle_instance_id);
+            .remove(&record.battle_id);
+    }
+
+    // A failed or lost bind response is still an attempted route mutation. Keep
+    // the original session's intent until a matching unbind ACK or its disconnect.
+    pub(crate) async fn unbind_party_battle(
+        &self,
+        member: &PartyDungeonMemberReturn,
+        timeout: Duration,
+    ) {
+        while self.session_for_player(member.player_id) == Some(member.session_id) {
+            let result = self
+                .request_gateway_timeout(
+                    MessageType::GatewayInternalUnbindServiceReq(UnbindServiceReq {
+                        session_id: member.session_id,
+                        service_id: SERVICE_ID_BATTLE,
+                    }),
+                    timeout,
+                )
+                .await;
+            if matches!(result, Ok(MessageType::GatewayInternalUnbindServiceResp(resp))
+                if resp.code == 0 && resp.session_id == member.session_id && resp.service_id == SERVICE_ID_BATTLE)
+            {
+                break;
+            }
+            warn!(
+                "party battle unbind unconfirmed session={}",
+                member.session_id
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        self.clear_battle_session(member.session_id);
+    }
+
+    pub(crate) async fn return_party_dungeon(
+        &self,
+        record: PartyDungeonRecord,
+        battle_sessions: &[u32],
+    ) {
+        self.return_party_dungeon_timeout(record, battle_sessions, Duration::from_secs(10))
+            .await;
+    }
+
+    async fn return_party_dungeon_timeout(
+        &self,
+        mut record: PartyDungeonRecord,
+        battle_sessions: &[u32],
+        rpc_timeout: Duration,
+    ) {
+        let session_set: HashSet<_> = battle_sessions.iter().copied().collect();
+        let mut returned = Vec::new();
+        let mut pending: Vec<_> = record
+            .members
+            .iter()
+            .filter(|member| session_set.contains(&member.session_id))
+            .cloned()
+            .collect();
+        while !pending.is_empty() {
+            let mut retry = Vec::new();
+            for mut member in pending {
+                if self.session_for_player(member.player_id) != Some(member.session_id) {
+                    continue;
+                }
+                let Some(character) = self.character_for_session(member.session_id) else {
+                    continue;
+                };
+                // Town consumes IDs even when an enter is rejected. Query its
+                // high-water mark before every retry and adopt only the exact accepted entry.
+                let snapshot = match self
+                    .request_server_timeout(
+                        ServerSource::new(SERVICE_ID_TOWN, member.town_instance_id as i32),
+                        MessageType::TownInternalTownScenePlayersReq(
+                            protocol::town_internal::TownScenePlayersReq {
+                                session_id: member.session_id,
+                                player_id: member.player_id,
+                            },
+                        ),
+                        rpc_timeout,
+                    )
+                    .await
+                {
+                    Ok(MessageType::TownInternalTownScenePlayersResp(snapshot))
+                        if snapshot.code == 0
+                            && snapshot.player_ids.len() == snapshot.enter_ids.len()
+                            && snapshot.player_ids.len() == snapshot.accepted_enter_ids.len()
+                            && snapshot.player_ids.iter().any(|id| *id == member.player_id) =>
+                    {
+                        snapshot
+                    }
+                    _ => {
+                        retry.push(member);
+                        continue;
+                    }
+                };
+                let index = snapshot
+                    .player_ids
+                    .iter()
+                    .position(|id| *id == member.player_id)
+                    .unwrap();
+                let latest_attempt = snapshot.enter_ids[index];
+                let accepted_id = snapshot.accepted_enter_ids[index];
+                let accepted = if accepted_id == member.return_enter_id
+                    && latest_attempt == member.return_enter_id
+                    && snapshot.scene.as_ref() == Some(&member.scene)
+                {
+                    Some(protocol::town_internal::TownEnterSceneResp {
+                        code: 0,
+                        message: String::new(),
+                        town_instance_id: member.town_instance_id,
+                        scene: snapshot.scene.clone(),
+                        players: snapshot.players.clone(),
+                        enter_id: member.return_enter_id,
+                    })
+                } else {
+                    None
+                };
+                if accepted.is_none() && latest_attempt >= member.return_enter_id {
+                    let Some(next_id) = latest_attempt.checked_add(1) else {
+                        warn!(
+                            "town entry id exhausted for party return player={}",
+                            member.player_id
+                        );
+                        retry.push(member);
+                        continue;
+                    };
+                    member.return_enter_id = next_id;
+                    if let Some(stored) = self
+                        .party_dungeons
+                        .lock()
+                        .unwrap()
+                        .get_mut(&record.battle_id)
+                    {
+                        if let Some(stored_member) = stored.members.iter_mut().find(|stored| {
+                            stored.player_id == member.player_id
+                                && stored.session_id == member.session_id
+                        }) {
+                            stored_member.return_enter_id = next_id;
+                        }
+                    }
+                    if let Some(record_member) = record.members.iter_mut().find(|stored| {
+                        stored.player_id == member.player_id
+                            && stored.session_id == member.session_id
+                    }) {
+                        record_member.return_enter_id = next_id;
+                    }
+                }
+                let enter = MessageType::TownInternalTownEnterSceneReq(
+                    protocol::town_internal::TownEnterSceneReq {
+                        session_id: member.session_id,
+                        player_id: member.player_id,
+                        r#type: member.scene.r#type,
+                        map_id: member.scene.map_id,
+                        owner_uid: member.scene.owner_uid,
+                        movement: Some(member.movement.clone()),
+                        appearance: Some(crate::player::town_appearance_from_character(&character)),
+                        enter_id: member.return_enter_id,
+                    },
+                );
+                let town_response = if let Some(response) = accepted {
+                    response
+                } else {
+                    match self
+                        .request_server_timeout(
+                            ServerSource::new(SERVICE_ID_TOWN, member.town_instance_id as i32),
+                            enter,
+                            rpc_timeout,
+                        )
+                        .await
+                    {
+                        Ok(MessageType::TownInternalTownEnterSceneResp(response))
+                            if response.code == 0
+                                && response.enter_id == member.return_enter_id
+                                && response.town_instance_id == member.town_instance_id
+                                && response.scene.as_ref() == Some(&member.scene) =>
+                        {
+                            response
+                        }
+                        Ok(MessageType::TownInternalTownEnterSceneResp(response)) => {
+                            warn!(
+                                "party dungeon return enter failed player={} code={}",
+                                member.player_id, response.code
+                            );
+                            retry.push(member);
+                            continue;
+                        }
+                        Ok(_) => {
+                            warn!(
+                                "unexpected town response returning party dungeon player={}",
+                                member.player_id
+                            );
+                            retry.push(member);
+                            continue;
+                        }
+                        Err(err) => {
+                            warn!(
+                                "town unavailable returning party dungeon player={}: {}",
+                                member.player_id, err
+                            );
+                            retry.push(member);
+                            continue;
+                        }
+                    }
+                };
+                if self.session_for_player(member.player_id) != Some(member.session_id) {
+                    continue;
+                }
+                let bind = MessageType::GatewayInternalBindServiceReq(
+                    protocol::gateway_internal::BindServiceReq {
+                        session_id: member.session_id,
+                        service_id: SERVICE_ID_TOWN,
+                        target_instance_id: town_response.town_instance_id as i32,
+                    },
+                );
+                match self.request_gateway_timeout(bind, rpc_timeout).await {
+                    Ok(MessageType::GatewayInternalBindServiceResp(resp))
+                        if resp.code == 0
+                            && resp.session_id == member.session_id
+                            && resp.service_id == SERVICE_ID_TOWN
+                            && resp.instance_id == member.town_instance_id =>
+                    {
+                        if self.session_for_player(member.player_id) != Some(member.session_id) {
+                            continue;
+                        }
+                        self.bind_town_session(member.session_id, town_response.town_instance_id);
+                        returned.push((member.session_id, town_response));
+                    }
+                    result => {
+                        warn!(
+                            "failed to bind town on party dungeon return player={} result={:?}",
+                            member.player_id,
+                            result.err()
+                        );
+                        retry.push(member);
+                    }
+                }
+            }
+            pending = retry;
+            if !pending.is_empty() {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        }
+        let captain_id = self.party_for_player_leader(record.party_id);
+        if captain_id > 0 {
+            self.set_party_dungeon(record.party_id, captain_id, false)
+                .ok();
+        }
+        for (session_id, town) in returned {
+            let Some(member) = record
+                .members
+                .iter()
+                .find(|member| member.session_id == session_id)
+            else {
+                continue;
+            };
+            if self.session_for_player(member.player_id) != Some(session_id) {
+                continue;
+            }
+            // Query after the entire return batch so each snapshot includes the other returned members.
+            let snapshot = self
+                .town_scene_players(session_id, member.player_id)
+                .await
+                .ok();
+            self.send_msg(
+                &MessageType::GamePartyDungeonReturnPush(protocol::game::PartyDungeonReturnPush {
+                    battle_id: record.battle_id,
+                    copy_id: record.copy_id,
+                    party_dungeon_id: record.party_dungeon_id,
+                    scene: snapshot
+                        .as_ref()
+                        .and_then(|snapshot| snapshot.scene.clone())
+                        .or(town.scene),
+                    players: snapshot.map_or(town.players, |snapshot| snapshot.players),
+                    enter_id: town.enter_id,
+                }),
+                0,
+                session_id,
+            );
+        }
+    }
+
+    fn party_for_player_leader(&self, party_id: u64) -> i64 {
+        self.party_authority
+            .lock()
+            .unwrap()
+            .inspect(party_id)
+            .map_or(0, |party| party.leader_player_id)
+    }
+
+    fn handle_battle_server_offline(&self, battle_instance_id: u32) {
+        let party_records: Vec<_> = self
+            .party_dungeons
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|record| record.battle_instance_id == battle_instance_id)
+            .cloned()
+            .collect();
+        let party_battles: HashSet<_> = party_records
+            .iter()
+            .map(|record| record.battle_id)
+            .collect();
+        self.active_battles.lock().unwrap().retain(|id, b| {
+            b.battle_instance_id != battle_instance_id || party_battles.contains(id)
+        });
+        self.player_battles.lock().unwrap().retain(|_, b| {
+            b.battle_instance_id != battle_instance_id || party_battles.contains(&b.battle_id)
+        });
         let session_ids: Vec<u32> = self
             .battle_instance_sessions
             .lock()
             .unwrap()
-            .remove(&battle_instance_id)
-            .map(|sessions| sessions.into_iter().collect())
+            .get(&battle_instance_id)
+            .map(|sessions| sessions.iter().copied().collect())
             .unwrap_or_default();
 
         for session_id in session_ids {
-            let state = self.battle_sessions.lock().unwrap().remove(&session_id);
+            let state = self
+                .battle_sessions
+                .lock()
+                .unwrap()
+                .get(&session_id)
+                .copied();
             let Some(state) = state else {
                 continue;
             };
+            if !party_battles.contains(&state.battle_id) {
+                self.clear_battle_session(session_id);
+            }
             if !self.is_session_logged_in(session_id) {
                 continue;
             }
@@ -575,6 +1573,18 @@ impl GameShared {
                 });
             self.send_msg(&push, 0, session_id);
         }
+        for record in party_records {
+            self.active_battles
+                .lock()
+                .unwrap()
+                .remove(&record.battle_id);
+            let sessions = record
+                .members
+                .iter()
+                .map(|member| member.session_id)
+                .collect();
+            self.schedule_party_recovery(record, sessions);
+        }
     }
 
     fn handle_town_server_offline(&self, town_instance_id: u32) {
@@ -587,9 +1597,20 @@ impl GameShared {
             .unwrap_or_default();
 
         for session_id in session_ids {
+            let player_id = self
+                .account_sessions
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|(_, sid)| **sid == session_id)
+                .map(|(player_id, _)| *player_id);
             let removed = self.town_sessions.lock().unwrap().remove(&session_id);
             if removed != Some(town_instance_id) || !self.is_session_logged_in(session_id) {
                 continue;
+            }
+
+            if player_id.is_some() {
+                self.remove_party_member_for_session(session_id);
             }
 
             let push =
@@ -607,6 +1628,11 @@ impl GameShared {
     pub async fn bind_account(&self, session_id: u32, account_id: i64) {
         let old_binding = {
             let mut account_sessions = self.account_sessions.lock().unwrap();
+            if let Some(old_session) = account_sessions.get(&account_id).copied()
+                && old_session != session_id
+            {
+                self.clear_party_player_battle_for_session(old_session);
+            }
             account_sessions.insert(account_id, session_id)
         };
         let kick_target = match old_binding {
@@ -624,6 +1650,7 @@ impl GameShared {
                 "account {} login from session {}, kicking old session {}",
                 account_id, session_id, old_session_id
             );
+            self.remove_party_member(account_id);
             self.clear_session_runtime_state(old_session_id);
 
             // 先向旧客户端发送被踢下线的 Push 通知（原因：在其他地方登录）
@@ -659,6 +1686,18 @@ impl BackendDelegate for GameShared {
             SERVICE_ID_BATTLE => self.handle_battle_server_offline(instance_id),
             SERVICE_ID_TOWN => self.handle_town_server_offline(instance_id),
             _ => {}
+        }
+    }
+
+    fn on_session_offline(&self, session_id: u32) {
+        let mut sessions = self.account_sessions.lock().unwrap();
+        let player_id = sessions
+            .iter()
+            .find_map(|(id, sid)| (*sid == session_id).then_some(*id));
+        if let Some(player_id) = player_id {
+            self.remove_party_member_with_sessions(player_id, &sessions);
+            self.clear_party_player_battle_for_session(session_id);
+            sessions.remove(&player_id);
         }
     }
 
@@ -805,7 +1844,11 @@ mod tests {
         register_duel(&shared);
         shared.bind_player_battle(100, battle(5, 1, 11));
         shared.bind_player_battle(200, battle(5, 1, 22));
-        shared.account_sessions.lock().unwrap().extend([(100, 7), (200, 8)]);
+        shared
+            .account_sessions
+            .lock()
+            .unwrap()
+            .extend([(100, 7), (200, 8)]);
         shared.bind_battle_session(7, 5, 1);
         shared.bind_battle_session(8, 5, 1);
         shared.bind_town_session(9, 2);
@@ -832,7 +1875,11 @@ mod tests {
         assert_eq!(shared.active_battle_for_player(100), Some(battle(5, 1, 11)));
         assert_eq!(shared.active_battle_for_player(200), Some(battle(5, 1, 22)));
         let source = ServerSource::new(SERVICE_ID_BATTLE, 1);
-        assert!(shared.accept_battle_result(source, &result(5, &[100, 200])).is_ok());
+        assert!(
+            shared
+                .accept_battle_result(source, &result(5, &[100, 200]))
+                .is_ok()
+        );
         drop(guard);
 
         // 没有在线会话时也必须结算并删掉记录；重复结果不能清除后来开始的战斗。
@@ -845,9 +1892,15 @@ mod tests {
             .unwrap();
         assert!(shared.active_battles.lock().unwrap().is_empty());
         assert!(shared.player_battles.lock().unwrap().is_empty());
-        assert!(shared.accept_battle_result(source, &result(5, &[100, 200])).is_err());
+        assert!(
+            shared
+                .accept_battle_result(source, &result(5, &[100, 200]))
+                .is_err()
+        );
         shared.bind_player_battle(100, battle(6, 1, 11));
-        shared.handle_battle_result(source, result(5, &[100, 200])).await;
+        shared
+            .handle_battle_result(source, result(5, &[100, 200]))
+            .await;
         assert_eq!(shared.active_battle_for_player(100), Some(battle(6, 1, 11)));
     }
 
@@ -869,15 +1922,34 @@ mod tests {
         register_duel(&shared);
         let from_owner = ServerSource::new(SERVICE_ID_BATTLE, 1);
 
-        assert!(shared.accept_battle_result(from_owner, &result(5, &[200, 100])).is_ok());
-        assert!(shared.accept_battle_result(from_owner, &result(6, &[100, 200])).is_err());
         assert!(
             shared
-                .accept_battle_result(ServerSource::new(SERVICE_ID_BATTLE, 2), &result(5, &[100, 200]))
+                .accept_battle_result(from_owner, &result(5, &[200, 100]))
+                .is_ok()
+        );
+        assert!(
+            shared
+                .accept_battle_result(from_owner, &result(6, &[100, 200]))
                 .is_err()
         );
-        assert!(shared.accept_battle_result(from_owner, &result(5, &[100, 300])).is_err());
-        assert!(shared.accept_battle_result(from_owner, &result(5, &[100])).is_err());
+        assert!(
+            shared
+                .accept_battle_result(
+                    ServerSource::new(SERVICE_ID_BATTLE, 2),
+                    &result(5, &[100, 200])
+                )
+                .is_err()
+        );
+        assert!(
+            shared
+                .accept_battle_result(from_owner, &result(5, &[100, 300]))
+                .is_err()
+        );
+        assert!(
+            shared
+                .accept_battle_result(from_owner, &result(5, &[100]))
+                .is_err()
+        );
     }
 
     #[tokio::test]
@@ -887,7 +1959,10 @@ mod tests {
         shared.bind_player_battle(100, battle(5, 1, 11));
 
         shared
-            .handle_battle_result(ServerSource::new(SERVICE_ID_BATTLE, 2), result(5, &[100, 200]))
+            .handle_battle_result(
+                ServerSource::new(SERVICE_ID_BATTLE, 2),
+                result(5, &[100, 200]),
+            )
             .await;
         assert_eq!(shared.active_battle_for_player(100), Some(battle(5, 1, 11)));
 
@@ -914,7 +1989,10 @@ mod tests {
         assert_eq!(shared.active_battle_for_player(200), None);
         assert!(
             shared
-                .accept_battle_result(ServerSource::new(SERVICE_ID_BATTLE, 1), &result(5, &[100, 200]))
+                .accept_battle_result(
+                    ServerSource::new(SERVICE_ID_BATTLE, 1),
+                    &result(5, &[100, 200])
+                )
                 .is_err()
         );
     }
@@ -945,6 +2023,1087 @@ mod tests {
         assert!(shared.try_begin_transition(&[3]).is_some());
         drop(guard);
         assert!(shared.try_begin_transition(&[1, 2]).is_some());
+    }
+
+    fn party_member(player_id: i64) -> PartyMember {
+        PartyMember {
+            player_id,
+            name: format!("player-{player_id}"),
+            class_id: 1,
+            level: 10,
+        }
+    }
+
+    fn add_two_player_party(shared: &GameShared) {
+        let now = Instant::now();
+        let mut authority = shared.party_authority.lock().unwrap();
+        let party = authority.create("Party".into(), party_member(100)).unwrap();
+        authority.invite(100, 200, now).unwrap();
+        authority
+            .respond(200, 100, party.party_id, true, party_member(200), now)
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn party_presence_commit_rejects_stale_session_or_town_snapshot() {
+        let shared = test_shared();
+        shared.account_sessions.lock().unwrap().insert(100, 7);
+        shared.bind_town_session(7, 3);
+        let presence = PartyPresence {
+            participants: vec![(100, 7)],
+            town_instance_id: 3,
+        };
+        shared.account_sessions.lock().unwrap().insert(100, 8);
+        assert_eq!(
+            shared.create_party("A".into(), party_member(100), &presence),
+            Err(PartyError::InactiveSession)
+        );
+        shared.account_sessions.lock().unwrap().insert(100, 7);
+        shared.clear_town_session(7);
+        assert_eq!(
+            shared.create_party("A".into(), party_member(100), &presence),
+            Err(PartyError::NotInTown)
+        );
+    }
+
+    #[tokio::test]
+    async fn client_disconnect_removes_party_before_session_cleanup() {
+        let shared = test_shared();
+        add_two_player_party(&shared);
+        shared
+            .account_sessions
+            .lock()
+            .unwrap()
+            .extend([(100, 7), (200, 8)]);
+
+        shared.on_session_offline(7);
+
+        assert_eq!(shared.party_for_player(100), None);
+        let remaining = shared.party_for_player(200).unwrap();
+        assert_eq!(remaining.leader_player_id, 200);
+        assert_eq!(remaining.members.len(), 1);
+        assert_eq!(shared.session_for_player(100), None);
+    }
+
+    #[tokio::test]
+    async fn party_dungeon_disconnect_clears_only_that_members_rejoin_index() {
+        let shared = test_shared();
+        add_two_player_party(&shared);
+        let party = shared.party_for_player(100).unwrap();
+        shared.set_party_dungeon(party.party_id, 100, true).unwrap();
+        shared
+            .account_sessions
+            .lock()
+            .unwrap()
+            .extend([(100, 7), (200, 8)]);
+        shared.register_battle(
+            71,
+            BattleRecord {
+                battle_instance_id: 4,
+                player_ids: vec![100, 200],
+            },
+        );
+        shared.bind_player_battle(100, battle(71, 4, 1100));
+        shared.bind_player_battle(200, battle(71, 4, 1200));
+        shared
+            .register_party_dungeon(PartyDungeonRecord {
+                party_id: party.party_id,
+                battle_id: 71,
+                battle_instance_id: 4,
+                copy_id: 17,
+                room_id: 20017,
+                party_dungeon_id: 902,
+                members: vec![
+                    PartyDungeonMemberReturn {
+                        player_id: 100,
+                        session_id: 7,
+                        town_instance_id: 3,
+                        enter_id: 5,
+                        return_enter_id: 6,
+                        scene: Default::default(),
+                        movement: Default::default(),
+                    },
+                    PartyDungeonMemberReturn {
+                        player_id: 200,
+                        session_id: 8,
+                        town_instance_id: 3,
+                        enter_id: 9,
+                        return_enter_id: 10,
+                        scene: Default::default(),
+                        movement: Default::default(),
+                    },
+                ],
+            })
+            .unwrap();
+        shared.on_session_offline(7);
+        assert_eq!(shared.active_battle_for_player(100), None);
+        assert_eq!(
+            shared.active_battle_for_player(200),
+            Some(battle(71, 4, 1200))
+        );
+        assert_eq!(shared.party_for_player(100), None);
+        let retained = shared.party_for_player(200).unwrap();
+        assert_eq!(retained.leader_player_id, 200);
+        assert!(shared.party_dungeon(71).is_some());
+
+        shared.account_sessions.lock().unwrap().insert(200, 9);
+        shared.bind_player_battle(200, battle(88, 9, 1888));
+        shared.clear_session_runtime_state(8);
+        assert_eq!(
+            shared.active_battle_for_player(200),
+            Some(battle(88, 9, 1888))
+        );
+    }
+
+    #[tokio::test]
+    async fn duel_disconnect_keeps_rejoin_index_and_stale_old_session_cannot_clear_replacement() {
+        let shared = test_shared();
+        shared.account_sessions.lock().unwrap().insert(100, 9);
+        shared.bind_player_battle(100, battle(90, 2, 1900));
+        shared.clear_session_runtime_state(7);
+        assert_eq!(
+            shared.active_battle_for_player(100),
+            Some(battle(90, 2, 1900))
+        );
+        shared.on_session_offline(7);
+        assert_eq!(
+            shared.active_battle_for_player(100),
+            Some(battle(90, 2, 1900))
+        );
+    }
+
+    #[tokio::test]
+    async fn old_session_cleanup_preserves_replacement_party_battle_index() {
+        let shared = test_shared();
+        add_two_player_party(&shared);
+        let party = shared.party_for_player(100).unwrap();
+        shared.set_party_dungeon(party.party_id, 100, true).unwrap();
+        shared
+            .account_sessions
+            .lock()
+            .unwrap()
+            .extend([(100, 9), (200, 8)]);
+        shared.bind_player_battle(100, battle(71, 4, 1100));
+        shared
+            .register_party_dungeon(PartyDungeonRecord {
+                party_id: party.party_id,
+                battle_id: 71,
+                battle_instance_id: 4,
+                copy_id: 17,
+                room_id: 20017,
+                party_dungeon_id: 902,
+                members: vec![PartyDungeonMemberReturn {
+                    player_id: 100,
+                    session_id: 7,
+                    town_instance_id: 3,
+                    enter_id: 5,
+                    return_enter_id: 6,
+                    scene: Default::default(),
+                    movement: Default::default(),
+                }],
+            })
+            .unwrap();
+        shared.clear_session_runtime_state(7);
+        assert_eq!(shared.active_battle_for_player(100), None);
+        shared.bind_player_battle(100, battle(88, 9, 1888));
+        shared.clear_session_runtime_state(7);
+        assert_eq!(
+            shared.active_battle_for_player(100),
+            Some(battle(88, 9, 1888))
+        );
+    }
+
+    #[tokio::test]
+    async fn town_instance_loss_removes_its_party_membership() {
+        let shared = test_shared();
+        add_two_player_party(&shared);
+        shared
+            .account_sessions
+            .lock()
+            .unwrap()
+            .extend([(100, 7), (200, 8)]);
+        shared.bind_town_session(7, 3);
+        shared.bind_town_session(8, 3);
+
+        shared.handle_town_server_offline(3);
+
+        assert_eq!(shared.party_for_player(100), None);
+        assert_eq!(shared.party_for_player(200), None);
+        assert_eq!(shared.town_instance_for_session(7), None);
+        assert_eq!(shared.town_instance_for_session(8), None);
+    }
+
+    #[tokio::test]
+    async fn party_dungeon_result_requires_exact_metadata_and_has_one_claim() {
+        let shared = test_shared();
+        register_duel(&shared);
+        shared.active_battles.lock().unwrap().insert(
+            5,
+            BattleRecord {
+                battle_instance_id: 1,
+                player_ids: vec![100, 200],
+            },
+        );
+        shared.party_dungeons.lock().unwrap().insert(
+            5,
+            PartyDungeonRecord {
+                party_id: 9,
+                battle_id: 5,
+                battle_instance_id: 1,
+                copy_id: 17,
+                room_id: 20017,
+                party_dungeon_id: 99,
+                members: vec![
+                    PartyDungeonMemberReturn {
+                        player_id: 100,
+                        session_id: 7,
+                        town_instance_id: 3,
+                        enter_id: 1,
+                        return_enter_id: 2,
+                        scene: protocol::types::SceneInfo::default(),
+                        movement: protocol::types::TownMovement::default(),
+                    },
+                    PartyDungeonMemberReturn {
+                        player_id: 200,
+                        session_id: 8,
+                        town_instance_id: 3,
+                        enter_id: 1,
+                        return_enter_id: 2,
+                        scene: protocol::types::SceneInfo::default(),
+                        movement: protocol::types::TownMovement::default(),
+                    },
+                ],
+            },
+        );
+        let mut result = result(5, &[200, 100]);
+        result.mode = protocol::battle_internal::BattleMode::PartyDungeon as i32;
+        result.pve_result = protocol::battle_internal::PveResult::Victory as i32;
+        result.copy_id = 17;
+        result.party_dungeon_id = 99;
+        assert!(
+            shared
+                .accept_battle_result(ServerSource::new(SERVICE_ID_BATTLE, 1), &result)
+                .is_ok()
+        );
+        result.copy_id = 18;
+        assert!(
+            shared
+                .accept_battle_result(ServerSource::new(SERVICE_ID_BATTLE, 1), &result)
+                .is_err()
+        );
+        assert_eq!(shared.take_party_dungeon(5).unwrap().party_dungeon_id, 99);
+        assert!(shared.take_party_dungeon(5).is_none());
+    }
+
+    async fn exercise_party_return_dispatch(offline: bool) {
+        use backend_framework::codec::{BackendFrame, encode_frame, try_extract_frame};
+        use backend_framework::wire::{BACKEND_CMD_BUSINESS, BACKEND_CMD_CONTROL};
+        use bytes::BytesMut;
+        use protocol::message_map::{decode_message, encode_message};
+
+        fn push_result(session: &BackendSession, req: BattleResultReq) {
+            let (id, payload) =
+                encode_message(&MessageType::BattleInternalBattleResultReq(req)).unwrap();
+            let forward: MessageType = protocol::gateway_internal::ForwardToServerReq {
+                target_service_id: SERVICE_ID_GAME,
+                target_instance_id: 1,
+                source_service_id: SERVICE_ID_BATTLE,
+                source_instance_id: 4,
+                payload: encode_frame(BACKEND_CMD_BUSINESS, id as u16, 0, 0, &payload).to_vec(),
+            }
+            .into();
+            let (id, payload) = encode_message(&forward).unwrap();
+            session.handle_control_frame(BackendFrame {
+                cmd: BACKEND_CMD_CONTROL,
+                msg_id: id as u16,
+                serial: 0,
+                session_id: 0,
+                payload: payload.into(),
+            });
+        }
+
+        let shared = test_shared();
+        add_two_player_party(&shared);
+        let party = shared.party_for_player(100).unwrap();
+        shared.set_party_dungeon(party.party_id, 100, true).unwrap();
+        let scene = protocol::types::SceneInfo {
+            map_id: 1001,
+            ..Default::default()
+        };
+        let members: Vec<_> = [(100, 7), (200, 8)]
+            .into_iter()
+            .map(|(player_id, session_id)| {
+                shared
+                    .account_sessions
+                    .lock()
+                    .unwrap()
+                    .insert(player_id, session_id);
+                shared.set_selected_character_for_session(session_id, Default::default());
+                shared.bind_battle_session(session_id, 71, 4);
+                shared.bind_player_battle(player_id, battle(71, 4, player_id + 1000));
+                PartyDungeonMemberReturn {
+                    player_id,
+                    session_id,
+                    town_instance_id: 3,
+                    enter_id: 2,
+                    return_enter_id: 3,
+                    scene: scene.clone(),
+                    movement: Default::default(),
+                }
+            })
+            .collect();
+        shared.register_battle(
+            71,
+            BattleRecord {
+                battle_instance_id: 4,
+                player_ids: vec![100, 200],
+            },
+        );
+        shared
+            .register_party_dungeon(PartyDungeonRecord {
+                party_id: party.party_id,
+                battle_id: 71,
+                battle_instance_id: 4,
+                copy_id: 17,
+                room_id: 20017,
+                party_dungeon_id: 902,
+                members,
+            })
+            .unwrap();
+        let mut result = result(71, &[100, 200]);
+        result.mode = protocol::battle_internal::BattleMode::PartyDungeon as i32;
+        result.pve_result = protocol::battle_internal::PveResult::Victory as i32;
+        result.copy_id = 17;
+        result.party_dungeon_id = 902;
+        let duplicate = result.clone();
+        let source = ServerSource::new(SERVICE_ID_BATTLE, 4);
+        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+        shared.session.set_gateway_tx(sender);
+        shared.session.set_delegate(shared.clone());
+        let shutdown = tokio_util::sync::CancellationToken::new();
+        let dispatcher = shared.session.start_server_dispatcher(shutdown.clone());
+        if offline {
+            shared.handle_battle_server_offline(4);
+            // Repeated offline notices must share the original recovery task.
+            shared.handle_battle_server_offline(4);
+        } else {
+            push_result(&shared.session, result);
+        }
+        let running = shared.clone();
+        let mut task = tokio::spawn(async move {
+            while running.party_dungeon(71).is_some() {
+                tokio::task::yield_now().await;
+            }
+        });
+        let mut unbinds = HashMap::new();
+        let mut entered = HashSet::new();
+        let mut pushes = HashSet::new();
+        let mut replayed = false;
+        let mut second_result_accepted = false;
+        let mut town_failed = false;
+        let mut town_binds = HashSet::new();
+        let mut town_latest: HashMap<u32, u64> = [(7, 2), (8, 2)].into_iter().collect();
+        let mut town_accepted: HashMap<u32, u64> = [(7, 2), (8, 2)].into_iter().collect();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let data = tokio::select! {
+                    biased;
+                    data = receiver.recv() => data.unwrap(),
+                    result = &mut task => { result.unwrap(); break; }
+                };
+                let frame = try_extract_frame(&mut BytesMut::from(data.as_ref()))
+                    .unwrap()
+                    .unwrap();
+                let message = decode_message(frame.msg_id as u32, &frame.payload).unwrap();
+                let (serial, response, forwarded): (_, MessageType, _) = match message {
+                    MessageType::GatewayInternalUnbindServiceReq(req) => {
+                        assert_eq!(req.service_id, SERVICE_ID_BATTLE);
+                        assert!(shared.session_in_battle(req.session_id));
+                        assert!(shared.active_battle_for_player(100).is_some());
+                        assert!(shared.inspect_party(party.party_id).unwrap().in_dungeon);
+                        assert!(shared.try_begin_transition(&[7, 8]).is_none());
+                        if !replayed {
+                            shared.handle_battle_server_offline(4);
+                            assert!(shared.session_in_battle(7));
+                            assert!(shared.session_in_battle(8));
+                            assert!(shared.party_dungeon(71).is_some());
+                            shared.handle_battle_result(source, duplicate.clone()).await;
+                            assert_eq!(shared.party_recovery_tasks.lock().unwrap().len(), 1);
+                            replayed = true;
+                        }
+                        let attempts = unbinds.entry(req.session_id).or_insert(0);
+                        *attempts += 1;
+                        (
+                            frame.serial,
+                            protocol::gateway_internal::UnbindServiceResp {
+                                session_id: req.session_id,
+                                service_id: if *attempts == 1 {
+                                    SERVICE_ID_TOWN
+                                } else {
+                                    SERVICE_ID_BATTLE
+                                },
+                                code: if *attempts == 2 { 503 } else { 0 },
+                                message: String::new(),
+                            }
+                            .into(),
+                            false,
+                        )
+                    }
+                    MessageType::GatewayInternalForwardToServerReq(forward) => {
+                        assert_eq!(
+                            (forward.target_service_id, forward.target_instance_id),
+                            (SERVICE_ID_TOWN, 3)
+                        );
+                        assert_eq!(unbinds.len(), 2);
+                        assert!(unbinds.values().all(|attempts| *attempts == 3));
+                        let inner =
+                            try_extract_frame(&mut BytesMut::from(forward.payload.as_slice()))
+                                .unwrap()
+                                .unwrap();
+                        let response = match decode_message(inner.msg_id as u32, &inner.payload)
+                            .unwrap()
+                        {
+                            MessageType::TownInternalTownScenePlayersReq(req) => {
+                                let present = entered.contains(&req.session_id);
+                                protocol::town_internal::TownScenePlayersResp {
+                                    code: 0,
+                                    scene: Some(scene.clone()),
+                                    player_ids: vec![req.player_id],
+                                    enter_ids: vec![*town_latest.get(&req.session_id).unwrap()],
+                                    accepted_enter_ids: vec![if present {
+                                        *town_accepted.get(&req.session_id).unwrap()
+                                    } else {
+                                        0
+                                    }],
+                                    ..Default::default()
+                                }
+                                .into()
+                            }
+                            MessageType::TownInternalTownEnterSceneReq(req) => {
+                                let latest = town_latest.entry(req.session_id).or_insert(0);
+                                assert!(
+                                    req.enter_id > *latest,
+                                    "Town must reject stale return IDs"
+                                );
+                                *latest = req.enter_id;
+                                town_accepted.insert(req.session_id, req.enter_id);
+                                if !town_failed {
+                                    town_failed = true;
+                                    assert!(
+                                        shared.inspect_party(party.party_id).unwrap().in_dungeon
+                                    );
+                                    assert!(shared.try_begin_transition(&[7, 8]).is_none());
+                                    shared.register_battle(
+                                        72,
+                                        BattleRecord {
+                                            battle_instance_id: 4,
+                                            player_ids: vec![300, 400],
+                                        },
+                                    );
+                                    push_result(
+                                        &shared.session,
+                                        super::tests::result(72, &[300, 400]),
+                                    );
+                                    // The first return RPC is deliberately unanswered here.
+                                    // Only the sole server dispatcher can claim this second result.
+                                    tokio::time::timeout(Duration::from_millis(250), async {
+                                        while shared
+                                            .active_battles
+                                            .lock()
+                                            .unwrap()
+                                            .contains_key(&72)
+                                        {
+                                            tokio::task::yield_now().await;
+                                        }
+                                    })
+                                    .await
+                                    .expect("Town recovery must not block other battle results");
+                                    second_result_accepted = true;
+                                    let response: MessageType =
+                                        protocol::town_internal::TownEnterSceneResp {
+                                            code: 503,
+                                            enter_id: req.enter_id,
+                                            ..Default::default()
+                                        }
+                                        .into();
+                                    let (id, payload) = encode_message(&response).unwrap();
+                                    let forward: MessageType =
+                                        protocol::gateway_internal::ForwardToServerReq {
+                                            target_service_id: SERVICE_ID_GAME,
+                                            target_instance_id: 1,
+                                            source_service_id: SERVICE_ID_TOWN,
+                                            source_instance_id: 3,
+                                            payload: encode_frame(
+                                                BACKEND_CMD_BUSINESS,
+                                                id as u16,
+                                                -inner.serial,
+                                                0,
+                                                &payload,
+                                            )
+                                            .to_vec(),
+                                        }
+                                        .into();
+                                    let (id, payload) = encode_message(&forward).unwrap();
+                                    shared.session.handle_control_frame(BackendFrame {
+                                        cmd: BACKEND_CMD_CONTROL,
+                                        msg_id: id as u16,
+                                        serial: 0,
+                                        session_id: 0,
+                                        payload: payload.into(),
+                                    });
+                                    continue;
+                                }
+                                assert!(entered.insert(req.session_id));
+                                protocol::town_internal::TownEnterSceneResp {
+                                    code: 0,
+                                    scene: Some(scene.clone()),
+                                    town_instance_id: 3,
+                                    enter_id: req.enter_id,
+                                    ..Default::default()
+                                }
+                                .into()
+                            }
+                            _ => panic!("unexpected Town RPC"),
+                        };
+                        (inner.serial, response, true)
+                    }
+                    MessageType::GatewayInternalBindServiceReq(req) => {
+                        assert_eq!(req.service_id, SERVICE_ID_TOWN);
+                        town_binds.insert(req.session_id);
+                        (
+                            frame.serial,
+                            protocol::gateway_internal::BindServiceResp {
+                                session_id: req.session_id,
+                                service_id: SERVICE_ID_TOWN,
+                                instance_id: 3,
+                                code: 0,
+                                message: String::new(),
+                            }
+                            .into(),
+                            false,
+                        )
+                    }
+                    MessageType::GamePartyStatePush(push) => {
+                        if !push.in_dungeon {
+                            assert_eq!(town_binds.len(), 2);
+                        }
+                        continue;
+                    }
+                    MessageType::GameBattleServerOfflinePush(_) => continue,
+                    MessageType::GamePartyDungeonReturnPush(_) => {
+                        let push =
+                            match decode_message(frame.msg_id as u32, &frame.payload).unwrap() {
+                                MessageType::GamePartyDungeonReturnPush(push) => push,
+                                _ => unreachable!(),
+                            };
+                        assert_eq!(
+                            push.enter_id,
+                            *town_accepted.get(&frame.session_id).unwrap()
+                        );
+                        assert!(pushes.insert(frame.session_id));
+                        continue;
+                    }
+                    _ => panic!("unexpected result recovery message"),
+                };
+                let (id, payload) = encode_message(&response).unwrap();
+                let response = if forwarded {
+                    let forward: MessageType = protocol::gateway_internal::ForwardToServerReq {
+                        target_service_id: SERVICE_ID_GAME,
+                        target_instance_id: 1,
+                        source_service_id: SERVICE_ID_TOWN,
+                        source_instance_id: 3,
+                        payload: encode_frame(
+                            BACKEND_CMD_BUSINESS,
+                            id as u16,
+                            -serial,
+                            0,
+                            &payload,
+                        )
+                        .to_vec(),
+                    }
+                    .into();
+                    let (id, payload) = encode_message(&forward).unwrap();
+                    BackendFrame {
+                        cmd: BACKEND_CMD_CONTROL,
+                        msg_id: id as u16,
+                        serial: 0,
+                        session_id: 0,
+                        payload: payload.into(),
+                    }
+                } else {
+                    BackendFrame {
+                        cmd: BACKEND_CMD_CONTROL,
+                        msg_id: id as u16,
+                        serial: -serial,
+                        session_id: 0,
+                        payload: payload.into(),
+                    }
+                };
+                shared.session.handle_control_frame(response);
+            }
+        })
+        .await
+        .unwrap();
+        shutdown.cancel();
+        dispatcher.await.unwrap();
+        assert!(second_result_accepted);
+        assert!(shared.party_recovery_tasks.lock().unwrap().is_empty());
+        assert_eq!(pushes.len(), 2);
+        assert_eq!(entered.len(), 2);
+        assert!(shared.active_battle_for_player(100).is_none());
+        assert!(!shared.inspect_party(party.party_id).unwrap().in_dungeon);
+        assert_eq!(
+            shared.inspect_party(party.party_id).unwrap().members.len(),
+            2
+        );
+    }
+
+    #[tokio::test]
+    async fn party_result_retries_without_blocking_other_results() {
+        exercise_party_return_dispatch(false).await;
+    }
+
+    #[tokio::test]
+    async fn party_battle_offline_restores_members_before_releasing_flag() {
+        exercise_party_return_dispatch(true).await;
+    }
+
+    #[tokio::test]
+    async fn party_action_results_emit_after_commit_once_with_opaque_ids() {
+        use backend_framework::codec::try_extract_frame;
+        use bytes::BytesMut;
+        use protocol::message_map::decode_message;
+
+        for accepted in [false, true] {
+            for joining in [false, true] {
+                let shared = test_shared();
+                shared
+                    .account_sessions
+                    .lock()
+                    .unwrap()
+                    .extend([(100, 7), (200, 8)]);
+                shared.bind_town_session(7, 3);
+                shared.bind_town_session(8, 3);
+                let presence = PartyPresence {
+                    participants: vec![(100, 7), (200, 8)],
+                    town_instance_id: 3,
+                };
+                let now = Instant::now();
+                let party = shared
+                    .party_authority
+                    .lock()
+                    .unwrap()
+                    .create("Party".into(), party_member(100))
+                    .unwrap();
+                let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+                shared.session.set_gateway_tx(sender);
+                let (action_id, recipient, actor, kind) = if joining {
+                    let request = shared
+                        .party_authority
+                        .lock()
+                        .unwrap()
+                        .request_join(party.party_id, 200, now)
+                        .unwrap();
+                    assert!(
+                        shared
+                            .respond_party_join(
+                                999,
+                                request,
+                                100,
+                                accepted,
+                                party_member(200),
+                                None,
+                                now
+                            )
+                            .is_err()
+                    );
+                    assert!(receiver.try_recv().is_err());
+                    shared
+                        .respond_party_join(
+                            7,
+                            request,
+                            100,
+                            accepted,
+                            party_member(200),
+                            accepted.then_some(&presence),
+                            now,
+                        )
+                        .unwrap();
+                    assert!(
+                        shared
+                            .respond_party_join(
+                                7,
+                                request,
+                                100,
+                                accepted,
+                                party_member(200),
+                                accepted.then_some(&presence),
+                                now
+                            )
+                            .is_err()
+                    );
+                    (
+                        request.request_id,
+                        8,
+                        party_member(100),
+                        protocol::game::PartyActionKind::PartyActionJoinRequest,
+                    )
+                } else {
+                    let invite = shared
+                        .party_authority
+                        .lock()
+                        .unwrap()
+                        .invite(100, 200, now)
+                        .unwrap();
+                    assert!(
+                        shared
+                            .respond_party_invitation(
+                                999,
+                                invite,
+                                invite.invitation_id,
+                                accepted,
+                                party_member(200),
+                                &party,
+                                None,
+                                now
+                            )
+                            .is_err()
+                    );
+                    assert!(receiver.try_recv().is_err());
+                    shared
+                        .respond_party_invitation(
+                            8,
+                            invite,
+                            invite.invitation_id,
+                            accepted,
+                            party_member(200),
+                            &party,
+                            accepted.then_some(&presence),
+                            now,
+                        )
+                        .unwrap();
+                    assert!(
+                        shared
+                            .respond_party_invitation(
+                                8,
+                                invite,
+                                invite.invitation_id,
+                                accepted,
+                                party_member(200),
+                                &party,
+                                accepted.then_some(&presence),
+                                now
+                            )
+                            .is_err()
+                    );
+                    (
+                        invite.invitation_id,
+                        7,
+                        party_member(200),
+                        protocol::game::PartyActionKind::PartyActionInvite,
+                    )
+                };
+                let mut results = 0;
+                while let Ok(data) = receiver.try_recv() {
+                    let frame = try_extract_frame(&mut BytesMut::from(data.as_ref()))
+                        .unwrap()
+                        .unwrap();
+                    if let MessageType::GamePartyActionResultPush(push) =
+                        decode_message(frame.msg_id as u32, &frame.payload).unwrap()
+                    {
+                        results += 1;
+                        assert_eq!(frame.msg_id, 1425);
+                        assert_eq!(frame.serial, 0);
+                        assert_eq!(frame.session_id, recipient);
+                        assert_eq!(push.party_id, party.party_id);
+                        assert_eq!(push.action_id, action_id);
+                        assert_eq!(push.kind, kind as i32);
+                        assert_eq!(push.actor_player_id, actor.player_id);
+                        assert_eq!(push.actor_name, actor.name);
+                        assert_eq!(push.accepted, accepted);
+                    }
+                }
+                assert_eq!(results, 1);
+            }
+        }
+    }
+
+    async fn exercise_monotonic_party_return(lose_enter_response: bool) {
+        use backend_framework::codec::{BackendFrame, encode_frame, try_extract_frame};
+        use backend_framework::wire::{BACKEND_CMD_BUSINESS, BACKEND_CMD_CONTROL};
+        use bytes::BytesMut;
+        use protocol::message_map::{decode_message, encode_message};
+
+        let shared = test_shared();
+        add_two_player_party(&shared);
+        let party = shared.party_for_player(100).unwrap();
+        shared.set_party_dungeon(party.party_id, 100, true).unwrap();
+        let scene = protocol::types::SceneInfo {
+            map_id: 1001,
+            ..Default::default()
+        };
+        let members: Vec<_> = [(100, 7), (200, 8)]
+            .into_iter()
+            .map(|(player_id, session_id)| {
+                shared
+                    .account_sessions
+                    .lock()
+                    .unwrap()
+                    .insert(player_id, session_id);
+                shared
+                    .selected_characters
+                    .lock()
+                    .unwrap()
+                    .insert(session_id, Default::default());
+                PartyDungeonMemberReturn {
+                    player_id,
+                    session_id,
+                    town_instance_id: 3,
+                    enter_id: 2,
+                    return_enter_id: 3,
+                    scene: scene.clone(),
+                    movement: Default::default(),
+                }
+            })
+            .collect();
+        let record = PartyDungeonRecord {
+            party_id: party.party_id,
+            battle_id: 71,
+            battle_instance_id: 4,
+            copy_id: 17,
+            room_id: 20017,
+            party_dungeon_id: 902,
+            members,
+        };
+        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+        shared.session.set_gateway_tx(sender);
+        let returning = shared.clone();
+        let mut handle = tokio::spawn(async move {
+            returning
+                .return_party_dungeon_timeout(record, &[7, 8], Duration::from_millis(40))
+                .await
+        });
+        let mut entered = HashSet::new();
+        let mut binds = HashMap::new();
+        let mut pushes = HashSet::new();
+        let mut latest: HashMap<u32, u64> = [(7, 2), (8, 2)].into_iter().collect();
+        let mut actual_accepted: HashMap<u32, u64> = HashMap::new();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let data = tokio::select! {
+                    biased;
+                    data = receiver.recv() => data.unwrap(),
+                    result = &mut handle => { result.unwrap(); break; }
+                };
+                let frame = try_extract_frame(&mut BytesMut::from(data.as_ref()))
+                    .unwrap()
+                    .unwrap();
+                let message = decode_message(frame.msg_id as u32, &frame.payload).unwrap();
+                let (serial, response, forwarded) = match message {
+                    MessageType::GatewayInternalForwardToServerReq(forward) => {
+                        assert_eq!(forward.target_service_id, SERVICE_ID_TOWN);
+                        let inner =
+                            try_extract_frame(&mut BytesMut::from(forward.payload.as_slice()))
+                                .unwrap()
+                                .unwrap();
+                        let response = match decode_message(inner.msg_id as u32, &inner.payload)
+                            .unwrap()
+                        {
+                            MessageType::TownInternalTownScenePlayersReq(req) => {
+                                let present = entered.contains(&req.session_id);
+                                protocol::town_internal::TownScenePlayersResp {
+                                    code: 0,
+                                    scene: present.then(|| scene.clone()),
+                                    player_ids: vec![req.player_id],
+                                    enter_ids: vec![latest[&req.session_id]],
+                                    accepted_enter_ids: vec![
+                                        actual_accepted.get(&req.session_id).copied().unwrap_or(0),
+                                    ],
+                                    ..Default::default()
+                                }
+                                .into()
+                            }
+                            MessageType::TownInternalTownEnterSceneReq(req) => {
+                                assert!(entered.insert(req.session_id), "member must enter once");
+                                assert!(
+                                    req.enter_id > latest[&req.session_id],
+                                    "reject stale entry even after leave"
+                                );
+                                latest.insert(req.session_id, req.enter_id);
+                                actual_accepted.insert(req.session_id, req.enter_id);
+                                assert_eq!(req.enter_id, 3);
+                                if lose_enter_response && req.session_id == 7 {
+                                    // Town committed this enter; its RPC response is lost.
+                                    continue;
+                                }
+                                protocol::town_internal::TownEnterSceneResp {
+                                    code: 0,
+                                    town_instance_id: 3,
+                                    scene: Some(scene.clone()),
+                                    enter_id: req.enter_id,
+                                    ..Default::default()
+                                }
+                                .into()
+                            }
+                            _ => panic!("unexpected Town message"),
+                        };
+                        (inner.serial, response, true)
+                    }
+                    MessageType::GatewayInternalBindServiceReq(req) => {
+                        let attempts = binds.entry(req.session_id).or_insert(0);
+                        *attempts += 1;
+                        (
+                            frame.serial,
+                            protocol::gateway_internal::BindServiceResp {
+                                session_id: req.session_id,
+                                service_id: SERVICE_ID_TOWN,
+                                instance_id: 3,
+                                code: if req.session_id == 7 && *attempts == 1 {
+                                    503
+                                } else {
+                                    0
+                                },
+                                message: String::new(),
+                            }
+                            .into(),
+                            false,
+                        )
+                    }
+                    MessageType::GamePartyDungeonReturnPush(push) => {
+                        assert_eq!(push.enter_id, actual_accepted[&frame.session_id]);
+                        assert_eq!(push.enter_id, 3);
+                        assert!(pushes.insert(frame.session_id));
+                        continue;
+                    }
+                    MessageType::GamePartyStatePush(_) => continue,
+                    _ => panic!("unexpected message"),
+                };
+                let (msg_id, payload) = encode_message(&response).unwrap();
+                let response = if forwarded {
+                    let forward: MessageType = protocol::gateway_internal::ForwardToServerReq {
+                        target_service_id: SERVICE_ID_GAME,
+                        target_instance_id: 1,
+                        source_service_id: SERVICE_ID_TOWN,
+                        source_instance_id: 3,
+                        payload: encode_frame(
+                            BACKEND_CMD_BUSINESS,
+                            msg_id as u16,
+                            -serial,
+                            0,
+                            &payload,
+                        )
+                        .to_vec(),
+                    }
+                    .into();
+                    let (id, payload) = encode_message(&forward).unwrap();
+                    BackendFrame {
+                        cmd: BACKEND_CMD_CONTROL,
+                        msg_id: id as u16,
+                        serial: 0,
+                        session_id: 0,
+                        payload: payload.into(),
+                    }
+                } else {
+                    BackendFrame {
+                        cmd: BACKEND_CMD_CONTROL,
+                        msg_id: msg_id as u16,
+                        serial: -serial,
+                        session_id: 0,
+                        payload: payload.into(),
+                    }
+                };
+                shared.session.handle_control_frame(response);
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(entered.len(), 2);
+        assert_eq!(binds.get(&7), Some(&2));
+        assert_eq!(binds.get(&8), Some(&1));
+        assert_eq!(shared.town_instance_for_session(7), Some(3));
+        assert_eq!(shared.town_instance_for_session(8), Some(3));
+        let party = shared.party_for_player(100).unwrap();
+        assert_eq!(party.members.len(), 2);
+        assert!(!party.in_dungeon);
+        assert_eq!(pushes.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn party_return_retries_binding_without_reentering_and_retains_party() {
+        exercise_monotonic_party_return(false).await;
+    }
+
+    #[tokio::test]
+    async fn party_return_recovers_lost_accepted_enter_response_with_same_id() {
+        exercise_monotonic_party_return(true).await;
+    }
+
+    #[tokio::test]
+    async fn party_dungeon_result_claims_once_and_retains_party_after_return() {
+        let shared = test_shared();
+        add_two_player_party(&shared);
+        let party = shared.party_for_player(100).unwrap();
+        shared.set_party_dungeon(party.party_id, 100, true).unwrap();
+        shared.register_battle(
+            71,
+            BattleRecord {
+                battle_instance_id: 4,
+                player_ids: vec![100, 200],
+            },
+        );
+        shared
+            .register_party_dungeon(PartyDungeonRecord {
+                party_id: party.party_id,
+                battle_id: 71,
+                battle_instance_id: 4,
+                copy_id: 17,
+                room_id: 20017,
+                party_dungeon_id: 902,
+                members: vec![
+                    PartyDungeonMemberReturn {
+                        player_id: 100,
+                        session_id: 7,
+                        town_instance_id: 3,
+                        enter_id: 1,
+                        return_enter_id: 2,
+                        scene: protocol::types::SceneInfo::default(),
+                        movement: protocol::types::TownMovement::default(),
+                    },
+                    PartyDungeonMemberReturn {
+                        player_id: 200,
+                        session_id: 8,
+                        town_instance_id: 3,
+                        enter_id: 1,
+                        return_enter_id: 2,
+                        scene: protocol::types::SceneInfo::default(),
+                        movement: protocol::types::TownMovement::default(),
+                    },
+                ],
+            })
+            .unwrap();
+        let mut result = result(71, &[100, 200]);
+        result.mode = protocol::battle_internal::BattleMode::PartyDungeon as i32;
+        result.copy_id = 17;
+        result.party_dungeon_id = 902;
+        result.pve_result = protocol::battle_internal::PveResult::Victory as i32;
+
+        let source = ServerSource::new(SERVICE_ID_BATTLE, 4);
+        shared.handle_battle_result(source, result.clone()).await;
+        shared.handle_battle_result(source, result).await;
+
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while shared.party_dungeon(71).is_some() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+
+        assert!(shared.active_battles.lock().unwrap().is_empty());
+        assert!(shared.party_dungeon(71).is_none());
+        let retained = shared.party_for_player(100).unwrap();
+        assert_eq!(retained.members.len(), 2);
+        assert!(!retained.in_dungeon);
     }
 
     #[tokio::test]

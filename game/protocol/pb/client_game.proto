@@ -225,6 +225,212 @@ message DuelRespondResp {
     string message = 2;
 }
 
+// [组队] 1320-1343
+// game 服持有易失的队伍权威状态；队伍成员最多 4 人。
+
+message PartyMemberInfo {
+    int64 player_id = 1;
+    string name = 2;
+    int32 class_id = 3;
+    int32 level = 4;
+    // Stable party order, starting at zero.
+    int32 slot = 5;
+    bool captain = 6;
+}
+
+message PartyCreateReq {
+    enum MsgId { None = 0; Id = 1320; }
+
+    string name = 1;
+}
+
+message PartyCreateResp {
+    enum MsgId { None = 0; Id = 1321; }
+
+    int32 code = 1;
+    string message = 2;
+    uint64 party_id = 3;
+    repeated PartyMemberInfo members = 4;
+    int64 leader_player_id = 5;
+    string name = 6;
+    uint64 revision = 7;
+    bool in_dungeon = 8;
+}
+
+message PartyInviteReq {
+    enum MsgId { None = 0; Id = 1322; }
+
+    int64 target_player_id = 1;
+}
+
+message PartyInviteResp {
+    enum MsgId { None = 0; Id = 1323; }
+
+    int32 code = 1;
+    string message = 2;
+    uint64 invitation_id = 3;
+}
+
+message PartyRespondReq {
+    enum MsgId { None = 0; Id = 1324; }
+
+    int64 from_player_id = 1;
+    // 1=accept, 0=decline.
+    int32 accept = 2;
+    uint64 party_id = 3;
+    uint64 invitation_id = 4;
+}
+
+message PartyRespondResp {
+    enum MsgId { None = 0; Id = 1325; }
+
+    int32 code = 1;
+    string message = 2;
+    uint64 party_id = 3;
+    repeated PartyMemberInfo members = 4;
+    int64 leader_player_id = 5;
+    string name = 6;
+    uint64 revision = 7;
+    bool in_dungeon = 8;
+}
+
+message PartyLeaveReq {
+    enum MsgId { None = 0; Id = 1326; }
+}
+
+message PartyLeaveResp {
+    enum MsgId { None = 0; Id = 1327; }
+
+    int32 code = 1;
+    string message = 2;
+}
+
+message PartySummary {
+    uint64 party_id = 1;
+    string name = 2;
+    int64 leader_player_id = 3;
+    string leader_name = 4;
+    int32 member_count = 5;
+    uint64 revision = 6;
+    bool in_dungeon = 7;
+}
+
+message PartyInfo {
+    uint64 party_id = 1;
+    string name = 2;
+    int64 leader_player_id = 3;
+    repeated PartyMemberInfo members = 4;
+    uint64 revision = 5;
+    bool in_dungeon = 6;
+}
+
+// Browse active in-memory parties on this game instance.
+message PartyBrowseReq {
+    enum MsgId { None = 0; Id = 1330; }
+}
+
+message PartyBrowseResp {
+    enum MsgId { None = 0; Id = 1331; }
+
+    int32 code = 1;
+    string message = 2;
+    repeated PartySummary parties = 3;
+}
+
+message PartyInspectReq {
+    enum MsgId { None = 0; Id = 1332; }
+
+    uint64 party_id = 1;
+}
+
+message PartyInspectResp {
+    enum MsgId { None = 0; Id = 1333; }
+
+    int32 code = 1;
+    string message = 2;
+    PartyInfo party = 3;
+}
+
+// Online players in the caller's current town scene who are not in a party.
+message PartyNearbyReq {
+    enum MsgId { None = 0; Id = 1334; }
+}
+
+message PartyNearbyResp {
+    enum MsgId { None = 0; Id = 1335; }
+
+    int32 code = 1;
+    string message = 2;
+    repeated PartyMemberInfo players = 3;
+}
+
+message PartyJoinReq {
+    enum MsgId { None = 0; Id = 1336; }
+
+    uint64 party_id = 1;
+}
+
+message PartyJoinResp {
+    enum MsgId { None = 0; Id = 1337; }
+
+    int32 code = 1;
+    string message = 2;
+    uint64 request_id = 3;
+}
+
+message PartyJoinRespondReq {
+    enum MsgId { None = 0; Id = 1338; }
+
+    uint64 party_id = 1;
+    int64 requester_player_id = 2;
+    // 1=approve, 0=reject.
+    int32 accept = 3;
+    uint64 request_id = 4;
+}
+
+message PartyJoinRespondResp {
+    enum MsgId { None = 0; Id = 1339; }
+
+    int32 code = 1;
+    string message = 2;
+    PartyInfo party = 3;
+    uint64 request_id = 4;
+}
+
+message PartyTransferCaptainReq {
+    enum MsgId { None = 0; Id = 1340; }
+
+    int64 target_player_id = 1;
+}
+
+message PartyTransferCaptainResp {
+    enum MsgId { None = 0; Id = 1341; }
+
+    int32 code = 1;
+    string message = 2;
+    PartyInfo party = 3;
+}
+
+// Captain-only creation of one shared battle room for the entire party.
+message PartyEnterDungeonReq {
+    enum MsgId { None = 0; Id = 1342; }
+
+    int32 copy_id = 1;
+    int32 room_id = 2;
+}
+
+message PartyEnterDungeonResp {
+    enum MsgId { None = 0; Id = 1343; }
+
+    int32 code = 1;
+    string message = 2;
+    int32 copy_id = 3;
+    uint32 battle_id = 4;
+    int32 room_id = 5;
+    uint64 party_dungeon_id = 6;
+    repeated PartyMemberInfo roster = 7;
+}
+
 // [城镇入口] 1302-1303
 // 客户端只表达要去哪里，game 服用登录态确认玩家并请求 town 服。
 
@@ -353,6 +559,83 @@ message DuelEndPush {
     int32 reason = 1;
     // 说明。
     string message = 2;
+}
+
+// 收到组队邀请。
+message PartyInvitePush {
+    enum MsgId { None = 0; Id = 1420; }
+
+    uint64 party_id = 1;
+    int64 from_player_id = 2;
+    string from_name = 3;
+    int32 from_class_id = 4;
+    uint64 invitation_id = 5;
+}
+
+// Revision is monotonic per party_id. Empty members is a removal tombstone for
+// this party_id at this revision; retain it to reject older delayed snapshots.
+message PartyStatePush {
+    enum MsgId { None = 0; Id = 1421; }
+
+    uint64 party_id = 1;
+    repeated PartyMemberInfo members = 2;
+    int64 leader_player_id = 3;
+    string name = 4;
+    uint64 revision = 5;
+    bool in_dungeon = 6;
+}
+
+// A captain must explicitly approve or reject this join request.
+message PartyJoinRequestPush {
+    enum MsgId { None = 0; Id = 1422; }
+
+    uint64 party_id = 1;
+    int64 requester_player_id = 2;
+    string requester_name = 3;
+    int32 requester_class_id = 4;
+    int32 requester_level = 5;
+    uint64 request_id = 6;
+}
+
+message PartyDungeonStartPush {
+    enum MsgId { None = 0; Id = 1423; }
+
+    uint32 battle_id = 1;
+    int32 room_id = 2;
+    int32 copy_id = 3;
+    uint64 party_dungeon_id = 4;
+    repeated PartyMemberInfo roster = 5;
+    // Slot order, identical to roster order; includes the receiving player.
+    repeated int32 class_ids = 6;
+}
+
+message PartyDungeonReturnPush {
+    enum MsgId { None = 0; Id = 1424; }
+
+    uint32 battle_id = 1;
+    int32 copy_id = 2;
+    uint64 party_dungeon_id = 3;
+    PB.Types.SceneInfo scene = 4;
+    repeated PB.Types.TownPlayerInfo players = 5;
+    // Town entry id accepted for this player's return to the scene.
+    uint64 enter_id = 6;
+}
+
+enum PartyActionKind {
+    PARTY_ACTION_INVITE = 0;
+    PARTY_ACTION_JOIN_REQUEST = 1;
+}
+
+// Sent to the inviter or join requester after a validated response is committed.
+message PartyActionResultPush {
+    enum MsgId { None = 0; Id = 1425; }
+
+    uint64 party_id = 1;
+    uint64 action_id = 2;
+    PartyActionKind kind = 3;
+    int64 actor_player_id = 4;
+    string actor_name = 5;
+    bool accepted = 6;
 }
 
 // [角色养成同步] 1500-1519
