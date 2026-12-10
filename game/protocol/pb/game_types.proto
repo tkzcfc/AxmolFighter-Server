@@ -130,6 +130,11 @@ message CharacterInfo {
 	int32 profession_id = 16;
 	// 服务端确认的技能等级；当前职业链未存档的叶子默认为已学 Lv1，保留其他职业已存等级。
 	repeated SkillLevelInfo skill_levels = 17;
+	// 当前角色已完成并确认的剧情 id。
+	repeated int64 story_seen = 18;
+	// Server-confirmed artifact slots; only occupied positions are stored,
+	// an absent slot means empty and must not be padded with zero entries.
+	repeated ArtifactSlotInfo artifact_slots = 19;
 }
 
 
@@ -155,6 +160,19 @@ message SkillSlotInfo {
 message SkillLevelInfo {
 	int32 leaf_id = 1;
 	int32 level = 2;
+}
+
+// Server-confirmed artifact slot state. `slot` is the explicit 1-based
+// position, not a vector index. No SkillDef/buff/cd/delay travels on the wire.
+message ArtifactSlotInfo {
+	// 1-based artifact position (1 or 2).
+	int32 slot = 1;
+	// Armament config id; 0 means the slot is empty.
+	int32 armament_id = 2;
+	// Occupation id (1..4); 0 when the slot is empty.
+	int32 occupation = 3;
+	// Armament star (1..25); 0 when the slot is empty.
+	int32 star = 4;
 }
 
 // 宠物实例。
@@ -286,6 +304,8 @@ message BattlePlayerSpec {
 	// 装配栏：每项一个 HotbarSlotId 及其技能条目；未出现的栏位为空。
 	// 条目是否学会、是否主动等依赖配置的校验由 battle 服负责。
 	repeated SkillSlotInfo hotbar = 11;
+	// 方向点按走跑：0=Run，1=WalkThenRun；其他值由 battle 准入拒绝，不收窄、不替代。
+	int32 click_run_mode = 12;
 }
 
 // 单场战斗结束时单个玩家的结果。

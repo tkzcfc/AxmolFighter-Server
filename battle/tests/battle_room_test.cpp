@@ -901,6 +901,90 @@ void testHashWindowBounded()
     expect(authority.recordedHashAt(authority.currentFrame() + 1) == 0, "future frame has no recorded hash");
 }
 
+// 合法走跑码写入 WorldSetup；未知码在建房边界拒绝，不收窄、不替代。
+void testAcceptsClickRunModesAndRejectsUnknown()
+{
+    FakeSender sender;
+    auto legal = makeDuelConfig(80);
+    legal.players[0].clickRunModeCode = 0;
+    legal.players[1].clickRunModeCode = 1;
+    auto room = battle::BattleRoom::create(sender, legal);
+    expect(room != nullptr, "legal click run modes accepted");
+    if (!room)
+        return;
+    room->markReady(1001);
+    room->markReady(1002);
+    room->tick(0.016f);
+    expect(!sender.starts.empty(), "start push sent for click run room");
+    if (sender.starts.empty())
+        return;
+    mugen::sim::WorldSetup setup;
+    expect(mugen::sim::net::decodeWorldSetup(sender.starts[0].setup(), setup), "click run setup decodes");
+    expect(setup.players.size() == 2, "click run setup has two players");
+    expect(setup.players[0].clickRunMode == mugen::sim::ClickRunMode::Run, "slot 0 keeps Run");
+    expect(setup.players[1].clickRunMode == mugen::sim::ClickRunMode::WalkThenRun, "slot 1 keeps WalkThenRun");
+
+    auto unknown2 = makeDuelConfig(81);
+    unknown2.players[0].clickRunModeCode = 2;
+    expect(battle::BattleRoom::create(sender, unknown2) == nullptr, "click run mode 2 rejected");
+
+    auto unknownNeg = makeDuelConfig(82);
+    unknownNeg.players[0].clickRunModeCode = -1;
+    expect(battle::BattleRoom::create(sender, unknownNeg) == nullptr, "click run mode -1 rejected");
+
+    auto unknown257 = makeDuelConfig(83);
+    unknown257.players[0].clickRunModeCode = 257;
+    expect(battle::BattleRoom::create(sender, unknown257) == nullptr, "click run mode 257 rejected");
+}
+
+// 两种走跑码生成不同世界哈希；解码后的 setup 能复现同模式哈希。
+void testClickRunModeFinalHashesIndependent()
+{
+    auto runCfg = makeDuelConfig(84);
+    runCfg.players[0].clickRunModeCode = 0;
+    runCfg.players[1].clickRunModeCode = 0;
+    auto walkCfg = runCfg;
+    walkCfg.players[0].clickRunModeCode = 1;
+    walkCfg.players[1].clickRunModeCode = 1;
+
+    FakeSender runSender;
+    auto runRoom = battle::BattleRoom::create(runSender, runCfg);
+    expect(runRoom != nullptr, "Run room created");
+
+    FakeSender walkSender;
+    auto walkRoom = battle::BattleRoom::create(walkSender, walkCfg);
+    expect(walkRoom != nullptr, "WalkThenRun room created");
+    if (!runRoom || !walkRoom)
+        return;
+
+    const auto runHash  = runRoom->authority().world().hash();
+    const auto walkHash = walkRoom->authority().world().hash();
+    expect(runHash != walkHash, "click run modes produce distinct hashes");
+
+    mugen::sim::WorldSetup runDecoded;
+    expect(mugen::sim::net::decodeWorldSetup(
+               mugen::sim::net::encodeWorldSetup(runRoom->authority().world().setup()), runDecoded),
+           "Run setup codec round-trips");
+    expect(runDecoded.players[0].clickRunMode == mugen::sim::ClickRunMode::Run, "decoded Run slot 0");
+    expect(runDecoded.players[1].clickRunMode == mugen::sim::ClickRunMode::Run, "decoded Run slot 1");
+    mugen::sim::World replayedRun;
+    expect(!mugen::sim::bootstrapBattle(replayedRun, runDecoded).empty(), "decoded Run setup bootstraps");
+    expect(replayedRun.hash() == runHash, "decoded Run setup reproduces its world hash");
+
+    mugen::sim::WorldSetup walkDecoded;
+    expect(mugen::sim::net::decodeWorldSetup(
+               mugen::sim::net::encodeWorldSetup(walkRoom->authority().world().setup()), walkDecoded),
+           "WalkThenRun setup codec round-trips");
+    expect(walkDecoded.players[0].clickRunMode == mugen::sim::ClickRunMode::WalkThenRun,
+           "decoded WalkThenRun slot 0");
+    expect(walkDecoded.players[1].clickRunMode == mugen::sim::ClickRunMode::WalkThenRun,
+           "decoded WalkThenRun slot 1");
+    mugen::sim::World replayedWalk;
+    expect(!mugen::sim::bootstrapBattle(replayedWalk, walkDecoded).empty(),
+           "decoded WalkThenRun setup bootstraps");
+    expect(replayedWalk.hash() == walkHash, "decoded WalkThenRun setup reproduces its world hash");
+}
+
 // 决出胜负的 tick 先广播最后的确认帧，再发 BattleEndPush；结束帧即最后广播的帧。
 void testFinalFramesSentBeforeEnd()
 {
@@ -953,4 +1037,6 @@ void runBattleRoomTests()
     testDesyncResyncRebasesAcceptedFutureInputs();
     testHashWindowBounded();
     testFinalFramesSentBeforeEnd();
+    testAcceptsClickRunModesAndRejectsUnknown();
+    testClickRunModeFinalHashesIndependent();
 }

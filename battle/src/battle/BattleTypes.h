@@ -61,6 +61,8 @@ struct PlayerSlot
     std::int32_t professionId = 0;
     // 装配栏原始条目（slot 为 HotbarSlotId，leaf_id 0 为空）；只列出非空栏位，建房时展开为按栏位顺序的稠密数组。
     std::vector<PB::Types::SkillSlotInfo> hotbar;
+    // 方向点按走跑原始码（proto int32）；准入前不收窄、不转枚举。
+    std::int32_t clickRunModeCode = 0;
     // 外观，仅随 BattleStartPush 原样转发给客户端，不进入模拟。
     PB::Types::TownAppearance appearance;
     bool ready = false;

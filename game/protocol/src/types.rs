@@ -175,6 +175,13 @@ pub struct CharacterInfo {
     /// 服务端确认的技能等级；当前职业链未存档的叶子默认为已学 Lv1，保留其他职业已存等级。
     #[prost(message, repeated, tag = "17")]
     pub skill_levels: ::prost::alloc::vec::Vec<SkillLevelInfo>,
+    /// 当前角色已完成并确认的剧情 id。
+    #[prost(int64, repeated, tag = "18")]
+    pub story_seen: ::prost::alloc::vec::Vec<i64>,
+    /// Server-confirmed artifact slots; only occupied positions are stored,
+    /// an absent slot means empty and must not be padded with zero entries.
+    #[prost(message, repeated, tag = "19")]
+    pub artifact_slots: ::prost::alloc::vec::Vec<ArtifactSlotInfo>,
 }
 /// 武装实例（武装面板进度）。
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
@@ -215,6 +222,25 @@ pub struct SkillLevelInfo {
     pub leaf_id: i32,
     #[prost(int32, tag = "2")]
     pub level: i32,
+}
+/// Server-confirmed artifact slot state. `slot` is the explicit 1-based
+/// position, not a vector index. No SkillDef/buff/cd/delay travels on the wire.
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ArtifactSlotInfo {
+    /// 1-based artifact position (1 or 2).
+    #[prost(int32, tag = "1")]
+    pub slot: i32,
+    /// Armament config id; 0 means the slot is empty.
+    #[prost(int32, tag = "2")]
+    pub armament_id: i32,
+    /// Occupation id (1..4); 0 when the slot is empty.
+    #[prost(int32, tag = "3")]
+    pub occupation: i32,
+    /// Armament star (1..25); 0 when the slot is empty.
+    #[prost(int32, tag = "4")]
+    pub star: i32,
 }
 /// 宠物实例。
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
@@ -386,6 +412,9 @@ pub struct BattlePlayerSpec {
     /// 条目是否学会、是否主动等依赖配置的校验由 battle 服负责。
     #[prost(message, repeated, tag = "11")]
     pub hotbar: ::prost::alloc::vec::Vec<SkillSlotInfo>,
+    /// 方向点按走跑：0=Run，1=WalkThenRun；其他值由 battle 准入拒绝，不收窄、不替代。
+    #[prost(int32, tag = "12")]
+    pub click_run_mode: i32,
 }
 /// 单场战斗结束时单个玩家的结果。
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]

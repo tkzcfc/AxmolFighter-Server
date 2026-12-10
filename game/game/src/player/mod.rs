@@ -1,12 +1,14 @@
 mod account;
 
 pub(crate) use account::{argon2_semaphore, generate_dummy_password_hash};
+mod artifact_slot;
 mod battle;
 mod character;
 mod fashion_defaults;
 mod profession;
 mod progress;
 mod skill_upgrade;
+mod story;
 mod town;
 
 use std::sync::{Arc, Mutex};
@@ -73,6 +75,10 @@ impl SessionDelegate for PlayerSessionDelegate {
                 self.handle_profession_change(req).await.into()
             }
             MessageType::GameSkillUpgradeReq(req) => self.handle_skill_upgrade(req).await.into(),
+            MessageType::GameStoryCompleteReq(req) => self.handle_story_complete(req).await.into(),
+            MessageType::GameArtifactSlotSyncReq(req) => {
+                self.handle_artifact_slot_sync(req).await.into()
+            }
             other => {
                 warn!("no request handler for session={}", self.session_id);
                 drop(other);

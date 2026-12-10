@@ -197,6 +197,11 @@ std::unique_ptr<BattleRoom> BattleRoom::create(IBattleSender& sender, const Batt
                           config.battleId, slot.level, *roleId);
             return nullptr;
         }
+        if (slot.clickRunModeCode != 0 && slot.clickRunModeCode != 1)
+        {
+            spdlog::error("BattleRoom {}: rejected click run mode {}", config.battleId, slot.clickRunModeCode);
+            return nullptr;
+        }
         mugen::sim::PlayerSetup ps;
         ps.slot         = static_cast<uint32_t>(slot.slot);
         ps.roleId       = *roleId;
@@ -205,6 +210,8 @@ std::unique_ptr<BattleRoom> BattleRoom::create(IBattleSender& sender, const Batt
         ps.aiDifficulty = 0;
         ps.isAi         = false;
         ps.professionId = static_cast<mugen::conf::ProfessionId>(slot.professionId);
+        ps.clickRunMode = slot.clickRunModeCode == 1 ? mugen::sim::ClickRunMode::WalkThenRun
+                                                     : mugen::sim::ClickRunMode::Run;
         int32_t badSlot = 0;
         if (!buildHotbarLeafIds(slot.hotbar, ps.hotbarLeafIds, badSlot))
         {

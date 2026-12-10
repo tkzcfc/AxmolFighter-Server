@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
 use protocol::types::{
-    ArmamentInfo, CharacterInfo, DefaultSkin, EquipmentInfo, FashionInfo, PetInfo, SkillLevelInfo,
-    SkillSlotInfo,
+    ArmamentInfo, ArtifactSlotInfo, CharacterInfo, DefaultSkin, EquipmentInfo, FashionInfo,
+    PetInfo, SkillLevelInfo, SkillSlotInfo,
 };
 
 use super::GameShared;
@@ -66,6 +66,9 @@ pub struct CharacterProgress {
     pub armament_appearance_id: i32,
     pub skill_slots: Vec<SkillSlotInfo>,
     pub skill_levels: Vec<SkillLevelInfo>,
+    pub story_seen: Vec<i64>,
+    /// 服务端确认的神器槽位；只含已占用位置，缺失行表示空槽，不补零。
+    pub artifact_slots: Vec<ArtifactSlotInfo>,
     pub pets: Vec<PetInfo>,
     pub active_pet_id: i32,
 }
@@ -77,6 +80,8 @@ impl Default for CharacterProgress {
             armament_appearance_id: 0,
             skill_slots: Vec::new(),
             skill_levels: Vec::new(),
+            story_seen: Vec::new(),
+            artifact_slots: Vec::new(),
             pets: Vec::new(),
             active_pet_id: 0,
         }
@@ -143,6 +148,8 @@ impl GameShared {
             armament_appearance_id: progress.armament_appearance_id,
             skill_slots: progress.skill_slots,
             skill_levels: progress.skill_levels,
+            story_seen: progress.story_seen,
+            artifact_slots: progress.artifact_slots,
             pets: progress.pets,
             active_pet_id: progress.active_pet_id,
         }
@@ -199,6 +206,30 @@ impl GameShared {
         .map(|(leaf_id, level)| SkillLevelInfo { leaf_id, level })
         .collect();
 
+        let story_seen = sqlx::query_scalar::<_, i64>(
+            "SELECT story_id FROM character_story_seen WHERE character_id = $1 ORDER BY story_id ASC",
+        )
+        .bind(character_id)
+        .fetch_all(&self.pool)
+        .await?;
+
+        // 只存已占用槽位；缺失行即空槽，加载为空 vec，不补两个全零条目。
+        let artifact_slots = sqlx::query_as::<_, (i32, i32, i32, i32)>(
+            "SELECT slot, armament_id, occupation, star FROM character_artifact_slots \
+             WHERE character_id = $1 ORDER BY slot ASC",
+        )
+        .bind(character_id)
+        .fetch_all(&self.pool)
+        .await?
+        .into_iter()
+        .map(|(slot, armament_id, occupation, star)| ArtifactSlotInfo {
+            slot,
+            armament_id,
+            occupation,
+            star,
+        })
+        .collect();
+
         Ok(CharacterProgress {
             armaments: arm_rows
                 .into_iter()
@@ -219,6 +250,8 @@ impl GameShared {
                 .map(|(slot, leaf_id)| SkillSlotInfo { slot, leaf_id })
                 .collect(),
             skill_levels,
+            story_seen,
+            artifact_slots,
             pets: pet_rows
                 .into_iter()
                 .map(|(config_id, level, star)| PetInfo {

@@ -462,3 +462,52 @@ message SkillUpgradeResp {
     // 用于丢弃切换角色前的迟到响应；未选角色时为 0。
     int64 character_id = 6;
 }
+
+// 完成当前选中角色的一条剧情；重复请求保持成功且不重复写入。
+message StoryCompleteReq {
+    enum MsgId { None = 0; Id = 1512; }
+
+    // 剧情 id，必须为正数。
+    int64 story_id = 1;
+}
+
+message StoryCompleteResp {
+    enum MsgId { None = 0; Id = 1513; }
+
+    // 0=成功，2=未选角色/无所有权，3=剧情 id 无效，401=未登录/会话失效，-1=内部错误。
+    int32 code = 1;
+    string message = 2;
+    // 回显请求中的剧情 id，用于客户端丢弃迟到响应。
+    int64 story_id = 3;
+    // 服务端确认的角色 id；未选角色或未登录时为 0。
+    int64 character_id = 4;
+}
+
+// Persist the confirmed artifact slots of the selected character.
+// Slots carry their explicit 1-based position; an empty slot entry is all zeros
+// and clears that position, a missing position is left empty.
+message ArtifactSlotSyncReq {
+    enum MsgId { None = 0; Id = 1514; }
+
+    // At most two entries, one per position, each position may appear once.
+    repeated PB.Types.ArtifactSlotInfo slots = 1;
+}
+
+// Artifact slot save acknowledgement. The client only treats code 0 as
+// confirmed state and must not write any local store on failure.
+message ArtifactSlotSyncResp {
+    enum MsgId { None = 0; Id = 1515; }
+
+    // 0=success (idempotent re-save of the same set), 2=no selected/unowned
+    // character, 3=invalid slot shape, 4=duplicate occupation between two
+    // occupied slots, 5=armament not owned by this character,
+    // 401=not logged in, 405=in battle, 409=scene transition, -1=internal error.
+    int32 code = 1;
+    // English human-readable result text.
+    string message = 2;
+    // Server-confirmed occupied slots, sorted by slot; empty when all slots
+    // were cleared. Absent positions are empty and are never padded.
+    repeated PB.Types.ArtifactSlotInfo confirmed_slots = 3;
+    // Server-confirmed character id; 0 when no character was selected.
+    int64 character_id = 4;
+}

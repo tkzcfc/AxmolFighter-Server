@@ -43,6 +43,10 @@ pub enum MessageType {
     GameProfessionChangeResp(super::game::ProfessionChangeResp),
     GameSkillUpgradeReq(super::game::SkillUpgradeReq),
     GameSkillUpgradeResp(super::game::SkillUpgradeResp),
+    GameStoryCompleteReq(super::game::StoryCompleteReq),
+    GameStoryCompleteResp(super::game::StoryCompleteResp),
+    GameArtifactSlotSyncReq(super::game::ArtifactSlotSyncReq),
+    GameArtifactSlotSyncResp(super::game::ArtifactSlotSyncResp),
     BattleBattleReadyReq(super::battle::BattleReadyReq),
     BattleBattleStartPush(super::battle::BattleStartPush),
     BattleBattleInputPush(super::battle::BattleInputPush),
@@ -289,6 +293,26 @@ impl From<super::game::SkillUpgradeReq> for MessageType {
 impl From<super::game::SkillUpgradeResp> for MessageType {
     fn from(v: super::game::SkillUpgradeResp) -> Self {
         MessageType::GameSkillUpgradeResp(v)
+    }
+}
+impl From<super::game::StoryCompleteReq> for MessageType {
+    fn from(v: super::game::StoryCompleteReq) -> Self {
+        MessageType::GameStoryCompleteReq(v)
+    }
+}
+impl From<super::game::StoryCompleteResp> for MessageType {
+    fn from(v: super::game::StoryCompleteResp) -> Self {
+        MessageType::GameStoryCompleteResp(v)
+    }
+}
+impl From<super::game::ArtifactSlotSyncReq> for MessageType {
+    fn from(v: super::game::ArtifactSlotSyncReq) -> Self {
+        MessageType::GameArtifactSlotSyncReq(v)
+    }
+}
+impl From<super::game::ArtifactSlotSyncResp> for MessageType {
+    fn from(v: super::game::ArtifactSlotSyncResp) -> Self {
+        MessageType::GameArtifactSlotSyncResp(v)
     }
 }
 impl From<super::battle::BattleReadyReq> for MessageType {
@@ -558,6 +582,10 @@ pub fn get_message_id(message: &MessageType) -> Option<u32> {
         MessageType::GameProfessionChangeResp(_) => Some(1509u32),
         MessageType::GameSkillUpgradeReq(_) => Some(1510u32),
         MessageType::GameSkillUpgradeResp(_) => Some(1511u32),
+        MessageType::GameStoryCompleteReq(_) => Some(1512u32),
+        MessageType::GameStoryCompleteResp(_) => Some(1513u32),
+        MessageType::GameArtifactSlotSyncReq(_) => Some(1514u32),
+        MessageType::GameArtifactSlotSyncResp(_) => Some(1515u32),
         MessageType::BattleBattleReadyReq(_) => Some(20010u32),
         MessageType::BattleBattleStartPush(_) => Some(20011u32),
         MessageType::BattleBattleInputPush(_) => Some(20012u32),
@@ -763,6 +791,22 @@ pub fn decode_message(message_id: u32, bytes: &[u8]) -> Result<MessageType, Deco
         },
         1511u32 => match super::game::SkillUpgradeResp::decode(bytes) {
             Ok(message) => Ok(MessageType::GameSkillUpgradeResp(message)),
+            Err(err) => Err(err),
+        },
+        1512u32 => match super::game::StoryCompleteReq::decode(bytes) {
+            Ok(message) => Ok(MessageType::GameStoryCompleteReq(message)),
+            Err(err) => Err(err),
+        },
+        1513u32 => match super::game::StoryCompleteResp::decode(bytes) {
+            Ok(message) => Ok(MessageType::GameStoryCompleteResp(message)),
+            Err(err) => Err(err),
+        },
+        1514u32 => match super::game::ArtifactSlotSyncReq::decode(bytes) {
+            Ok(message) => Ok(MessageType::GameArtifactSlotSyncReq(message)),
+            Err(err) => Err(err),
+        },
+        1515u32 => match super::game::ArtifactSlotSyncResp::decode(bytes) {
+            Ok(message) => Ok(MessageType::GameArtifactSlotSyncResp(message)),
             Err(err) => Err(err),
         },
         20010u32 => match super::battle::BattleReadyReq::decode(bytes) {
@@ -990,6 +1034,10 @@ pub fn encode_message(message: &MessageType) -> Option<(u32, Vec<u8>)> {
         MessageType::GameProfessionChangeResp(msg) => Some((1509u32, msg.encode_to_vec())),
         MessageType::GameSkillUpgradeReq(msg) => Some((1510u32, msg.encode_to_vec())),
         MessageType::GameSkillUpgradeResp(msg) => Some((1511u32, msg.encode_to_vec())),
+        MessageType::GameStoryCompleteReq(msg) => Some((1512u32, msg.encode_to_vec())),
+        MessageType::GameStoryCompleteResp(msg) => Some((1513u32, msg.encode_to_vec())),
+        MessageType::GameArtifactSlotSyncReq(msg) => Some((1514u32, msg.encode_to_vec())),
+        MessageType::GameArtifactSlotSyncResp(msg) => Some((1515u32, msg.encode_to_vec())),
         MessageType::BattleBattleReadyReq(msg) => Some((20010u32, msg.encode_to_vec())),
         MessageType::BattleBattleStartPush(msg) => Some((20011u32, msg.encode_to_vec())),
         MessageType::BattleBattleInputPush(msg) => Some((20012u32, msg.encode_to_vec())),
@@ -1080,6 +1128,10 @@ pub fn get_message_size(message: &MessageType) -> usize {
         MessageType::GameProfessionChangeResp(msg) => msg.encoded_len(),
         MessageType::GameSkillUpgradeReq(msg) => msg.encoded_len(),
         MessageType::GameSkillUpgradeResp(msg) => msg.encoded_len(),
+        MessageType::GameStoryCompleteReq(msg) => msg.encoded_len(),
+        MessageType::GameStoryCompleteResp(msg) => msg.encoded_len(),
+        MessageType::GameArtifactSlotSyncReq(msg) => msg.encoded_len(),
+        MessageType::GameArtifactSlotSyncResp(msg) => msg.encoded_len(),
         MessageType::BattleBattleReadyReq(msg) => msg.encoded_len(),
         MessageType::BattleBattleStartPush(msg) => msg.encoded_len(),
         MessageType::BattleBattleInputPush(msg) => msg.encoded_len(),
@@ -1170,6 +1222,10 @@ pub fn encode_raw_message(message: &MessageType, buf: &mut impl BufMut) {
         MessageType::GameProfessionChangeResp(msg) => msg.encode_raw(buf),
         MessageType::GameSkillUpgradeReq(msg) => msg.encode_raw(buf),
         MessageType::GameSkillUpgradeResp(msg) => msg.encode_raw(buf),
+        MessageType::GameStoryCompleteReq(msg) => msg.encode_raw(buf),
+        MessageType::GameStoryCompleteResp(msg) => msg.encode_raw(buf),
+        MessageType::GameArtifactSlotSyncReq(msg) => msg.encode_raw(buf),
+        MessageType::GameArtifactSlotSyncResp(msg) => msg.encode_raw(buf),
         MessageType::BattleBattleReadyReq(msg) => msg.encode_raw(buf),
         MessageType::BattleBattleStartPush(msg) => msg.encode_raw(buf),
         MessageType::BattleBattleInputPush(msg) => msg.encode_raw(buf),
@@ -1261,6 +1317,10 @@ pub fn serialize_to_json(message: &MessageType) -> serde_json::Result<String> {
         MessageType::GameProfessionChangeResp(msg) => serde_json::to_string(&msg),
         MessageType::GameSkillUpgradeReq(msg) => serde_json::to_string(&msg),
         MessageType::GameSkillUpgradeResp(msg) => serde_json::to_string(&msg),
+        MessageType::GameStoryCompleteReq(msg) => serde_json::to_string(&msg),
+        MessageType::GameStoryCompleteResp(msg) => serde_json::to_string(&msg),
+        MessageType::GameArtifactSlotSyncReq(msg) => serde_json::to_string(&msg),
+        MessageType::GameArtifactSlotSyncResp(msg) => serde_json::to_string(&msg),
         MessageType::BattleBattleReadyReq(msg) => serde_json::to_string(&msg),
         MessageType::BattleBattleStartPush(msg) => serde_json::to_string(&msg),
         MessageType::BattleBattleInputPush(msg) => serde_json::to_string(&msg),

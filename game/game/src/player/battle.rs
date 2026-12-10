@@ -549,6 +549,7 @@ fn battle_player_spec(
         appearance: Some(town_appearance_from_character(character)),
         profession_id: profession.0,
         hotbar: battle_hotbar(tables, profession, &character.skill_slots)?,
+        click_run_mode: 0,
     })
 }
 

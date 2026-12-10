@@ -258,6 +258,7 @@ battle::SerializedMessagePtr BattleServer::onBattleCreate(battle::ServerSource s
         slot.professionId = player.profession_id();
         slot.hotbar.assign(player.hotbar().begin(), player.hotbar().end());
         slot.appearance = player.appearance();
+        slot.clickRunModeCode = player.click_run_mode();
         config.players.push_back(slot);
     }
 
