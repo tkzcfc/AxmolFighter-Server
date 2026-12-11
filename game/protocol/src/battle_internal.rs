@@ -431,6 +431,120 @@ pub mod battle_cancel_resp {
     }
 }
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct BattleRemovePartyMemberReq {
+    #[prost(uint32, tag = "1")]
+    pub battle_id: u32,
+    #[prost(uint64, tag = "2")]
+    pub party_dungeon_id: u64,
+    #[prost(int64, tag = "3")]
+    pub player_id: i64,
+    #[prost(uint32, tag = "4")]
+    pub session_id: u32,
+}
+/// Nested message and enum types in `BattleRemovePartyMemberReq`.
+pub mod battle_remove_party_member_req {
+    #[cfg_attr(
+        feature = "serde-serialize",
+        derive(serde::Serialize, serde::Deserialize)
+    )]
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
+    #[repr(i32)]
+    pub enum MsgId {
+        None = 0,
+        Id = 60007,
+    }
+    impl MsgId {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                MsgId::None => "None",
+                MsgId::Id => "Id",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "None" => Some(Self::None),
+                "Id" => Some(Self::Id),
+                _ => None,
+            }
+        }
+    }
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct BattleRemovePartyMemberResp {
+    #[prost(int32, tag = "1")]
+    pub code: i32,
+    #[prost(uint32, tag = "2")]
+    pub battle_id: u32,
+    #[prost(uint64, tag = "3")]
+    pub party_dungeon_id: u64,
+    #[prost(int64, tag = "4")]
+    pub player_id: i64,
+    #[prost(uint32, tag = "5")]
+    pub session_id: u32,
+}
+/// Nested message and enum types in `BattleRemovePartyMemberResp`.
+pub mod battle_remove_party_member_resp {
+    #[cfg_attr(
+        feature = "serde-serialize",
+        derive(serde::Serialize, serde::Deserialize)
+    )]
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
+    #[repr(i32)]
+    pub enum MsgId {
+        None = 0,
+        Id = 60008,
+    }
+    impl MsgId {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                MsgId::None => "None",
+                MsgId::Id => "Id",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "None" => Some(Self::None),
+                "Id" => Some(Self::Id),
+                _ => None,
+            }
+        }
+    }
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
 pub enum BattleMode {

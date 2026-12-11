@@ -235,12 +235,12 @@ impl GameShared {
                 .into_iter()
                 .map(
                     |(config_id, level, star, grade, skin_id, skill_id)| ArmamentInfo {
-                    config_id,
-                    level,
-                    star,
-                    grade,
-                    skin_id,
-                    skill_id,
+                        config_id,
+                        level,
+                        star,
+                        grade,
+                        skin_id,
+                        skill_id,
                     },
                 )
                 .collect(),

@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::future::{Future, poll_fn};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -25,16 +26,24 @@ use crate::tables::GameTables;
 mod data;
 pub(crate) use data::{CharacterProgress, backfill_character_professions};
 mod party;
+#[cfg(test)]
+mod party_regressions;
 pub(crate) use party::{
-    PARTY_MEMBER_LIMIT, PartyDungeonMemberReturn, PartyDungeonRecord, PartyError, PartyMember,
-    PartyPresence, PartyRemoval, PartySnapshot, PendingPartyInvite, PendingPartyJoin,
-    validate_name,
+    PARTY_MEMBER_LIMIT, PartyDungeonMemberReturn, PartyDungeonMemberStatus, PartyDungeonRecord,
+    PartyError, PartyMember, PartyPresence, PartyRemoval, PartySnapshot, PendingPartyInvite,
+    PendingPartyJoin, validate_name,
 };
 
 #[derive(Clone, Copy)]
 pub(crate) struct BattleSessionState {
     pub battle_id: u32,
     pub battle_instance_id: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct TownSessionState {
+    instance_id: u32,
+    generation: u64,
 }
 
 /// 玩家（账号）当前所在的进行中联网战斗。以 player_id 为键、独立于 session：
@@ -57,6 +66,12 @@ pub(crate) struct ActivePlayerBattle {
 pub(crate) struct BattleRecord {
     pub battle_instance_id: u32,
     pub player_ids: Vec<i64>,
+}
+
+#[derive(Default)]
+struct BattleServiceLifecycle {
+    epoch: u128,
+    instances: HashMap<u32, bool>,
 }
 
 /// 决斗邀请有效期：超时后邀请作废，目标不能再接受。
@@ -105,18 +120,23 @@ pub struct GameShared {
     player_battles: Mutex<HashMap<i64, ActivePlayerBattle>>,
     active_battles: Mutex<HashMap<u32, BattleRecord>>,
     session_transitions: Mutex<HashSet<u32>>,
-    town_sessions: Mutex<HashMap<u32, u32>>,
+    town_sessions: Mutex<HashMap<u32, TownSessionState>>,
     town_instance_sessions: Mutex<HashMap<u32, HashSet<u32>>>,
     pending_duels: Mutex<HashMap<u32, PendingDuel>>,
     party_authority: Mutex<party::PartyAuthority>,
     party_dungeons: Mutex<HashMap<u32, PartyDungeonRecord>>,
+    party_dungeon_member_status: Mutex<HashMap<(u32, u32), PartyDungeonMemberStatus>>,
+    party_battle_route_attempts: Mutex<HashMap<(u32, u32), u32>>,
     party_recovery_tasks: Mutex<HashSet<u32>>,
+    battle_service_lifecycle: Mutex<BattleServiceLifecycle>,
+    town_service_lifecycle: Mutex<BattleServiceLifecycle>,
     selected_characters: Mutex<HashMap<u32, protocol::types::CharacterInfo>>,
     pub dummy_password_hash: String,
     pub argon2_limiter: Semaphore,
     self_weak: OnceLock<Weak<Self>>,
     random_seed_counter: AtomicU64,
     party_dungeon_counter: AtomicU64,
+    town_binding_counter: AtomicU64,
 }
 
 impl GameShared {
@@ -150,13 +170,18 @@ impl GameShared {
                 pending_duels: Mutex::new(HashMap::new()),
                 party_authority: Mutex::new(party::PartyAuthority::default()),
                 party_dungeons: Mutex::new(HashMap::new()),
+                party_dungeon_member_status: Mutex::new(HashMap::new()),
+                party_battle_route_attempts: Mutex::new(HashMap::new()),
                 party_recovery_tasks: Mutex::new(HashSet::new()),
+                battle_service_lifecycle: Mutex::new(BattleServiceLifecycle::default()),
+                town_service_lifecycle: Mutex::new(BattleServiceLifecycle::default()),
                 selected_characters: Mutex::new(HashMap::new()),
                 dummy_password_hash: generate_dummy_password_hash(),
                 argon2_limiter: argon2_semaphore(),
                 self_weak: OnceLock::new(),
                 random_seed_counter: AtomicU64::new(seed_init.max(1)),
                 party_dungeon_counter: AtomicU64::new(seed_init.rotate_left(17).max(1)),
+                town_binding_counter: AtomicU64::new(0),
             };
             s.self_weak.set(weak.clone()).ok();
             s
@@ -230,6 +255,29 @@ impl GameShared {
 
     pub(crate) fn clear_battle_session(&self, session_id: u32) {
         let old = self.battle_sessions.lock().unwrap().remove(&session_id);
+        self.remove_battle_instance_session(session_id, old);
+    }
+
+    fn clear_battle_session_for_run(
+        &self,
+        session_id: u32,
+        battle_id: u32,
+        battle_instance_id: u32,
+    ) {
+        let old = {
+            let mut sessions = self.battle_sessions.lock().unwrap();
+            if sessions.get(&session_id).is_some_and(|state| {
+                state.battle_id == battle_id && state.battle_instance_id == battle_instance_id
+            }) {
+                sessions.remove(&session_id)
+            } else {
+                None
+            }
+        };
+        self.remove_battle_instance_session(session_id, old);
+    }
+
+    fn remove_battle_instance_session(&self, session_id: u32, old: Option<BattleSessionState>) {
         if let Some(state) = old {
             let mut by_instance = self.battle_instance_sessions.lock().unwrap();
             if let Some(sessions) = by_instance.get_mut(&state.battle_instance_id) {
@@ -316,34 +364,56 @@ impl GameShared {
     }
 
     pub(crate) fn bind_town_session(&self, session_id: u32, town_instance_id: u32) {
-        self.clear_town_session(session_id);
-        self.town_sessions
-            .lock()
-            .unwrap()
-            .insert(session_id, town_instance_id);
-        self.town_instance_sessions
-            .lock()
-            .unwrap()
+        let _lifecycle = self.town_service_lifecycle.lock().unwrap();
+        let mut towns = self.town_sessions.lock().unwrap();
+        let mut by_instance = self.town_instance_sessions.lock().unwrap();
+        if let Some(old) = towns.get(&session_id) {
+            if let Some(sessions) = by_instance.get_mut(&old.instance_id) {
+                sessions.remove(&session_id);
+                if sessions.is_empty() {
+                    by_instance.remove(&old.instance_id);
+                }
+            }
+        }
+        let generation = self
+            .town_binding_counter
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+                value.checked_add(1)
+            })
+            .expect("Town binding generation exhausted");
+        towns.insert(
+            session_id,
+            TownSessionState {
+                instance_id: town_instance_id,
+                generation,
+            },
+        );
+        by_instance
             .entry(town_instance_id)
             .or_default()
             .insert(session_id);
     }
 
     pub(crate) fn clear_town_session(&self, session_id: u32) {
-        let old = self.town_sessions.lock().unwrap().remove(&session_id);
-        if let Some(town_instance_id) = old {
+        let mut towns = self.town_sessions.lock().unwrap();
+        let old = towns.remove(&session_id);
+        if let Some(state) = old {
             let mut by_instance = self.town_instance_sessions.lock().unwrap();
-            if let Some(sessions) = by_instance.get_mut(&town_instance_id) {
+            if let Some(sessions) = by_instance.get_mut(&state.instance_id) {
                 sessions.remove(&session_id);
                 if sessions.is_empty() {
-                    by_instance.remove(&town_instance_id);
+                    by_instance.remove(&state.instance_id);
                 }
             }
         }
     }
 
     pub(crate) fn town_instance_for_session(&self, session_id: u32) -> Option<u32> {
-        self.town_sessions.lock().unwrap().get(&session_id).copied()
+        self.town_sessions
+            .lock()
+            .unwrap()
+            .get(&session_id)
+            .map(|state| state.instance_id)
     }
 
     pub(crate) fn session_in_battle(&self, session_id: u32) -> bool {
@@ -392,6 +462,7 @@ impl GameShared {
                 from_name: from.name,
                 from_class_id: from.class_id,
                 invitation_id: invite.invitation_id,
+                remaining_ms: invite.remaining_ms(now),
             });
             self.send_msg(&push, 0, sessions[&target_player_id]);
             Ok(invite)
@@ -486,7 +557,9 @@ impl GameShared {
             if sessions.get(player_id) != Some(session_id) {
                 return Err(PartyError::InactiveSession);
             }
-            if towns.get(session_id) != Some(&presence.town_instance_id) {
+            if towns.get(session_id).map(|state| state.instance_id)
+                != Some(presence.town_instance_id)
+            {
                 return Err(PartyError::NotInTown);
             }
         }
@@ -496,6 +569,55 @@ impl GameShared {
 
     pub(crate) fn party_for_player(&self, player_id: i64) -> Option<PartySnapshot> {
         self.party_authority.lock().unwrap().party_for(player_id)
+    }
+
+    pub(crate) fn party_has_offline_member(&self, party_id: u64) -> bool {
+        self.party_authority
+            .lock()
+            .unwrap()
+            .has_offline_member(party_id)
+    }
+
+    pub(crate) fn party_member_character_id(&self, player_id: i64) -> Option<i64> {
+        self.party_authority
+            .lock()
+            .unwrap()
+            .party_for(player_id)?
+            .members
+            .into_iter()
+            .find(|member| member.player_id == player_id)
+            .map(|member| member.character_id)
+    }
+
+    /// Publish the authoritative roster only after the current session confirms
+    /// the retained character, so login-time pushes cannot be lost by UI reset.
+    pub(crate) fn confirm_party_member_session(
+        &self,
+        player_id: i64,
+        session_id: u32,
+        character_id: i64,
+    ) -> Result<Option<PartySnapshot>, PartyError> {
+        let sessions = self.account_sessions.lock().unwrap();
+        if sessions.get(&player_id) != Some(&session_id) {
+            return Err(PartyError::InactiveSession);
+        }
+        let mut authority = self.party_authority.lock().unwrap();
+        let Some(current) = authority.party_for(player_id) else {
+            return Ok(None);
+        };
+        if current
+            .members
+            .iter()
+            .find(|member| member.player_id == player_id)
+            .is_none_or(|member| member.character_id != character_id)
+        {
+            return Err(PartyError::PartyChanged);
+        }
+        let party = authority
+            .set_online(player_id, true)
+            .ok_or(PartyError::PartyChanged)?;
+        self.notify_party_with_sessions(&party, &sessions);
+        Ok(Some(party))
     }
 
     pub(crate) fn remove_party_member(&self, player_id: i64) -> Option<PartyRemoval> {
@@ -511,18 +633,66 @@ impl GameShared {
         self.remove_party_member_with_sessions(player_id, &sessions)
     }
 
-    fn remove_party_member_with_sessions(
+    /// Explicit client departure. Disconnect handling marks a retained slot
+    /// offline through `on_session_offline` and never calls this path.
+    pub(crate) fn remove_party_member_explicit_for_session(
         &self,
-        player_id: i64,
-        sessions: &HashMap<i64, u32>,
+        session_id: u32,
     ) -> Option<PartyRemoval> {
+        let sessions = self.account_sessions.lock().unwrap();
+        let player_id = sessions
+            .iter()
+            .find_map(|(id, sid)| (*sid == session_id).then_some(*id))?;
+        self.remove_party_member_with_sessions(player_id, &sessions)
+    }
+
+    pub(crate) fn kick_offline_party_member(
+        &self,
+        captain_session_id: u32,
+        expected: &PartySnapshot,
+        captain_player_id: i64,
+        target_player_id: i64,
+    ) -> Result<Option<PartySnapshot>, PartyError> {
+        let sessions = self.account_sessions.lock().unwrap();
+        if sessions.get(&captain_player_id) != Some(&captain_session_id) {
+            return Err(PartyError::InactiveSession);
+        }
         let mut authority = self.party_authority.lock().unwrap();
-        let removal = authority.remove_member(player_id)?;
+        if authority.party_for(captain_player_id).as_ref() != Some(expected)
+            || expected.leader_player_id != captain_player_id
+            || target_player_id == captain_player_id
+            || authority
+                .party_for(target_player_id)
+                .as_ref()
+                .map(|party| party.party_id)
+                != Some(expected.party_id)
+            || !authority.is_offline(target_player_id)
+        {
+            return Err(PartyError::PartyChanged);
+        }
+        let was_captain = authority
+            .party_for(target_player_id)
+            .is_some_and(|party| party.leader_player_id == target_player_id);
+        let removal = authority
+            .remove_member(target_player_id)
+            .ok_or(PartyError::PartyChanged)?;
+        self.notify_party_removal(&authority, &sessions, &removal, was_captain);
+        Ok(removal.remaining)
+    }
+
+    fn notify_party_removal(
+        &self,
+        authority: &party::PartyAuthority,
+        sessions: &HashMap<i64, u32>,
+        removal: &PartyRemoval,
+        was_captain: bool,
+    ) {
         for member_id in &removal.previous_member_ids {
             let Some(session_id) = sessions.get(member_id).copied() else {
                 continue;
             };
-            let message = if *member_id == removal.removed_player_id {
+            let message = if *member_id == removal.removed_player_id || removal.remaining.is_none()
+            {
                 protocol::game::PartyStatePush {
                     party_id: removal.party_id,
                     members: vec![],
@@ -531,7 +701,8 @@ impl GameShared {
                     revision: removal.revision,
                     in_dungeon: false,
                 }
-            } else if let Some(party) = &removal.remaining {
+            } else {
+                let party = removal.remaining.as_ref().unwrap();
                 protocol::game::PartyStatePush {
                     party_id: party.party_id,
                     members: party.member_info(),
@@ -540,19 +711,85 @@ impl GameShared {
                     revision: party.revision,
                     in_dungeon: party.in_dungeon,
                 }
-            } else {
-                protocol::game::PartyStatePush {
-                    party_id: removal.party_id,
-                    members: vec![],
-                    leader_player_id: 0,
-                    name: String::new(),
-                    revision: removal.revision,
-                    in_dungeon: false,
-                }
             };
             self.send_msg(&MessageType::GamePartyStatePush(message), 0, session_id);
         }
+        if was_captain && let Some(party) = &removal.remaining {
+            self.notify_pending_party_joins(authority, party, sessions, Instant::now());
+        }
+    }
+
+    fn mark_party_member_offline_with_sessions(
+        &self,
+        player_id: i64,
+        sessions: &mut HashMap<i64, u32>,
+    ) {
+        let mut authority = self.party_authority.lock().unwrap();
+        let previous = authority.party_for(player_id);
+        let party = authority.mark_offline(player_id);
+        sessions.remove(&player_id);
+        let online_sessions: HashMap<_, _> = sessions
+            .iter()
+            .filter(|(id, _)| !authority.is_offline(**id))
+            .map(|(id, session_id)| (*id, *session_id))
+            .collect();
+        let Some(party) = party else {
+            return;
+        };
+        self.notify_party_with_sessions(&party, &online_sessions);
+        if previous
+            .as_ref()
+            .is_some_and(|old| old.leader_player_id != party.leader_player_id)
+        {
+            self.notify_pending_party_joins(&authority, &party, &online_sessions, Instant::now());
+        }
+    }
+
+    fn remove_party_member_with_sessions(
+        &self,
+        player_id: i64,
+        sessions: &HashMap<i64, u32>,
+    ) -> Option<PartyRemoval> {
+        let mut authority = self.party_authority.lock().unwrap();
+        let was_captain = authority
+            .party_for(player_id)
+            .is_some_and(|party| party.leader_player_id == player_id);
+        let removal = authority.remove_member(player_id)?;
+        self.notify_party_removal(&authority, sessions, &removal, was_captain);
         Some(removal)
+    }
+
+    fn notify_pending_party_joins(
+        &self,
+        authority: &party::PartyAuthority,
+        party: &PartySnapshot,
+        sessions: &HashMap<i64, u32>,
+        now: Instant,
+    ) {
+        let Some(captain_session) = sessions.get(&party.leader_player_id) else {
+            return;
+        };
+        for request in authority.pending_join_requests(party.party_id, now) {
+            let Some(requester_session) = sessions.get(&request.requester_player_id) else {
+                continue;
+            };
+            let Some(character) = self.character_for_session(*requester_session) else {
+                continue;
+            };
+            self.send_msg(
+                &MessageType::GamePartyJoinRequestPush(protocol::game::PartyJoinRequestPush {
+                    party_id: request.party_id,
+                    requester_player_id: request.requester_player_id,
+                    requester_name: character.name,
+                    requester_class_id: character.class_id,
+                    requester_level: character.level,
+                    request_id: request.request_id,
+                    remaining_ms: request.remaining_ms(now),
+                }),
+                0,
+                *captain_session,
+            );
+        }
     }
 
     fn notify_party_with_sessions(&self, party: &PartySnapshot, sessions: &HashMap<i64, u32>) {
@@ -664,11 +901,241 @@ impl GameShared {
             }
         }
         let battle_id = record.battle_id;
+        let sessions: Vec<_> = record
+            .members
+            .iter()
+            .map(|member| member.session_id)
+            .collect();
         self.party_dungeons
             .lock()
             .unwrap()
             .insert(battle_id, record);
+        let mut status = self.party_dungeon_member_status.lock().unwrap();
+        for session_id in sessions {
+            status.insert((battle_id, session_id), PartyDungeonMemberStatus::Active);
+        }
         Ok(())
+    }
+
+    pub(crate) fn mark_party_battle_route_attempt(
+        &self,
+        battle_id: u32,
+        session_id: u32,
+        battle_instance_id: u32,
+    ) -> bool {
+        let records = self.party_dungeons.lock().unwrap();
+        let Some(record) = records.get(&battle_id) else {
+            return false;
+        };
+        if record.battle_instance_id != battle_instance_id
+            || !record
+                .members
+                .iter()
+                .any(|member| member.session_id == session_id)
+        {
+            return false;
+        }
+        self.party_battle_route_attempts
+            .lock()
+            .unwrap()
+            .insert((battle_id, session_id), battle_instance_id);
+        true
+    }
+
+    fn clear_party_battle_route_attempt(
+        &self,
+        battle_id: u32,
+        session_id: u32,
+        battle_instance_id: u32,
+    ) {
+        let mut attempts = self.party_battle_route_attempts.lock().unwrap();
+        if attempts.get(&(battle_id, session_id)) == Some(&battle_instance_id) {
+            attempts.remove(&(battle_id, session_id));
+        }
+    }
+
+    pub(crate) fn party_dungeon_for_party(&self, party_id: u64) -> Option<PartyDungeonRecord> {
+        self.party_dungeons
+            .lock()
+            .unwrap()
+            .values()
+            .find(|record| record.party_id == party_id)
+            .cloned()
+    }
+
+    pub(crate) fn begin_party_dungeon_member_leave(
+        &self,
+        player_id: i64,
+        session_id: u32,
+    ) -> Result<(PartyDungeonRecord, PartyDungeonMemberReturn), PartyError> {
+        let sessions = self.account_sessions.lock().unwrap();
+        if sessions.get(&player_id) != Some(&session_id) {
+            return Err(PartyError::InactiveSession);
+        }
+        let authority = self.party_authority.lock().unwrap();
+        let party = authority
+            .party_for(player_id)
+            .ok_or(PartyError::NotInParty)?;
+        if !party.in_dungeon || !authority.is_online(player_id) {
+            return Err(PartyError::PartyChanged);
+        }
+        let records = self.party_dungeons.lock().unwrap();
+        let record = records
+            .get(
+                &self
+                    .active_battle_for_player(player_id)
+                    .ok_or(PartyError::PartyChanged)?
+                    .battle_id,
+            )
+            .filter(|record| record.party_id == party.party_id)
+            .cloned()
+            .ok_or(PartyError::PartyChanged)?;
+        let member = record
+            .members
+            .iter()
+            .find(|member| member.player_id == player_id && member.session_id == session_id)
+            .cloned()
+            .ok_or(PartyError::PartyChanged)?;
+        let mut statuses = self.party_dungeon_member_status.lock().unwrap();
+        let state = statuses.entry((record.battle_id, session_id)).or_default();
+        if *state != PartyDungeonMemberStatus::Active {
+            return Err(PartyError::PartyChanged);
+        }
+        *state = PartyDungeonMemberStatus::Removing;
+        Ok((record, member))
+    }
+
+    pub(crate) fn finish_party_dungeon_member_removal(
+        &self,
+        battle_id: u32,
+        party_dungeon_id: u64,
+        player_id: i64,
+        session_id: u32,
+        accepted: bool,
+    ) -> bool {
+        let records = self.party_dungeons.lock().unwrap();
+        let matches = records.get(&battle_id).is_some_and(|record| {
+            record.party_dungeon_id == party_dungeon_id
+                && record
+                    .members
+                    .iter()
+                    .any(|member| member.player_id == player_id && member.session_id == session_id)
+        });
+        if !matches {
+            return false;
+        }
+        let mut statuses = self.party_dungeon_member_status.lock().unwrap();
+        let state = statuses.entry((battle_id, session_id)).or_default();
+        if *state != PartyDungeonMemberStatus::Removing {
+            return false;
+        }
+        *state = if accepted {
+            PartyDungeonMemberStatus::Returning
+        } else {
+            PartyDungeonMemberStatus::Active
+        };
+        true
+    }
+
+    pub(crate) fn party_dungeon_member_status(
+        &self,
+        battle_id: u32,
+        session_id: u32,
+    ) -> PartyDungeonMemberStatus {
+        self.party_dungeon_member_status
+            .lock()
+            .unwrap()
+            .get(&(battle_id, session_id))
+            .copied()
+            .unwrap_or(PartyDungeonMemberStatus::Active)
+    }
+
+    pub(crate) fn battle_enrollment_epoch(&self) -> u128 {
+        self.battle_service_lifecycle.lock().unwrap().epoch
+    }
+
+    pub(crate) fn enroll_party_dungeon(&self, epoch: u128, record: PartyDungeonRecord) -> bool {
+        self.enroll_party_dungeon_with_route_attempts(epoch, record, &[])
+    }
+
+    pub(crate) fn enroll_party_dungeon_with_route_attempts(
+        &self,
+        epoch: u128,
+        record: PartyDungeonRecord,
+        initially_bound_sessions: &[u32],
+    ) -> bool {
+        let lifecycle = self.battle_service_lifecycle.lock().unwrap();
+        if lifecycle.epoch != epoch
+            || lifecycle.instances.get(&record.battle_instance_id) == Some(&false)
+        {
+            return false;
+        }
+        assert!(initially_bound_sessions.iter().all(|session_id| {
+            record
+                .members
+                .iter()
+                .any(|member| member.session_id == *session_id)
+        }));
+        // Lifecycle -> active battles -> party records is also the result validation order.
+        let mut active = self.active_battles.lock().unwrap();
+        self.register_party_dungeon(record.clone())
+            .expect("validated return intent");
+        let mut route_attempts = self.party_battle_route_attempts.lock().unwrap();
+        for session_id in initially_bound_sessions {
+            route_attempts.insert((record.battle_id, *session_id), record.battle_instance_id);
+        }
+        active.insert(
+            record.battle_id,
+            BattleRecord {
+                battle_instance_id: record.battle_instance_id,
+                player_ids: record
+                    .members
+                    .iter()
+                    .map(|member| member.player_id)
+                    .collect(),
+            },
+        );
+        true
+    }
+
+    pub(crate) async fn request_party_battle_timeout(
+        &self,
+        record: &PartyDungeonRecord,
+        message: MessageType,
+        timeout: Duration,
+    ) -> Result<MessageType, RpcError> {
+        let request = self.request_server_timeout(
+            ServerSource::new(SERVICE_ID_BATTLE, record.battle_instance_id as i32),
+            message,
+            timeout,
+        );
+        tokio::pin!(request);
+        let mut sent = false;
+        poll_fn(|cx| {
+            if sent {
+                // Complete the original RPC so its response/timeout removes its
+                // pending entry. Offline recovery supersedes any subsequent send.
+                return request.as_mut().poll(cx);
+            }
+            // Polling first enqueues the RPC synchronously. Serialize that send with
+            // offline/online, so an old room can never be canceled on a replacement process.
+            let lifecycle = self.battle_service_lifecycle.lock().unwrap();
+            if lifecycle.instances.get(&record.battle_instance_id) == Some(&false)
+                || self
+                    .active_battles
+                    .lock()
+                    .unwrap()
+                    .get(&record.battle_id)
+                    .is_none_or(|active| active.battle_instance_id != record.battle_instance_id)
+            {
+                return std::task::Poll::Ready(Err(RpcError::Send(
+                    "party battle destination is no longer active".into(),
+                )));
+            }
+            sent = true;
+            request.as_mut().poll(cx)
+        })
+        .await
     }
 
     pub(crate) fn publish_party_dungeon_start(
@@ -676,6 +1143,7 @@ impl GameShared {
         expected: &PartySnapshot,
         record: &PartyDungeonRecord,
     ) -> bool {
+        let _lifecycle = self.battle_service_lifecycle.lock().unwrap();
         let sessions = self.account_sessions.lock().unwrap();
         let authority = self.party_authority.lock().unwrap();
         let active = self.active_battles.lock().unwrap();
@@ -710,6 +1178,14 @@ impl GameShared {
 
     pub(crate) fn clear_party_dungeon(&self, battle_id: u32) {
         self.party_dungeons.lock().unwrap().remove(&battle_id);
+        self.party_dungeon_member_status
+            .lock()
+            .unwrap()
+            .retain(|(current_battle_id, _), _| *current_battle_id != battle_id);
+        self.party_battle_route_attempts
+            .lock()
+            .unwrap()
+            .retain(|(current_battle_id, _), _| *current_battle_id != battle_id);
     }
 
     pub(crate) fn party_dungeon(&self, battle_id: u32) -> Option<PartyDungeonRecord> {
@@ -718,16 +1194,41 @@ impl GameShared {
 
     pub(crate) fn request_party_join(
         &self,
-        party_id: u64,
-        requester_player_id: i64,
+        expected: &PartySnapshot,
+        requester: PartyMember,
         presence: &PartyPresence,
         now: Instant,
     ) -> Result<PendingPartyJoin, PartyError> {
         self.with_party_presence(presence, |authority, sessions| {
-            let request = authority.request_join(party_id, requester_player_id, now)?;
-            if !sessions.contains_key(&requester_player_id) {
+            if authority.inspect(expected.party_id).as_ref() != Some(expected) {
+                return Err(PartyError::PartyChanged);
+            }
+            if sessions.get(&requester.player_id)
+                != presence
+                    .participants
+                    .iter()
+                    .find(|(player_id, _)| *player_id == requester.player_id)
+                    .map(|(_, session)| session)
+            {
                 return Err(PartyError::InactiveSession);
             }
+            let captain_session = sessions
+                .get(&expected.leader_player_id)
+                .ok_or(PartyError::InactiveSession)?;
+            let request = authority.request_join(expected.party_id, requester.player_id, now)?;
+            self.send_msg(
+                &MessageType::GamePartyJoinRequestPush(protocol::game::PartyJoinRequestPush {
+                    party_id: request.party_id,
+                    requester_player_id: requester.player_id,
+                    requester_name: requester.name,
+                    requester_class_id: requester.class_id,
+                    requester_level: requester.level,
+                    request_id: request.request_id,
+                    remaining_ms: request.remaining_ms(now),
+                }),
+                0,
+                *captain_session,
+            );
             Ok(request)
         })
     }
@@ -819,6 +1320,7 @@ impl GameShared {
                 target_player_id,
             )?;
             self.notify_party_with_sessions(&party, sessions);
+            self.notify_pending_party_joins(authority, &party, sessions, Instant::now());
             Ok(party)
         })
     }
@@ -903,50 +1405,133 @@ impl GameShared {
         self.leave_town_session(session_id, true).await
     }
 
-    async fn leave_town_session(&self, session_id: u32, remove_party: bool) -> bool {
+    pub(crate) async fn leave_town_session(&self, session_id: u32, remove_party: bool) -> bool {
+        self.leave_town_session_timeout(session_id, remove_party, Duration::from_secs(10))
+            .await
+    }
+
+    async fn leave_town_session_timeout(
+        &self,
+        session_id: u32,
+        remove_party: bool,
+        timeout: Duration,
+    ) -> bool {
         use protocol::town_internal::TownLeaveSceneReq;
 
-        let Some(town_instance_id) = self.town_instance_for_session(session_id) else {
-            return true;
-        };
-        let player_id = {
+        let (player_id, original, epoch) = {
+            let lifecycle = self.town_service_lifecycle.lock().unwrap();
             let sessions = self.account_sessions.lock().unwrap();
-            sessions
+            let Some(player_id) = sessions
                 .iter()
-                .find(|(_, sid)| **sid == session_id)
-                .map(|(pid, _)| *pid)
-        };
-        let Some(player_id) = player_id else {
-            return false;
+                .find_map(|(pid, sid)| (*sid == session_id).then_some(*pid))
+            else {
+                return false;
+            };
+            let original = self.town_sessions.lock().unwrap().get(&session_id).copied();
+            let Some(original) = original else {
+                if remove_party {
+                    self.remove_party_member_with_sessions(player_id, &sessions);
+                }
+                return true;
+            };
+            if lifecycle.instances.get(&original.instance_id) == Some(&false) {
+                return false;
+            }
+            (player_id, original, lifecycle.epoch)
         };
 
         let leave_req = MessageType::TownInternalTownLeaveSceneReq(TownLeaveSceneReq {
             session_id,
             player_id,
         });
-        match self
-            .request_server(
-                ServerSource::new(SERVICE_ID_TOWN, town_instance_id as i32),
+        let confirmed = matches!(self
+            .request_server_timeout(
+                ServerSource::new(SERVICE_ID_TOWN, original.instance_id as i32),
                 leave_req,
+                timeout,
             )
-            .await
+            .await,
+            Ok(MessageType::TownInternalTownLeaveSceneResp(resp)) if resp.code == 0);
+        let absent = if confirmed {
+            true
+        } else {
+            // An absent snapshot names exactly the queried player and retains its
+            // attempt high-water mark. Empty/mismatched metadata cannot prove leave.
+            matches!(self.query_town_presence_timeout(session_id, player_id, original.instance_id, timeout).await,
+                Ok(snapshot) if snapshot.code == 0 && snapshot.scene.is_none()
+                    && snapshot.players.is_empty() && snapshot.player_ids == [player_id]
+                    && snapshot.enter_ids.len() == 1 && snapshot.accepted_enter_ids == [0])
+        };
+        if !absent {
+            return false;
+        }
+        // The evidence and its authority are committed together, before a restart,
+        // replacement login or a new binding can invalidate the original leave.
+        let lifecycle = self.town_service_lifecycle.lock().unwrap();
+        let sessions = self.account_sessions.lock().unwrap();
+        let mut towns = self.town_sessions.lock().unwrap();
+        if lifecycle.epoch != epoch
+            || sessions.get(&player_id) != Some(&session_id)
+            || towns.get(&session_id) != Some(&original)
         {
-            Ok(MessageType::TownInternalTownLeaveSceneResp(resp)) if resp.code == 0 => {
-                self.clear_town_session(session_id);
-                if remove_party {
-                    self.remove_party_member_for_session(session_id);
-                }
-                true
+            return false;
+        }
+        towns.remove(&session_id);
+        let mut by_instance = self.town_instance_sessions.lock().unwrap();
+        if let Some(town_sessions) = by_instance.get_mut(&original.instance_id) {
+            town_sessions.remove(&session_id);
+            if town_sessions.is_empty() {
+                by_instance.remove(&original.instance_id);
             }
-            Ok(MessageType::TownInternalTownLeaveSceneResp(_)) => false,
-            Ok(_) => {
-                warn!("unexpected town leave scene response type");
-                false
-            }
-            Err(err) => {
-                warn!("town leave scene request failed: {}", err);
-                false
-            }
+        }
+        drop(by_instance);
+        if remove_party {
+            self.remove_party_member_with_sessions(player_id, &sessions);
+        }
+        true
+    }
+
+    pub(crate) fn town_service_epoch(&self) -> u128 {
+        self.town_service_lifecycle.lock().unwrap().epoch
+    }
+
+    pub(crate) async fn query_town_presence(
+        &self,
+        session_id: u32,
+        player_id: i64,
+        town_instance_id: u32,
+    ) -> Result<protocol::town_internal::TownScenePlayersResp, RpcError> {
+        self.query_town_presence_timeout(
+            session_id,
+            player_id,
+            town_instance_id,
+            Duration::from_secs(10),
+        )
+        .await
+    }
+
+    async fn query_town_presence_timeout(
+        &self,
+        session_id: u32,
+        player_id: i64,
+        town_instance_id: u32,
+        timeout: Duration,
+    ) -> Result<protocol::town_internal::TownScenePlayersResp, RpcError> {
+        match self
+            .request_server_timeout(
+                ServerSource::new(SERVICE_ID_TOWN, town_instance_id as i32),
+                MessageType::TownInternalTownScenePlayersReq(
+                    protocol::town_internal::TownScenePlayersReq {
+                        session_id,
+                        player_id,
+                    },
+                ),
+                timeout,
+            )
+            .await?
+        {
+            MessageType::TownInternalTownScenePlayersResp(snapshot) => Ok(snapshot),
+            _ => Err(RpcError::Send("invalid Town presence response".into())),
         }
     }
 
@@ -963,8 +1548,11 @@ impl GameShared {
             ))
             .await
         {
-            Ok(MessageType::GatewayInternalUnbindServiceResp(resp)) if resp.code == 0 => {
-                self.clear_town_session(session_id);
+            Ok(MessageType::GatewayInternalUnbindServiceResp(resp))
+                if resp.code == 0
+                    && resp.session_id == session_id
+                    && resp.service_id == SERVICE_ID_TOWN =>
+            {
                 true
             }
             _ => false,
@@ -973,6 +1561,16 @@ impl GameShared {
 
     fn clear_party_player_battle_for_session(&self, session_id: u32) {
         let records = self.party_dungeons.lock().unwrap();
+        let member_runs: Vec<_> = records
+            .values()
+            .filter_map(|record| {
+                record
+                    .members
+                    .iter()
+                    .any(|member| member.session_id == session_id)
+                    .then_some((record.battle_id, record.battle_instance_id))
+            })
+            .collect();
         let mut battles = self.player_battles.lock().unwrap();
         for record in records.values() {
             for member in &record.members {
@@ -984,6 +1582,14 @@ impl GameShared {
                     battles.remove(&member.player_id);
                 }
             }
+        }
+        drop(battles);
+        drop(records);
+        // Battle's gateway session-offline path removes the sim participant;
+        // clear only an index still owned by this retained run.
+        for (battle_id, battle_instance_id) in member_runs {
+            self.clear_battle_session_for_run(session_id, battle_id, battle_instance_id);
+            self.clear_party_battle_route_attempt(battle_id, session_id, battle_instance_id);
         }
     }
 
@@ -1024,6 +1630,8 @@ impl GameShared {
         self.player_battles.lock().unwrap().clear();
         self.active_battles.lock().unwrap().clear();
         self.party_dungeons.lock().unwrap().clear();
+        self.party_dungeon_member_status.lock().unwrap().clear();
+        self.party_battle_route_attempts.lock().unwrap().clear();
         self.party_recovery_tasks.lock().unwrap().clear();
     }
 
@@ -1195,7 +1803,14 @@ impl GameShared {
             .members
             .iter()
             .filter(|member| {
-                session_ids.contains(&member.session_id)
+                let status = self.party_dungeon_member_status(record.battle_id, member.session_id);
+                status != PartyDungeonMemberStatus::Returned
+                    && (session_ids.contains(&member.session_id)
+                        || matches!(
+                            status,
+                            PartyDungeonMemberStatus::Removing
+                                | PartyDungeonMemberStatus::Returning
+                        ))
                     && self.session_for_player(member.player_id) == Some(member.session_id)
             })
             .map(|member| member.session_id)
@@ -1215,11 +1830,27 @@ impl GameShared {
             return;
         }
         for member in &record.members {
+            // A personal return can finish while recovery waits for the guards.
+            // Its session may already have entered another battle by now.
+            if self.party_dungeon_member_status(record.battle_id, member.session_id)
+                == PartyDungeonMemberStatus::Returned
+            {
+                continue;
+            }
             if connected.contains(&member.session_id) {
-                self.unbind_party_battle(member, Duration::from_secs(10))
-                    .await;
+                self.unbind_party_battle_for_run(
+                    member,
+                    record.battle_id,
+                    record.battle_instance_id,
+                    Duration::from_secs(10),
+                )
+                .await;
             } else {
-                self.clear_battle_session(member.session_id);
+                self.clear_battle_session_for_run(
+                    member.session_id,
+                    record.battle_id,
+                    record.battle_instance_id,
+                );
             }
         }
         self.return_party_dungeon(record.clone(), &connected).await;
@@ -1266,12 +1897,96 @@ impl GameShared {
         self.clear_battle_session(member.session_id);
     }
 
+    async fn unbind_party_battle_for_run(
+        &self,
+        member: &PartyDungeonMemberReturn,
+        battle_id: u32,
+        battle_instance_id: u32,
+        timeout: Duration,
+    ) {
+        let route_is_owned = || match self
+            .battle_sessions
+            .lock()
+            .unwrap()
+            .get(&member.session_id)
+            .copied()
+        {
+            Some(state) => {
+                state.battle_id == battle_id && state.battle_instance_id == battle_instance_id
+            }
+            None => {
+                self.party_battle_route_attempts
+                    .lock()
+                    .unwrap()
+                    .get(&(battle_id, member.session_id))
+                    == Some(&battle_instance_id)
+            }
+        };
+        while self.session_for_player(member.player_id) == Some(member.session_id)
+            && route_is_owned()
+        {
+            let result = self
+                .request_gateway_timeout(
+                    MessageType::GatewayInternalUnbindServiceReq(UnbindServiceReq {
+                        session_id: member.session_id,
+                        service_id: SERVICE_ID_BATTLE,
+                    }),
+                    timeout,
+                )
+                .await;
+            if matches!(result, Ok(MessageType::GatewayInternalUnbindServiceResp(resp))
+                if resp.code == 0 && resp.session_id == member.session_id && resp.service_id == SERVICE_ID_BATTLE)
+            {
+                break;
+            }
+            warn!(
+                "party battle unbind unconfirmed session={}",
+                member.session_id
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        self.clear_battle_session_for_run(member.session_id, battle_id, battle_instance_id);
+        self.clear_party_battle_route_attempt(battle_id, member.session_id, battle_instance_id);
+    }
+
     pub(crate) async fn return_party_dungeon(
         &self,
         record: PartyDungeonRecord,
         battle_sessions: &[u32],
     ) {
-        self.return_party_dungeon_timeout(record, battle_sessions, Duration::from_secs(10))
+        self.return_party_dungeon_timeout(record, battle_sessions, Duration::from_secs(10), true)
+            .await;
+    }
+
+    pub(crate) async fn return_party_dungeon_member(
+        &self,
+        record: PartyDungeonRecord,
+        player_id: i64,
+        session_id: u32,
+    ) {
+        let Some(member) = record
+            .members
+            .iter()
+            .find(|member| member.player_id == player_id && member.session_id == session_id)
+        else {
+            return;
+        };
+        if self.party_dungeon_member_status(record.battle_id, session_id)
+            != PartyDungeonMemberStatus::Returning
+        {
+            return;
+        }
+        // The caller owns this original session's transition through the unbind
+        // ACK and Town return. Keep the shared run and its frozen roster intact.
+        self.unbind_party_battle_for_run(
+            member,
+            record.battle_id,
+            record.battle_instance_id,
+            Duration::from_secs(10),
+        )
+        .await;
+        self.clear_player_battle(player_id, record.battle_id);
+        self.return_party_dungeon_timeout(record, &[session_id], Duration::from_secs(10), false)
             .await;
     }
 
@@ -1280,19 +1995,29 @@ impl GameShared {
         mut record: PartyDungeonRecord,
         battle_sessions: &[u32],
         rpc_timeout: Duration,
+        finish_party: bool,
     ) {
         let session_set: HashSet<_> = battle_sessions.iter().copied().collect();
         let mut returned = Vec::new();
         let mut pending: Vec<_> = record
             .members
             .iter()
-            .filter(|member| session_set.contains(&member.session_id))
+            .filter(|member| {
+                session_set.contains(&member.session_id)
+                    && self.party_dungeon_member_status(record.battle_id, member.session_id)
+                        != PartyDungeonMemberStatus::Returned
+            })
             .cloned()
             .collect();
         while !pending.is_empty() {
             let mut retry = Vec::new();
             for mut member in pending {
                 if self.session_for_player(member.player_id) != Some(member.session_id) {
+                    continue;
+                }
+                if self.party_dungeon_member_status(record.battle_id, member.session_id)
+                    == PartyDungeonMemberStatus::Returned
+                {
                     continue;
                 }
                 let Some(character) = self.character_for_session(member.session_id) else {
@@ -1331,6 +2056,9 @@ impl GameShared {
                     .iter()
                     .position(|id| *id == member.player_id)
                     .unwrap();
+                if self.session_for_player(member.player_id) != Some(member.session_id) {
+                    continue;
+                }
                 let latest_attempt = snapshot.enter_ids[index];
                 let accepted_id = snapshot.accepted_enter_ids[index];
                 let accepted = if accepted_id == member.return_enter_id
@@ -1456,6 +2184,10 @@ impl GameShared {
                             continue;
                         }
                         self.bind_town_session(member.session_id, town_response.town_instance_id);
+                        self.party_dungeon_member_status.lock().unwrap().insert(
+                            (record.battle_id, member.session_id),
+                            PartyDungeonMemberStatus::Returned,
+                        );
                         returned.push((member.session_id, town_response));
                     }
                     result => {
@@ -1474,7 +2206,7 @@ impl GameShared {
             }
         }
         let captain_id = self.party_for_player_leader(record.party_id);
-        if captain_id > 0 {
+        if finish_party && captain_id > 0 {
             self.set_party_dungeon(record.party_id, captain_id, false)
                 .ok();
         }
@@ -1494,6 +2226,10 @@ impl GameShared {
                 .town_scene_players(session_id, member.player_id)
                 .await
                 .ok();
+            let sessions = self.account_sessions.lock().unwrap();
+            if sessions.get(&member.player_id) != Some(&session_id) {
+                continue;
+            }
             self.send_msg(
                 &MessageType::GamePartyDungeonReturnPush(protocol::game::PartyDungeonReturnPush {
                     battle_id: record.battle_id,
@@ -1521,6 +2257,12 @@ impl GameShared {
     }
 
     fn handle_battle_server_offline(&self, battle_instance_id: u32) {
+        let mut lifecycle = self.battle_service_lifecycle.lock().unwrap();
+        lifecycle.epoch = lifecycle
+            .epoch
+            .checked_add(1)
+            .expect("service lifecycle epoch exhausted");
+        lifecycle.instances.insert(battle_instance_id, false);
         let party_records: Vec<_> = self
             .party_dungeons
             .lock()
@@ -1585,9 +2327,17 @@ impl GameShared {
                 .collect();
             self.schedule_party_recovery(record, sessions);
         }
+        // Enrollment and sends may resume only after every old record has a recovery owner.
+        drop(lifecycle);
     }
 
     fn handle_town_server_offline(&self, town_instance_id: u32) {
+        let mut lifecycle = self.town_service_lifecycle.lock().unwrap();
+        lifecycle.epoch = lifecycle
+            .epoch
+            .checked_add(1)
+            .expect("service lifecycle epoch exhausted");
+        lifecycle.instances.insert(town_instance_id, false);
         let session_ids: Vec<u32> = self
             .town_instance_sessions
             .lock()
@@ -1597,20 +2347,24 @@ impl GameShared {
             .unwrap_or_default();
 
         for session_id in session_ids {
-            let player_id = self
-                .account_sessions
-                .lock()
-                .unwrap()
+            let sessions = self.account_sessions.lock().unwrap();
+            let player_id = sessions
                 .iter()
                 .find(|(_, sid)| **sid == session_id)
                 .map(|(player_id, _)| *player_id);
-            let removed = self.town_sessions.lock().unwrap().remove(&session_id);
-            if removed != Some(town_instance_id) || !self.is_session_logged_in(session_id) {
+            let removed = {
+                let mut towns = self.town_sessions.lock().unwrap();
+                if towns
+                    .get(&session_id)
+                    .is_some_and(|state| state.instance_id == town_instance_id)
+                {
+                    towns.remove(&session_id)
+                } else {
+                    None
+                }
+            };
+            if removed.is_none() || player_id.is_none() {
                 continue;
-            }
-
-            if player_id.is_some() {
-                self.remove_party_member_for_session(session_id);
             }
 
             let push =
@@ -1650,7 +2404,6 @@ impl GameShared {
                 "account {} login from session {}, kicking old session {}",
                 account_id, session_id, old_session_id
             );
-            self.remove_party_member(account_id);
             self.clear_session_runtime_state(old_session_id);
 
             // 先向旧客户端发送被踢下线的 Push 通知（原因：在其他地方登录）
@@ -1677,7 +2430,42 @@ impl GameShared {
 
 #[async_trait]
 impl BackendDelegate for GameShared {
+    fn on_server_online(&self, service_id: u32, instance_id: u32) {
+        if service_id == SERVICE_ID_BATTLE {
+            let mut lifecycle = self.battle_service_lifecycle.lock().unwrap();
+            lifecycle.epoch = lifecycle
+                .epoch
+                .checked_add(1)
+                .expect("service lifecycle epoch exhausted");
+            lifecycle.instances.insert(instance_id, true);
+        }
+        if service_id == SERVICE_ID_TOWN {
+            let mut lifecycle = self.town_service_lifecycle.lock().unwrap();
+            lifecycle.epoch = lifecycle
+                .epoch
+                .checked_add(1)
+                .expect("service lifecycle epoch exhausted");
+            lifecycle.instances.insert(instance_id, true);
+        }
+    }
+
     fn on_disconnected(&self) {
+        {
+            let mut lifecycle = self.battle_service_lifecycle.lock().unwrap();
+            lifecycle.epoch = lifecycle
+                .epoch
+                .checked_add(1)
+                .expect("service lifecycle epoch exhausted");
+            lifecycle.instances.clear();
+        }
+        {
+            let mut lifecycle = self.town_service_lifecycle.lock().unwrap();
+            lifecycle.epoch = lifecycle
+                .epoch
+                .checked_add(1)
+                .expect("service lifecycle epoch exhausted");
+            lifecycle.instances.clear();
+        }
         self.clear_gateway_session_state();
     }
 
@@ -1695,9 +2483,8 @@ impl BackendDelegate for GameShared {
             .iter()
             .find_map(|(id, sid)| (*sid == session_id).then_some(*id));
         if let Some(player_id) = player_id {
-            self.remove_party_member_with_sessions(player_id, &sessions);
+            self.mark_party_member_offline_with_sessions(player_id, &mut sessions);
             self.clear_party_player_battle_for_session(session_id);
-            sessions.remove(&player_id);
         }
     }
 
@@ -2028,9 +2815,12 @@ mod tests {
     fn party_member(player_id: i64) -> PartyMember {
         PartyMember {
             player_id,
+            character_id: player_id + 1000,
             name: format!("player-{player_id}"),
             class_id: 1,
+            profession_id: 1,
             level: 10,
+            online: true,
         }
     }
 
@@ -2067,7 +2857,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn client_disconnect_removes_party_before_session_cleanup() {
+    async fn client_disconnect_preserves_ordered_offline_slot_and_hands_off_captain() {
         let shared = test_shared();
         add_two_player_party(&shared);
         shared
@@ -2078,10 +2868,21 @@ mod tests {
 
         shared.on_session_offline(7);
 
-        assert_eq!(shared.party_for_player(100), None);
+        let retained = shared.party_for_player(100).unwrap();
+        assert_eq!(retained.leader_player_id, 200);
+        assert_eq!(
+            retained
+                .members
+                .iter()
+                .map(|member| member.player_id)
+                .collect::<Vec<_>>(),
+            vec![100, 200]
+        );
+        assert_eq!(retained.member_info()[0].slot, 0);
+        assert!(!retained.member_info()[0].online);
         let remaining = shared.party_for_player(200).unwrap();
         assert_eq!(remaining.leader_player_id, 200);
-        assert_eq!(remaining.members.len(), 1);
+        assert_eq!(remaining.members.len(), 2);
         assert_eq!(shared.session_for_player(100), None);
     }
 
@@ -2141,7 +2942,10 @@ mod tests {
             shared.active_battle_for_player(200),
             Some(battle(71, 4, 1200))
         );
-        assert_eq!(shared.party_for_player(100), None);
+        let retained = shared.party_for_player(100).unwrap();
+        assert_eq!(retained.leader_player_id, 200);
+        assert_eq!(retained.members.len(), 2);
+        assert!(!retained.members[0].online);
         let retained = shared.party_for_player(200).unwrap();
         assert_eq!(retained.leader_player_id, 200);
         assert!(shared.party_dungeon(71).is_some());
@@ -2214,7 +3018,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn town_instance_loss_removes_its_party_membership() {
+    async fn town_instance_loss_keeps_party_membership_for_online_sessions() {
         let shared = test_shared();
         add_two_player_party(&shared);
         shared
@@ -2227,8 +3031,9 @@ mod tests {
 
         shared.handle_town_server_offline(3);
 
-        assert_eq!(shared.party_for_player(100), None);
-        assert_eq!(shared.party_for_player(200), None);
+        let party = shared.party_for_player(100).unwrap();
+        assert_eq!(party.members.len(), 2);
+        assert_eq!(shared.party_for_player(200), Some(party));
         assert_eq!(shared.town_instance_for_session(7), None);
         assert_eq!(shared.town_instance_for_session(8), None);
     }
@@ -2880,7 +3685,7 @@ mod tests {
         let returning = shared.clone();
         let mut handle = tokio::spawn(async move {
             returning
-                .return_party_dungeon_timeout(record, &[7, 8], Duration::from_millis(40))
+                .return_party_dungeon_timeout(record, &[7, 8], Duration::from_millis(40), true)
                 .await
         });
         let mut entered = HashSet::new();

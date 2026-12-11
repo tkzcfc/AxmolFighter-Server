@@ -98,6 +98,27 @@ bool isOurSideCamp(int32_t camp)
     return value == EntityCamp::Our || value == EntityCamp::OurFriend;
 }
 
+// 自动拾取在房间阶段提交奖励；有逻辑动作的 Collect 尾段须等之后的模拟帧写出完成事实。
+bool finalBossAutoPickComplete(const mugen::sim::World& world)
+{
+    const auto& room = world.ecs().singleton<mugen::sim::RoomState>();
+    if (room.autoPickRemainingMs >= mugen::Fixed{})
+        return false;
+
+    bool pending = false;
+    world.ecs().each<mugen::sim::GoodsStateComponent, mugen::sim::MotionStateComponent>(
+        [&](mugen::Entity entity, const mugen::sim::GoodsStateComponent& goods,
+            const mugen::sim::MotionStateComponent& motion) {
+            // 没有逻辑动作文件时，准入已提交全部收集事实，不存在后续动画完成位。
+            if (goods.phase == mugen::sim::GoodsPhase::Collect &&
+                !world.ecs().has<mugen::sim::DespawningComponent>(entity) &&
+                !world.ecs().has<mugen::sim::InactiveComponent>(entity) && !motion.motionFile.empty() &&
+                !motion.completedThisFrame && motion.completedLoops == 0)
+                pending = true;
+        });
+    return !pending;
+}
+
 // 校验与玩家内容无关的入座结构：至少一名玩家；槽位为 [0, 人数) 的一个排列（权威世界按槽位下标存取）；
 // 会话与玩家 id 各不重复（路由与重连按它们查找槽位）；阵营合法，Duel 双方均有人，副本队伍只含我方阵营。
 bool validateSeating(const BattleRoomConfig& config)
@@ -398,11 +419,65 @@ void BattleRoom::handleLeave(std::uint32_t sessionId, const PB::Battle::BattleLe
         return;
     if (!findSlot(sessionId))
         return;
-    spdlog::info("BattleRoom {}: session {} surrendered", m_config.battleId, sessionId);
     if (m_config.mode == BattleMode::PartyDungeon)
-        end(BattleEndReason::Abort, 0, PveResult::Aborted);
-    else
-        end(BattleEndReason::Surrender, opponentCamp(sessionId));
+    {
+        spdlog::warn("BattleRoom {}: ignored client leave for party dungeon session {}; Game owns party leave",
+                     m_config.battleId, sessionId);
+        return;
+    }
+
+    spdlog::info("BattleRoom {}: session {} surrendered", m_config.battleId, sessionId);
+    end(BattleEndReason::Surrender, opponentCamp(sessionId));
+}
+
+PartyMemberRemovalCode BattleRoom::removePartyMember(std::uint64_t partyDungeonId, std::int64_t playerId,
+                                                     std::uint32_t originalSessionId)
+{
+    if (m_config.mode != BattleMode::PartyDungeon || partyDungeonId == 0 ||
+        partyDungeonId != m_config.partyDungeonId || playerId <= 0 || originalSessionId == 0)
+        return PartyMemberRemovalCode::InvalidMember;
+
+    const auto slot = std::find_if(m_config.players.begin(), m_config.players.end(), [&](const PlayerSlot& player) {
+        return player.playerId == playerId;
+    });
+    if (slot == m_config.players.end() || slot->sessionId != originalSessionId)
+        return PartyMemberRemovalCode::InvalidMember;
+    if (std::find(m_departedPartySlots.begin(), m_departedPartySlots.end(), slot->slot) !=
+        m_departedPartySlots.end())
+        return PartyMemberRemovalCode::Accepted;
+    if (m_state == State::Ended)
+        return PartyMemberRemovalCode::BattleEnded;
+    if (!queuePartyParticipantRemoval(*slot))
+        return PartyMemberRemovalCode::CommandRejected;
+
+    spdlog::info("BattleRoom {}: Game removed party player {} from slot {}", m_config.battleId, playerId,
+                 slot->slot);
+    return PartyMemberRemovalCode::Accepted;
+}
+
+bool BattleRoom::queuePartyParticipantRemoval(PlayerSlot& slot)
+{
+    const auto slotId = static_cast<std::uint32_t>(slot.slot);
+    if (!m_authority->submitSystem(m_authority->currentFrame() + 1,
+                                   mugen::sim::RemoveParticipantCommand{slotId}))
+        return false;
+
+    m_authority->releaseSlot(slotId);
+    m_departedPartySlots.push_back(slot.slot);
+    slot.connected = false;
+    slot.ready = false;
+    slot.startSent = false;
+    slot.disconnectedSeconds = 0.0f;
+    return true;
+}
+
+bool BattleRoom::partyMemberDeparted(std::uint32_t sessionId) const
+{
+    if (m_config.mode != BattleMode::PartyDungeon)
+        return false;
+    const auto* slot = findSlot(sessionId);
+    return slot && std::find(m_departedPartySlots.begin(), m_departedPartySlots.end(), slot->slot) !=
+                       m_departedPartySlots.end();
 }
 
 void BattleRoom::handleRevive(std::uint32_t sessionId, const PB::Battle::BattleReviveReq& req)
@@ -427,38 +502,44 @@ void BattleRoom::setSessionOnline(std::uint32_t sessionId, bool online)
     auto* slot = findSlot(sessionId);
     if (!slot)
         return;
+    if (partyMemberDeparted(sessionId))
+        return;
     if (online)
     {
+        if (m_config.mode == BattleMode::PartyDungeon && m_state == State::Running)
+            return;
         slot->connected = true;
         slot->disconnectedSeconds = 0.0f;
         return;
     }
     if (!slot->connected)
         return;
-    slot->connected = false;
     if (m_config.mode == BattleMode::PartyDungeon)
     {
-        slot->ready = false;
-        slot->startSent = false;
+        spdlog::info("BattleRoom {}: party session {} disconnected; removing participant", m_config.battleId,
+                     sessionId);
+        if (!queuePartyParticipantRemoval(*slot))
+            spdlog::error("BattleRoom {}: failed to queue disconnect removal for slot {}", m_config.battleId,
+                          slot->slot);
+        return;
     }
-    slot->disconnectedSeconds = 0.0f;
-    spdlog::info("BattleRoom {}: slot {} offline, battle continues (grace {}s)",
-                 m_config.battleId, slot->slot, m_config.reconnectGraceSeconds);
-    // 清掉已排队的输入并松开按键，避免角色保持断线前的跑动 / 攻击状态。
+    slot->connected = false;
     if (m_state == State::Running)
         m_authority->releaseSlot(static_cast<std::uint32_t>(slot->slot));
+    slot->disconnectedSeconds = 0.0f;
+    spdlog::info("BattleRoom {}: slot {} offline", m_config.battleId, slot->slot);
 }
 
 RejoinResult BattleRoom::rejoin(std::int64_t playerId, std::uint32_t newSessionId, std::uint32_t& oldSessionId)
 {
     if (m_state == State::Ended)
         return RejoinResult::Ended;
+    if (m_config.mode == BattleMode::PartyDungeon)
+        return RejoinResult::NoPlayer;
     for (auto& p : m_config.players)
     {
         if (p.playerId != playerId)
             continue;
-        if (m_config.mode == BattleMode::PartyDungeon && m_state == State::Running)
-            m_authority->releaseSlot(static_cast<std::uint32_t>(p.slot));
         oldSessionId        = p.sessionId;
         p.sessionId         = newSessionId;
         p.connected         = true;
@@ -491,13 +572,17 @@ void BattleRoom::tick(float dt)
         bool anyReady = false;
         for (const auto& p : m_config.players)
         {
+            if (m_config.mode == BattleMode::PartyDungeon &&
+                std::find(m_departedPartySlots.begin(), m_departedPartySlots.end(), p.slot) !=
+                    m_departedPartySlots.end())
+                continue;
             if (p.ready && (m_config.mode == BattleMode::Duel || p.connected))
                 anyReady = true;
             else
                 allReady = false;
         }
 
-        if (allReady)
+        if (allReady && (m_config.mode == BattleMode::Duel || anyReady))
         {
             start();
             return;
@@ -514,9 +599,11 @@ void BattleRoom::tick(float dt)
         return;
     }
 
-    // Running：断线宽限耗尽判负；宽限内战斗照常推进，该槽位输入为空。
+    // Duel 仍按断线宽限判负；PartyDungeon 的断线槽位已在通知到达时移出权威地图。
     for (auto& p : m_config.players)
     {
+        if (m_config.mode == BattleMode::PartyDungeon)
+            break;
         if (p.connected)
             continue;
         p.disconnectedSeconds += dt;
@@ -524,10 +611,7 @@ void BattleRoom::tick(float dt)
         {
             spdlog::warn("BattleRoom {}: session {} did not return within {}s, forfeit",
                          m_config.battleId, p.sessionId, m_config.reconnectGraceSeconds);
-            if (m_config.mode == BattleMode::PartyDungeon)
-                end(BattleEndReason::Disconnect, 0, PveResult::Failure);
-            else
-                end(BattleEndReason::Disconnect, opponentCamp(p.sessionId));
+            end(BattleEndReason::Disconnect, opponentCamp(p.sessionId));
             return;
         }
     }
@@ -633,6 +717,12 @@ void BattleRoom::start()
         // 等待就绪期间已断线的槽位：开局即待机。
         if (!p.connected)
             m_authority->releaseSlot(static_cast<std::uint32_t>(p.slot));
+        if (m_config.mode == BattleMode::PartyDungeon &&
+            std::find(m_departedPartySlots.begin(), m_departedPartySlots.end(), p.slot) !=
+                m_departedPartySlots.end())
+            continue;
+        if (m_config.mode == BattleMode::PartyDungeon && !p.connected)
+            continue;
         // 未就绪的槽位（客户端还没进战斗界面）此刻收不到推送，等它发 BattleReadyReq 时再补发开始参数 + 快照。
         if (!p.ready)
             continue;
@@ -699,7 +789,8 @@ void BattleRoom::pushEnd(BattleEndReason reason, int32_t winnerCamp, PveResult p
                                                                   : winnerCamp != 0 && p.camp == winnerCamp);
     }
     for (const auto& p : m_config.players)
-        m_sender.sendEnd(p.sessionId, endPush);
+        if (m_config.mode != BattleMode::PartyDungeon || p.connected)
+            m_sender.sendEnd(p.sessionId, endPush);
 
     PB::BattleInternal::BattleResultReq result;
     result.set_battle_id(m_config.battleId);
@@ -730,7 +821,10 @@ PveResult BattleRoom::authoritativePveResult() const
     const auto& room = m_authority->world().ecs().singleton<mugen::sim::RoomState>();
     if (room.failure)
         return PveResult::Failure;
-    if (room.victory && room.roomType == mugen::EnumRoomType::FinalBoss)
+    if (m_authority->world().ecs().singleton<mugen::sim::PlayerSlots>().entities.empty())
+        return PveResult::Aborted;
+    if (room.victory && room.roomType == mugen::EnumRoomType::FinalBoss &&
+        finalBossAutoPickComplete(m_authority->world()))
         return PveResult::Victory;
     if (room.returnToTown)
         return PveResult::Aborted;

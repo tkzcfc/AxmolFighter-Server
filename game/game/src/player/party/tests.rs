@@ -2,11 +2,15 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use backend_framework::codec::{BackendFrame, encode_frame, try_extract_frame};
-use backend_framework::service_id::{SERVICE_ID_BATTLE, SERVICE_ID_GAME};
+use backend_framework::delegate::BackendDelegate;
+use backend_framework::service_id::{SERVICE_ID_BATTLE, SERVICE_ID_GAME, SERVICE_ID_TOWN};
 use backend_framework::session::BackendSession;
+use backend_framework::session_delegate::SessionDelegate;
 use backend_framework::wire::{BACKEND_CMD_BUSINESS, BACKEND_CMD_CONTROL};
 use bytes::BytesMut;
-use protocol::battle_internal::{BattleCancelResp, BattleCreateResp};
+use protocol::battle_internal::{
+    BattleCancelResp, BattleCreateResp, BattleRemovePartyMemberResp, BattleResultReq,
+};
 use protocol::gateway_internal::{BindServiceResp, ForwardToServerReq, UnbindServiceResp};
 use protocol::message_map::{decode_message, encode_message};
 use protocol::town_internal::{TownEnterSceneResp, TownLeaveSceneResp, TownScenePlayersResp};
@@ -14,7 +18,7 @@ use protocol::types::{BattlePlayerSpec, CharacterInfo, SceneInfo, TownMovement};
 use sqlx::postgres::PgPoolOptions;
 
 use super::*;
-use crate::game_shared::{GameShared, PartyDungeonMemberReturn};
+use crate::game_shared::{GameShared, PartyDungeonMemberReturn, PartyDungeonRecord};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fault {
@@ -27,6 +31,10 @@ enum Fault {
     PartialTownLeave,
     OfflineDuringCreate,
     OfflineDuringCancel,
+    OfflineAfterPreselection,
+    RestartAfterPreselection,
+    KnownDeadPreselection,
+    RestartDuringCancel,
     ExhaustedReturnId,
     None,
 }
@@ -154,6 +162,10 @@ async fn entry_with_fault(fault: Fault, count: usize) {
             .unwrap();
     }
     let reservation = shared.reserve_party_dungeon(&party, &presence).unwrap();
+    if fault == Fault::KnownDeadPreselection {
+        use backend_framework::delegate::BackendDelegate;
+        shared.on_server_offline(SERVICE_ID_BATTLE, 4);
+    }
     let party_id = party.party_id;
     let specs: Vec<_> = members
         .iter()
@@ -193,7 +205,7 @@ async fn entry_with_fault(fault: Fault, count: usize) {
         drop(_guard);
         if matches!(
             fault,
-            Fault::OfflineDuringCreate | Fault::OfflineDuringCancel
+            Fault::OfflineDuringCreate | Fault::OfflineDuringCancel | Fault::RestartDuringCancel
         ) {
             while running.shared.party_dungeon(71).is_some() {
                 tokio::task::yield_now().await;
@@ -292,7 +304,12 @@ async fn entry_with_fault(fault: Fault, count: usize) {
                     if fault == Fault::LostCreate {
                         continue;
                     }
-                    if matches!(fault, Fault::UnexpectedCreate | Fault::OfflineDuringCancel) {
+                    if matches!(
+                        fault,
+                        Fault::UnexpectedCreate
+                            | Fault::OfflineDuringCancel
+                            | Fault::RestartDuringCancel
+                    ) {
                         BattleCancelResp { code: 0 }.into()
                     } else {
                         BattleCreateResp {
@@ -314,10 +331,16 @@ async fn entry_with_fault(fault: Fault, count: usize) {
                     assert!(shared.party_dungeon(71).is_some());
                     assert!(starts.is_empty());
                     cancels += 1;
-                    if fault == Fault::OfflineDuringCancel {
+                    if matches!(
+                        fault,
+                        Fault::OfflineDuringCancel | Fault::RestartDuringCancel
+                    ) {
                         use backend_framework::delegate::BackendDelegate;
                         shared.on_server_offline(SERVICE_ID_BATTLE, 4);
                         assert!(shared.party_recovery_pending(71));
+                        if fault == Fault::RestartDuringCancel {
+                            shared.on_server_online(SERVICE_ID_BATTLE, 4);
+                        }
                         // The pending Cancel RPC gets no reply from the lost instance.
                         continue;
                     }
@@ -332,7 +355,9 @@ async fn entry_with_fault(fault: Fault, count: usize) {
                     if creates > 0
                         && !matches!(
                             fault,
-                            Fault::OfflineDuringCreate | Fault::OfflineDuringCancel
+                            Fault::OfflineDuringCreate
+                                | Fault::OfflineDuringCancel
+                                | Fault::RestartDuringCancel
                         )
                     {
                         assert!(cancels >= 2);
@@ -395,7 +420,27 @@ async fn entry_with_fault(fault: Fault, count: usize) {
                 }
                 MessageType::TownInternalTownEnterSceneReq(req) => {
                     assert_eq!(source, Some((SERVICE_ID_TOWN, 3)));
-                    assert_eq!(unbinds.len(), count);
+                    let expected_unbind_count = if matches!(
+                        fault,
+                        Fault::OfflineDuringCreate
+                            | Fault::OfflineDuringCancel
+                            | Fault::RestartDuringCancel
+                    ) {
+                        1
+                    } else {
+                        count
+                    };
+                    assert_eq!(unbinds.len(), expected_unbind_count);
+                    if expected_unbind_count == 1
+                        && matches!(
+                            fault,
+                            Fault::OfflineDuringCreate
+                                | Fault::OfflineDuringCancel
+                                | Fault::RestartDuringCancel
+                        )
+                    {
+                        assert!(unbinds.contains_key(&7));
+                    }
                     assert!(unbinds.values().all(|attempts| *attempts >= 3));
                     let latest = town_latest.entry(req.session_id).or_insert(0);
                     assert!(req.enter_id > *latest, "Town rejects replayed entry IDs");
@@ -457,6 +502,7 @@ async fn entry_with_fault(fault: Fault, count: usize) {
                             Fault::PartialTownLeave
                                 | Fault::OfflineDuringCreate
                                 | Fault::OfflineDuringCancel
+                                | Fault::RestartDuringCancel
                         )
                     {
                         assert_eq!(town_binds.len(), count, "unlocked before full restoration");
@@ -466,7 +512,25 @@ async fn entry_with_fault(fault: Fault, count: usize) {
                 MessageType::GameBattleServerOfflinePush(_) => continue,
                 _ => panic!("unexpected transport request in {fault:?}"),
             };
+            let selected = matches!(&response, MessageType::GatewayInternalBindServiceResp(resp)
+                if resp.service_id == SERVICE_ID_BATTLE && resp.session_id == 7);
             reply(&shared.session, serial, response, source);
+            if selected
+                && matches!(
+                    fault,
+                    Fault::OfflineAfterPreselection | Fault::RestartAfterPreselection
+                )
+            {
+                use backend_framework::delegate::BackendDelegate;
+                // The real RPC reply is resolved, but this current-thread driver
+                // does not yield until after offline: entry has not enrolled yet.
+                assert!(shared.party_dungeon(71).is_none());
+                shared.on_server_offline(SERVICE_ID_BATTLE, 4);
+                if fault == Fault::RestartAfterPreselection {
+                    shared.on_server_online(SERVICE_ID_BATTLE, 4);
+                }
+                assert!(!shared.party_recovery_pending(71));
+            }
         }
     })
     .await
@@ -481,11 +545,24 @@ async fn entry_with_fault(fault: Fault, count: usize) {
         return;
     }
     assert_eq!(preselects, 1);
-    if fault == Fault::OfflineDuringCancel {
+    if matches!(
+        fault,
+        Fault::OfflineDuringCancel | Fault::RestartDuringCancel
+    ) {
         assert_eq!(
             cancels, 1,
             "offline recovery must supersede cancellation retry"
         );
+    }
+    if matches!(
+        fault,
+        Fault::OfflineAfterPreselection
+            | Fault::RestartAfterPreselection
+            | Fault::KnownDeadPreselection
+    ) {
+        assert_eq!(creates, 0, "stale preselection must never create a room");
+        assert_eq!(cancels, 0, "no room was created on the original process");
+        assert!(town_leaves.is_empty());
     }
     assert!(
         shared
@@ -510,13 +587,7 @@ async fn entry_with_fault(fault: Fault, count: usize) {
         assert!(shared.party_dungeon(71).is_none());
         assert_eq!(
             unbinds.len(),
-            if matches!(
-                fault,
-                Fault::FailedMemberBind
-                    | Fault::PartialTownLeave
-                    | Fault::OfflineDuringCreate
-                    | Fault::OfflineDuringCancel
-            ) {
+            if matches!(fault, Fault::FailedMemberBind | Fault::PartialTownLeave) {
                 count
             } else {
                 1
@@ -529,7 +600,10 @@ async fn entry_with_fault(fault: Fault, count: usize) {
         }
         if matches!(
             fault,
-            Fault::PartialTownLeave | Fault::OfflineDuringCreate | Fault::OfflineDuringCancel
+            Fault::PartialTownLeave
+                | Fault::OfflineDuringCreate
+                | Fault::OfflineDuringCancel
+                | Fault::RestartDuringCancel
         ) {
             assert_eq!(restored.len(), count);
             assert_eq!(returns.len(), count);
@@ -563,6 +637,18 @@ async fn offline_during_cancel_hands_entry_guards_to_return_task() {
 }
 
 #[tokio::test]
+async fn concrete_preselection_then_offline_cannot_escape_enrollment() {
+    entry_with_fault(Fault::OfflineAfterPreselection, 2).await;
+    entry_with_fault(Fault::RestartAfterPreselection, 2).await;
+    entry_with_fault(Fault::KnownDeadPreselection, 2).await;
+}
+
+#[tokio::test]
+async fn restarted_instance_never_receives_old_room_cancel_retry() {
+    entry_with_fault(Fault::RestartDuringCancel, 2).await;
+}
+
+#[tokio::test]
 async fn exhausted_return_id_rejects_entry_before_gateway_mutation() {
     entry_with_fault(Fault::ExhaustedReturnId, 2).await;
 }
@@ -584,4 +670,964 @@ async fn one_to_four_members_start_only_after_all_leave() {
     for count in 1..=4 {
         entry_with_fault(Fault::None, count).await;
     }
+}
+
+fn join_fixture() -> (Arc<GameShared>, PartySnapshot, PartyPresence) {
+    let shared = GameShared::new(
+        PgPoolOptions::new()
+            .connect_lazy("postgres://test:test@127.0.0.1/test")
+            .unwrap(),
+        Arc::new(crate::tables::tests::sample_tables()),
+        BackendSession::new(SERVICE_ID_GAME, 1),
+    );
+    let participants = vec![(100, 7), (200, 8), (300, 9), (400, 10)];
+    for (player_id, session_id) in &participants {
+        shared
+            .account_sessions
+            .lock()
+            .unwrap()
+            .insert(*player_id, *session_id);
+        shared.bind_town_session(*session_id, 3);
+        shared.set_selected_character_for_session(
+            *session_id,
+            CharacterInfo {
+                name: format!("Member{player_id}"),
+                class_id: 1,
+                profession_id: 1,
+                level: 10,
+                character_id: player_id + 1000,
+                ..Default::default()
+            },
+        );
+    }
+    let presence = PartyPresence {
+        participants,
+        town_instance_id: 3,
+    };
+    let captain = party_member(100, &shared.character_for_session(7).unwrap());
+    let party = shared
+        .create_party("Handoff".into(), captain.clone(), &presence)
+        .unwrap();
+    let invite = shared
+        .invite_to_party(captain, 200, &party, &presence, Instant::now())
+        .unwrap();
+    let party = shared
+        .respond_party_invitation(
+            8,
+            invite,
+            invite.invitation_id,
+            true,
+            party_member(200, &shared.character_for_session(8).unwrap()),
+            &party,
+            Some(&presence),
+            Instant::now(),
+        )
+        .unwrap()
+        .unwrap();
+    (shared, party, presence)
+}
+
+fn join_delegate(
+    shared: &Arc<GameShared>,
+    player_id: i64,
+    session_id: u32,
+) -> Arc<PlayerSessionDelegate> {
+    let delegate = Arc::new(PlayerSessionDelegate::new(session_id, shared.clone()));
+    *delegate.account_id.lock().unwrap() = Some(player_id);
+    *delegate.selected_character.lock().unwrap() = shared.character_for_session(session_id);
+    delegate
+}
+
+#[tokio::test]
+async fn framework_offline_then_session_stop_keeps_party_slot_and_reconnects_original_captain_never()
+ {
+    let (shared, initial, _) = join_fixture();
+    let delegate = join_delegate(&shared, 100, 7);
+    shared.on_session_offline(7);
+    delegate.on_stop().await;
+    let offline = shared.party_for_player(100).unwrap();
+    assert_eq!(offline.party_id, initial.party_id);
+    assert_eq!(offline.leader_player_id, 200);
+    assert_eq!(
+        offline
+            .members
+            .iter()
+            .map(|member| member.player_id)
+            .collect::<Vec<_>>(),
+        vec![100, 200]
+    );
+    assert_eq!(offline.members[0].character_id, 1100);
+    assert_eq!(offline.members[0].profession_id, 1);
+    assert!(!offline.members[0].online);
+
+    let character_id = shared.party_member_character_id(100).unwrap();
+    assert_eq!(character_id, 1100);
+    shared.bind_account(11, 100).await;
+    assert_eq!(shared.party_member_character_id(100), Some(character_id));
+    assert!(shared.party_has_offline_member(initial.party_id));
+    assert!(!shared.party_for_player(100).unwrap().members[0].online);
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    shared.session.set_gateway_tx(sender);
+    assert_eq!(
+        shared.confirm_party_member_session(100, 11, character_id + 1),
+        Err(crate::game_shared::PartyError::PartyChanged)
+    );
+    assert!(shared.party_has_offline_member(initial.party_id));
+    assert!(!shared.party_for_player(100).unwrap().members[0].online);
+    shared
+        .confirm_party_member_session(100, 11, character_id)
+        .unwrap();
+    let online = shared.party_for_player(100).unwrap();
+    assert_eq!(
+        online.leader_player_id, 200,
+        "reconnect must not reclaim captaincy"
+    );
+    assert!(online.members[0].online);
+    assert!(!shared.party_has_offline_member(initial.party_id));
+    let mut snapshots = 0;
+    while let Ok(data) = receiver.try_recv() {
+        let frame = try_extract_frame(&mut BytesMut::from(data.as_ref()))
+            .unwrap()
+            .unwrap();
+        let MessageType::GamePartyStatePush(push) =
+            decode_message(frame.msg_id as u32, &frame.payload).unwrap()
+        else {
+            panic!("expected post-selection authoritative party snapshot");
+        };
+        assert_eq!(push.revision, online.revision);
+        assert_eq!(push.members[0].player_id, 100);
+        assert_eq!(push.members[0].profession_id, 1);
+        assert!(push.members[0].online);
+        snapshots += 1;
+    }
+    assert_eq!(snapshots, 2);
+}
+
+fn transport_message(data: &[u8]) -> (BackendFrame, MessageType, i32, Option<(u32, i32)>) {
+    let frame = try_extract_frame(&mut BytesMut::from(data))
+        .unwrap()
+        .unwrap();
+    let message = decode_message(frame.msg_id as u32, &frame.payload).unwrap();
+    let (message, serial, source) =
+        if let MessageType::GatewayInternalForwardToServerReq(forward) = message {
+            let inner = try_extract_frame(&mut BytesMut::from(forward.payload.as_slice()))
+                .unwrap()
+                .unwrap();
+            (
+                decode_message(inner.msg_id as u32, &inner.payload).unwrap(),
+                inner.serial,
+                Some((forward.target_service_id, forward.target_instance_id)),
+            )
+        } else {
+            (message, frame.serial, None)
+        };
+    (frame, message, serial, source)
+}
+
+#[tokio::test]
+async fn captain_transfer_during_town_await_rejects_stale_join_and_retry_notifies_successor() {
+    let (shared, party, presence) = join_fixture();
+    let requester = join_delegate(&shared, 300, 9);
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    shared.session.set_gateway_tx(sender);
+    let mut current_party = party.clone();
+    for stale in [true, false] {
+        let running = requester.clone();
+        let party_id = party.party_id;
+        let mut task =
+            tokio::spawn(async move { running.handle_party_join(PartyJoinReq { party_id }).await });
+        let mut queries = 0;
+        let mut pushes = Vec::new();
+        let result = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let data = tokio::select! {
+                    biased;
+                    data = receiver.recv() => data.unwrap(),
+                    result = &mut task => break result.unwrap(),
+                };
+                let (frame, message, serial, source) = transport_message(&data);
+                match message {
+                    MessageType::TownInternalTownSameScenePlayersReq(req) => {
+                        assert_eq!(source, Some((SERVICE_ID_TOWN, 3)));
+                        assert_eq!(req.target_player_ids, vec![if stale { 100 } else { 200 }]);
+                        queries += 1;
+                        if stale && queries == 1 {
+                            current_party = shared
+                                .transfer_party_captain(7, &party, 100, 200, &presence)
+                                .unwrap();
+                        }
+                        reply(
+                            &shared.session,
+                            serial,
+                            TownSameScenePlayersResp {
+                                code: 0,
+                                same_scene_player_ids: req.target_player_ids,
+                                ..Default::default()
+                            }
+                            .into(),
+                            source,
+                        );
+                    }
+                    MessageType::GamePartyJoinRequestPush(push) => {
+                        assert!(!stale, "stale snapshot must not create or notify a request");
+                        assert_eq!(frame.session_id, 8);
+                        assert!(push.remaining_ms > 0 && push.remaining_ms <= 30_000);
+                        pushes.push(push);
+                    }
+                    MessageType::GamePartyStatePush(_) => {}
+                    _ => panic!("unexpected join transport message"),
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(queries, 2);
+        if stale {
+            assert_eq!(result.code, 409);
+            assert!(pushes.is_empty());
+            assert!(
+                shared
+                    .party_join_request_for(party.party_id, 300, Instant::now())
+                    .is_none()
+            );
+        } else {
+            assert_eq!(result.code, 0);
+            assert!(result.remaining_ms > 0 && result.remaining_ms <= 30_000);
+            assert_eq!(pushes.len(), 1);
+            assert_eq!(pushes[0].request_id, result.request_id);
+            assert_eq!(current_party.leader_player_id, 200);
+        }
+    }
+}
+
+async fn handoff_replays_live_join_without_reviving_expired(automatic: bool) {
+    let (shared, party, presence) = join_fixture();
+    let captain = join_delegate(&shared, 100, 7);
+    let successor = join_delegate(&shared, 200, 8);
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    shared.session.set_gateway_tx(sender);
+    let now = Instant::now();
+    let expired = shared
+        .request_party_join(
+            &party,
+            party_member(400, &shared.character_for_session(10).unwrap()),
+            &presence,
+            now - Duration::from_secs(35),
+        )
+        .unwrap();
+    let live = shared
+        .request_party_join(
+            &party,
+            party_member(300, &shared.character_for_session(9).unwrap()),
+            &presence,
+            now - Duration::from_secs(7),
+        )
+        .unwrap();
+    while receiver.try_recv().is_ok() {}
+    if automatic {
+        shared.remove_party_member_for_session(7).unwrap();
+    } else {
+        shared
+            .transfer_party_captain(7, &party, 100, 200, &presence)
+            .unwrap();
+    }
+    let mut replays = Vec::new();
+    while let Ok(data) = receiver.try_recv() {
+        let (frame, message, _, _) = transport_message(&data);
+        match message {
+            MessageType::GamePartyJoinRequestPush(push) => {
+                assert_eq!(frame.session_id, 8);
+                assert_eq!(push.request_id, live.request_id);
+                assert_ne!(push.request_id, expired.request_id);
+                assert!(push.remaining_ms > 0 && push.remaining_ms <= 23_000);
+                replays.push(push);
+            }
+            MessageType::GamePartyStatePush(_) => {}
+            _ => panic!("unexpected handoff transport message"),
+        }
+    }
+    assert_eq!(replays.len(), 1);
+    let request = PartyJoinRespondReq {
+        party_id: party.party_id,
+        requester_player_id: 300,
+        request_id: live.request_id,
+        accept: 1,
+    };
+    assert_ne!(
+        captain
+            .handle_party_join_respond(request.clone())
+            .await
+            .code,
+        0
+    );
+    let running = successor.clone();
+    let replay = request.clone();
+    let mut task = tokio::spawn(async move { running.handle_party_join_respond(request).await });
+    let mut result_pushes = 0;
+    let result = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let data = tokio::select! {
+                biased;
+                data = receiver.recv() => data.unwrap(),
+                result = &mut task => break result.unwrap(),
+            };
+            let (frame, message, serial, source) = transport_message(&data);
+            match message {
+                MessageType::TownInternalTownSameScenePlayersReq(req) => {
+                    assert_eq!(req.player_id, 200);
+                    reply(
+                        &shared.session,
+                        serial,
+                        TownSameScenePlayersResp {
+                            code: 0,
+                            same_scene_player_ids: req.target_player_ids,
+                            ..Default::default()
+                        }
+                        .into(),
+                        source,
+                    );
+                }
+                MessageType::GamePartyActionResultPush(push) => {
+                    assert_eq!(frame.session_id, 9);
+                    assert_eq!(push.action_id, live.request_id);
+                    assert_eq!(push.actor_player_id, 200);
+                    assert!(push.accepted);
+                    result_pushes += 1;
+                }
+                MessageType::GamePartyStatePush(_) => {}
+                _ => panic!("unexpected approval transport message"),
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(result.code, 0);
+    assert_eq!(result.request_id, live.request_id);
+    assert_eq!(result_pushes, 1);
+    assert_eq!(shared.party_for_player(300).unwrap().leader_player_id, 200);
+    assert!(
+        shared
+            .party_join_request_for(party.party_id, 400, Instant::now())
+            .is_none()
+    );
+    assert_ne!(successor.handle_party_join_respond(replay).await.code, 0);
+    assert_ne!(
+        successor
+            .handle_party_join_respond(PartyJoinRespondReq {
+                party_id: party.party_id,
+                requester_player_id: 400,
+                request_id: expired.request_id,
+                accept: 1,
+            })
+            .await
+            .code,
+        0
+    );
+    assert!(shared.party_for_player(400).is_none());
+    assert!(
+        receiver.try_recv().is_err(),
+        "expired or consumed responses must not emit action results"
+    );
+}
+
+#[tokio::test]
+async fn manual_captain_handoff_replays_original_join_id_with_remaining_ttl() {
+    handoff_replays_live_join_without_reviving_expired(false).await;
+}
+
+#[tokio::test]
+async fn captain_leave_replays_original_join_id_with_remaining_ttl() {
+    handoff_replays_live_join_without_reviving_expired(true).await;
+}
+
+#[tokio::test]
+async fn fresh_invite_response_and_push_have_positive_remaining_time_and_same_id() {
+    let (shared, _, _) = join_fixture();
+    let captain = join_delegate(&shared, 100, 7);
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    shared.session.set_gateway_tx(sender);
+    let mut task = tokio::spawn(async move {
+        captain
+            .handle_party_invite(PartyInviteReq {
+                target_player_id: 300,
+            })
+            .await
+    });
+    let mut pushed_id = None;
+    let result = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let data = tokio::select! {
+                biased;
+                data = receiver.recv() => data.unwrap(),
+                result = &mut task => break result.unwrap(),
+            };
+            let (frame, message, serial, source) = transport_message(&data);
+            match message {
+                MessageType::TownInternalTownSameScenePlayersReq(req) => reply(
+                    &shared.session,
+                    serial,
+                    TownSameScenePlayersResp {
+                        same_scene_player_ids: req.target_player_ids,
+                        ..Default::default()
+                    }
+                    .into(),
+                    source,
+                ),
+                MessageType::GamePartyInvitePush(push) => {
+                    assert_eq!(frame.session_id, 9);
+                    assert!(push.remaining_ms > 0 && push.remaining_ms <= 30_000);
+                    assert!(pushed_id.replace(push.invitation_id).is_none());
+                }
+                _ => panic!("unexpected invitation transport message"),
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(result.code, 0);
+    assert_eq!(Some(result.invitation_id), pushed_id);
+    assert!(result.remaining_ms > 0 && result.remaining_ms <= 30_000);
+}
+
+#[derive(Clone, Copy)]
+enum RemoveReply {
+    LoseFirst,
+    Duplicate,
+    WrongSessionThenRetry,
+}
+
+#[derive(Clone, Copy)]
+enum RecoveryTrigger {
+    Result,
+    BattleOffline,
+    DuringLeave,
+}
+
+fn party_dungeon_return_member(player_id: i64, session_id: u32) -> PartyDungeonMemberReturn {
+    PartyDungeonMemberReturn {
+        player_id,
+        session_id,
+        town_instance_id: 3,
+        enter_id: 2,
+        return_enter_id: 3,
+        scene: SceneInfo {
+            map_id: 1001,
+            ..Default::default()
+        },
+        movement: TownMovement::default(),
+    }
+}
+
+fn install_active_party_dungeon(shared: &GameShared, party: &PartySnapshot) -> PartyDungeonRecord {
+    let members = vec![
+        party_dungeon_return_member(100, 7),
+        party_dungeon_return_member(200, 8),
+    ];
+    for member in &members {
+        shared.bind_battle_session(member.session_id, 71, 4);
+        shared.bind_player_battle(
+            member.player_id,
+            crate::game_shared::ActivePlayerBattle {
+                battle_id: 71,
+                battle_instance_id: 4,
+                room_id: 20017,
+                character_id: member.player_id + 1000,
+                class_ids: vec![1, 2],
+            },
+        );
+        shared.clear_town_session(member.session_id);
+    }
+    let record = PartyDungeonRecord {
+        party_id: party.party_id,
+        battle_id: 71,
+        battle_instance_id: 4,
+        copy_id: 17,
+        room_id: 20017,
+        party_dungeon_id: 902,
+        members,
+    };
+    shared.register_battle(
+        record.battle_id,
+        crate::game_shared::BattleRecord {
+            battle_instance_id: record.battle_instance_id,
+            player_ids: vec![100, 200],
+        },
+    );
+    shared.register_party_dungeon(record.clone()).unwrap();
+    record
+}
+
+fn party_result_for(record: &PartyDungeonRecord) -> BattleResultReq {
+    BattleResultReq {
+        battle_id: record.battle_id,
+        players: vec![
+            protocol::types::BattlePlayerResult {
+                player_id: 100,
+                slot: 0,
+                camp: 1,
+                win: true,
+            },
+            protocol::types::BattlePlayerResult {
+                player_id: 200,
+                slot: 1,
+                camp: 1,
+                win: true,
+            },
+        ],
+        mode: protocol::battle_internal::BattleMode::PartyDungeon as i32,
+        copy_id: record.copy_id,
+        party_dungeon_id: record.party_dungeon_id,
+        pve_result: protocol::battle_internal::PveResult::Victory as i32,
+        ..Default::default()
+    }
+}
+
+async fn leave_member_then_complete_original_run(
+    reply_mode: RemoveReply,
+    recovery_trigger: RecoveryTrigger,
+) {
+    let (shared, party, _) = join_fixture();
+    shared
+        .set_party_dungeon(party.party_id, party.leader_player_id, true)
+        .unwrap();
+    let record = install_active_party_dungeon(&shared, &party);
+    let delegate = join_delegate(&shared, 100, 7);
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    shared.session.set_gateway_tx(sender);
+    // Keep group recovery behind the remaining member while the leaver returns
+    // and receives a replacement Battle route.
+    let recovery_blocker = shared.try_begin_transition(&[8]).unwrap();
+
+    let running = delegate.clone();
+    let mut leave = tokio::spawn(async move {
+        running
+            .handle_party_leave_with_timeout(PartyLeaveReq {}, Duration::from_millis(40))
+            .await
+    });
+    let mut remove_requests = 0;
+    let mut battle_unbinds = Vec::new();
+    let mut return_pushes = HashMap::<u32, usize>::new();
+    let mut town_present = HashSet::new();
+    let mut town_latest: HashMap<u32, u64> = [(7, 2), (8, 2)].into_iter().collect();
+    let mut town_accepted = HashMap::<u32, u64>::new();
+
+    let result = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let data = tokio::select! {
+                biased;
+                data = receiver.recv() => data.expect("gateway frame"),
+                result = &mut leave => break result.expect("leave task"),
+            };
+            let (frame, message, serial, source) = transport_message(&data);
+            match message {
+                MessageType::BattleInternalBattleRemovePartyMemberReq(req) => {
+                    assert!(shared.try_begin_transition(&[7]).is_none());
+                    assert_eq!(source, Some((SERVICE_ID_BATTLE, 4)));
+                    assert_eq!(
+                        (
+                            req.battle_id,
+                            req.party_dungeon_id,
+                            req.player_id,
+                            req.session_id
+                        ),
+                        (71, 902, 100, 7)
+                    );
+                    remove_requests += 1;
+                    if matches!(recovery_trigger, RecoveryTrigger::DuringLeave)
+                        && remove_requests == 1
+                    {
+                        shared
+                            .on_server_push(
+                                backend_framework::server_source::ServerSource::new(
+                                    SERVICE_ID_BATTLE,
+                                    4,
+                                ),
+                                MessageType::BattleInternalBattleResultReq(party_result_for(
+                                    &record,
+                                )),
+                            )
+                            .await
+                            .unwrap();
+                    }
+                    if matches!(reply_mode, RemoveReply::LoseFirst) && remove_requests == 1 {
+                        continue;
+                    }
+                    let response: MessageType = BattleRemovePartyMemberResp {
+                        code: 0,
+                        battle_id: req.battle_id,
+                        party_dungeon_id: req.party_dungeon_id,
+                        player_id: req.player_id,
+                        session_id: if matches!(reply_mode, RemoveReply::WrongSessionThenRetry)
+                            && remove_requests == 1
+                        {
+                            999
+                        } else {
+                            req.session_id
+                        },
+                    }
+                    .into();
+                    reply(&shared.session, serial, response.clone(), source);
+                    if matches!(reply_mode, RemoveReply::Duplicate) {
+                        reply(&shared.session, serial, response, source);
+                    }
+                }
+                MessageType::GatewayInternalUnbindServiceReq(req)
+                    if req.service_id == SERVICE_ID_BATTLE =>
+                {
+                    assert!(shared.try_begin_transition(&[7]).is_none());
+                    assert_eq!(
+                        req.session_id, 7,
+                        "personal return must only unbind its owner"
+                    );
+                    assert!(shared.session_in_battle(7));
+                    battle_unbinds.push(req.session_id);
+                    reply(
+                        &shared.session,
+                        serial,
+                        UnbindServiceResp {
+                            session_id: req.session_id,
+                            service_id: SERVICE_ID_BATTLE,
+                            code: 0,
+                            message: String::new(),
+                        }
+                        .into(),
+                        None,
+                    );
+                }
+                MessageType::TownInternalTownScenePlayersReq(req) => {
+                    assert!(shared.try_begin_transition(&[7]).is_none());
+                    assert_eq!(source, Some((SERVICE_ID_TOWN, 3)));
+                    assert_eq!(req.session_id, 7);
+                    assert!(!shared.session_in_battle(7));
+                    assert_eq!(shared.active_battle_for_player(100), None);
+                    assert_eq!(shared.party_dungeon(71).unwrap().members.len(), 2);
+                    assert!(shared.inspect_party(party.party_id).unwrap().in_dungeon);
+                    let accepted = town_accepted.get(&req.session_id).copied().unwrap_or(0);
+                    reply(
+                        &shared.session,
+                        serial,
+                        protocol::town_internal::TownScenePlayersResp {
+                            code: 0,
+                            scene: town_present
+                                .contains(&req.session_id)
+                                .then(|| record.members[0].scene.clone()),
+                            player_ids: vec![req.player_id],
+                            enter_ids: vec![*town_latest.get(&req.session_id).unwrap()],
+                            accepted_enter_ids: vec![accepted],
+                            ..Default::default()
+                        }
+                        .into(),
+                        Some((SERVICE_ID_TOWN, 3)),
+                    );
+                }
+                MessageType::TownInternalTownEnterSceneReq(req) => {
+                    assert!(shared.try_begin_transition(&[7]).is_none());
+                    assert_eq!(source, Some((SERVICE_ID_TOWN, 3)));
+                    assert_eq!(req.session_id, 7);
+                    let latest = town_latest.entry(req.session_id).or_insert(0);
+                    assert!(req.enter_id > *latest);
+                    *latest = req.enter_id;
+                    town_accepted.insert(req.session_id, req.enter_id);
+                    town_present.insert(req.session_id);
+                    reply(
+                        &shared.session,
+                        serial,
+                        protocol::town_internal::TownEnterSceneResp {
+                            code: 0,
+                            town_instance_id: 3,
+                            scene: Some(record.members[0].scene.clone()),
+                            enter_id: req.enter_id,
+                            ..Default::default()
+                        }
+                        .into(),
+                        Some((SERVICE_ID_TOWN, 3)),
+                    );
+                }
+                MessageType::GatewayInternalBindServiceReq(req)
+                    if req.service_id == SERVICE_ID_TOWN =>
+                {
+                    assert!(shared.try_begin_transition(&[7]).is_none());
+                    assert_eq!(req.session_id, 7);
+                    assert_eq!(req.target_instance_id, 3);
+                    assert_eq!(battle_unbinds, vec![7]);
+                    assert!(!shared.session_in_battle(7));
+                    reply(
+                        &shared.session,
+                        serial,
+                        BindServiceResp {
+                            session_id: req.session_id,
+                            service_id: SERVICE_ID_TOWN,
+                            instance_id: 3,
+                            code: 0,
+                            message: String::new(),
+                        }
+                        .into(),
+                        None,
+                    );
+                }
+                MessageType::GamePartyDungeonReturnPush(push) => {
+                    assert_eq!(frame.session_id, 7);
+                    assert_eq!(push.enter_id, 3);
+                    assert_eq!(shared.town_instance_for_session(7), Some(3));
+                    assert_eq!(
+                        shared.party_dungeon_member_status(71, 7),
+                        crate::game_shared::PartyDungeonMemberStatus::Returned
+                    );
+                    *return_pushes.entry(frame.session_id).or_default() += 1;
+                }
+                MessageType::GamePartyStatePush(_) => {}
+                _ => panic!("unexpected leave transport message"),
+            }
+        }
+    })
+    .await
+    .expect("personal return completes");
+    assert_eq!(
+        result.code, 0,
+        "leave must not fail with a transition conflict"
+    );
+    let retries_expected = matches!(
+        reply_mode,
+        RemoveReply::LoseFirst | RemoveReply::WrongSessionThenRetry
+    ) && !matches!(recovery_trigger, RecoveryTrigger::DuringLeave);
+    assert_eq!(remove_requests, if retries_expected { 2 } else { 1 });
+    assert_eq!(battle_unbinds, vec![7]);
+    assert_eq!(return_pushes.get(&7), Some(&1));
+    assert_eq!(
+        shared.party_dungeon_member_status(71, 7),
+        crate::game_shared::PartyDungeonMemberStatus::Returned
+    );
+    assert_eq!(shared.party_for_player(100), None);
+    let remaining = shared.inspect_party(party.party_id).unwrap();
+    assert!(remaining.in_dungeon);
+    assert_eq!(
+        remaining
+            .members
+            .iter()
+            .map(|member| member.player_id)
+            .collect::<Vec<_>>(),
+        vec![200]
+    );
+    assert_eq!(shared.party_dungeon(71).unwrap().members.len(), 2);
+    assert_eq!(
+        shared
+            .party_dungeon(71)
+            .unwrap()
+            .members
+            .iter()
+            .map(|member| member.player_id)
+            .collect::<Vec<_>>(),
+        vec![100, 200]
+    );
+    assert_eq!(shared.active_battle_for_player(100), None);
+    assert!(shared.session_in_battle(8));
+
+    // The departed member can immediately be bound to another run. The old
+    // frozen result roster must still validate, but its recovery cannot unbind
+    // or clear the replacement route/index or send another return push.
+    shared.bind_battle_session(7, 88, 9);
+    shared.register_battle(
+        88,
+        crate::game_shared::BattleRecord {
+            battle_instance_id: 9,
+            player_ids: vec![100],
+        },
+    );
+    shared.bind_player_battle(
+        100,
+        crate::game_shared::ActivePlayerBattle {
+            battle_id: 88,
+            battle_instance_id: 9,
+            room_id: 30088,
+            character_id: 1100,
+            class_ids: vec![1],
+        },
+    );
+    match recovery_trigger {
+        RecoveryTrigger::Result => {
+            shared
+                .on_server_push(
+                    backend_framework::server_source::ServerSource::new(SERVICE_ID_BATTLE, 4),
+                    MessageType::BattleInternalBattleResultReq(party_result_for(&record)),
+                )
+                .await
+                .unwrap();
+        }
+        RecoveryTrigger::BattleOffline => {
+            shared
+                .on_server_push(
+                    backend_framework::server_source::ServerSource::new(SERVICE_ID_BATTLE, 4),
+                    MessageType::BattleInternalBattleResultReq(party_result_for(&record)),
+                )
+                .await
+                .unwrap();
+            shared.on_server_offline(SERVICE_ID_BATTLE, 4);
+        }
+        RecoveryTrigger::DuringLeave => {}
+    }
+    assert!(shared.party_recovery_pending(71));
+    assert!(shared.party_dungeon(71).is_some());
+    drop(recovery_blocker);
+
+    let mut recovery_unbinds = Vec::new();
+    let mut recovered = HashSet::new();
+    let mut recovery_done = tokio::spawn({
+        let shared = shared.clone();
+        async move {
+            while shared.party_dungeon(71).is_some() {
+                tokio::task::yield_now().await;
+            }
+        }
+    });
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let data = tokio::select! {
+                biased;
+                data = receiver.recv() => data.expect("recovery gateway frame"),
+                result = &mut recovery_done => { result.expect("recovery wait"); break; },
+            };
+            let (frame, message, serial, source) = transport_message(&data);
+            match message {
+                MessageType::GatewayInternalUnbindServiceReq(req)
+                    if req.service_id == SERVICE_ID_BATTLE =>
+                {
+                    assert_eq!(
+                        req.session_id, 8,
+                        "old recovery must skip the departed session"
+                    );
+                    recovery_unbinds.push(req.session_id);
+                    reply(
+                        &shared.session,
+                        serial,
+                        UnbindServiceResp {
+                            session_id: req.session_id,
+                            service_id: SERVICE_ID_BATTLE,
+                            code: 0,
+                            message: String::new(),
+                        }
+                        .into(),
+                        None,
+                    );
+                }
+                MessageType::TownInternalTownScenePlayersReq(req) => {
+                    assert_eq!(source, Some((SERVICE_ID_TOWN, 3)));
+                    assert_eq!(
+                        req.session_id, 8,
+                        "departed session must not be queried again"
+                    );
+                    assert!(!shared.session_in_battle(8));
+                    assert_eq!(
+                        shared.active_battle_for_player(200).map(|battle| battle.battle_id),
+                        Some(71),
+                        "the remaining member stays indexed in the frozen run until their return completes"
+                    );
+                    reply(
+                        &shared.session,
+                        serial,
+                        protocol::town_internal::TownScenePlayersResp {
+                            code: 0,
+                            scene: town_present
+                                .contains(&req.session_id)
+                                .then(|| record.members[1].scene.clone()),
+                            player_ids: vec![req.player_id],
+                            enter_ids: vec![*town_latest.get(&req.session_id).unwrap()],
+                            accepted_enter_ids: vec![
+                                town_accepted.get(&req.session_id).copied().unwrap_or(0),
+                            ],
+                            ..Default::default()
+                        }
+                        .into(),
+                        Some((SERVICE_ID_TOWN, 3)),
+                    );
+                }
+                MessageType::TownInternalTownEnterSceneReq(req) => {
+                    assert_eq!(source, Some((SERVICE_ID_TOWN, 3)));
+                    assert_eq!(req.session_id, 8);
+                    let latest = town_latest.entry(req.session_id).or_insert(0);
+                    assert!(req.enter_id > *latest);
+                    *latest = req.enter_id;
+                    town_accepted.insert(req.session_id, req.enter_id);
+                    town_present.insert(req.session_id);
+                    reply(
+                        &shared.session,
+                        serial,
+                        protocol::town_internal::TownEnterSceneResp {
+                            code: 0,
+                            town_instance_id: 3,
+                            scene: Some(record.members[1].scene.clone()),
+                            enter_id: req.enter_id,
+                            ..Default::default()
+                        }
+                        .into(),
+                        Some((SERVICE_ID_TOWN, 3)),
+                    );
+                }
+                MessageType::GatewayInternalBindServiceReq(req)
+                    if req.service_id == SERVICE_ID_TOWN =>
+                {
+                    assert_eq!(req.session_id, 8);
+                    reply(
+                        &shared.session,
+                        serial,
+                        BindServiceResp {
+                            session_id: req.session_id,
+                            service_id: SERVICE_ID_TOWN,
+                            instance_id: 3,
+                            code: 0,
+                            message: String::new(),
+                        }
+                        .into(),
+                        None,
+                    );
+                }
+                MessageType::GamePartyDungeonReturnPush(_) => {
+                    *return_pushes.entry(frame.session_id).or_default() += 1;
+                    recovered.insert(frame.session_id);
+                }
+                MessageType::GamePartyStatePush(_)
+                | MessageType::GameBattleServerOfflinePush(_) => {}
+                _ => panic!("unexpected group recovery message"),
+            }
+        }
+    })
+    .await
+    .expect("group recovery completes");
+
+    assert_eq!(recovery_unbinds, vec![8]);
+    assert_eq!(recovered, HashSet::from([8]));
+    assert_eq!(return_pushes.get(&7), Some(&1));
+    assert_eq!(return_pushes.get(&8), Some(&1));
+    assert!(shared.session_in_battle(7));
+    assert_eq!(shared.active_battle_for_player(200), None);
+    assert_eq!(
+        shared.active_battle_for_player(100),
+        Some(crate::game_shared::ActivePlayerBattle {
+            battle_id: 88,
+            battle_instance_id: 9,
+            room_id: 30088,
+            character_id: 1100,
+            class_ids: vec![1],
+        })
+    );
+    assert!(shared.session_in_battle(7));
+    assert!(!shared.inspect_party(party.party_id).unwrap().in_dungeon);
+    assert_eq!(
+        shared.inspect_party(party.party_id).unwrap().members.len(),
+        1
+    );
+    assert!(shared.party_dungeon(71).is_none());
+}
+
+#[tokio::test]
+async fn party_leave_personally_returns_one_member_and_old_result_skips_replacement_battle() {
+    leave_member_then_complete_original_run(RemoveReply::LoseFirst, RecoveryTrigger::Result).await;
+    leave_member_then_complete_original_run(RemoveReply::Duplicate, RecoveryTrigger::BattleOffline)
+        .await;
+    leave_member_then_complete_original_run(
+        RemoveReply::WrongSessionThenRetry,
+        RecoveryTrigger::Result,
+    )
+    .await;
+    leave_member_then_complete_original_run(RemoveReply::Duplicate, RecoveryTrigger::DuringLeave)
+        .await;
 }

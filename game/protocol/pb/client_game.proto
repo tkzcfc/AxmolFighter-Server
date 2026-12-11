@@ -174,6 +174,8 @@ message SelectCharacterResp {
     // 账号有进行中的联网战斗时下发：客户端不进城镇，直接进入战斗界面重连。
     // 此时 game 服已把新 session 绑定回该 battle 实例。
     BattleRejoinInfo rejoin = 5;
+    // Authoritative retained party snapshot, applied after client session initialization.
+    PartyInfo party = 6;
 }
 
 // 断线重连：账号仍在进行中的战斗里。
@@ -236,6 +238,8 @@ message PartyMemberInfo {
     // Stable party order, starting at zero.
     int32 slot = 5;
     bool captain = 6;
+    int32 profession_id = 7;
+    bool online = 8;
 }
 
 message PartyCreateReq {
@@ -269,6 +273,7 @@ message PartyInviteResp {
     int32 code = 1;
     string message = 2;
     uint64 invitation_id = 3;
+    uint32 remaining_ms = 4;
 }
 
 message PartyRespondReq {
@@ -303,6 +308,20 @@ message PartyLeaveResp {
 
     int32 code = 1;
     string message = 2;
+}
+
+message PartyKickReq {
+    enum MsgId { None = 0; Id = 1328; }
+
+    int64 target_player_id = 1;
+}
+
+message PartyKickResp {
+    enum MsgId { None = 0; Id = 1329; }
+
+    int32 code = 1;
+    string message = 2;
+    PartyInfo party = 3;
 }
 
 message PartySummary {
@@ -376,6 +395,7 @@ message PartyJoinResp {
     int32 code = 1;
     string message = 2;
     uint64 request_id = 3;
+    uint32 remaining_ms = 4;
 }
 
 message PartyJoinRespondReq {
@@ -570,6 +590,7 @@ message PartyInvitePush {
     string from_name = 3;
     int32 from_class_id = 4;
     uint64 invitation_id = 5;
+    uint32 remaining_ms = 6;
 }
 
 // Revision is monotonic per party_id. Empty members is a removal tombstone for
@@ -595,6 +616,7 @@ message PartyJoinRequestPush {
     int32 requester_class_id = 4;
     int32 requester_level = 5;
     uint64 request_id = 6;
+    uint32 remaining_ms = 7;
 }
 
 message PartyDungeonStartPush {

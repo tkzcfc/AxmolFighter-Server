@@ -2,9 +2,9 @@ use protocol::game::*;
 use protocol::types::*;
 use tracing::warn;
 
-use super::battle::{resolve_select_character, RejoinOutcome};
-use super::fashion_defaults;
 use super::PlayerSessionDelegate;
+use super::battle::{RejoinOutcome, resolve_select_character};
+use super::fashion_defaults;
 use crate::game_shared::GameShared;
 use crate::tables::{CharacterClassId, ProfessionId};
 
@@ -58,7 +58,11 @@ impl PlayerSessionDelegate {
             };
         }
 
-        let Some(profession) = self.shared.tables.base_profession(CharacterClassId(req.class_id)) else {
+        let Some(profession) = self
+            .shared
+            .tables
+            .base_profession(CharacterClassId(req.class_id))
+        else {
             return Self::create_character_error(4, "character class has no base profession");
         };
 
@@ -200,6 +204,7 @@ impl PlayerSessionDelegate {
                 character: None,
                 inventory: None,
                 rejoin: None,
+                party: None,
             };
         };
 
@@ -211,8 +216,15 @@ impl PlayerSessionDelegate {
                 character: None,
                 inventory: None,
                 rejoin: None,
+                party: None,
             };
         };
+
+        if let Err((code, message)) =
+            self.validate_party_character_selection(account_id, req.character_id)
+        {
+            return Self::select_character_error(code, message);
+        }
 
         let owned = sqlx::query_scalar::<_, i64>(
             "SELECT id FROM characters WHERE id = $1 AND player_id = $2",
@@ -221,6 +233,11 @@ impl PlayerSessionDelegate {
         .bind(account_id)
         .fetch_optional(&self.shared.pool)
         .await;
+        if let Err((code, message)) =
+            self.validate_party_character_selection(account_id, req.character_id)
+        {
+            return Self::select_character_error(code, message);
+        }
 
         let owned_id = match owned {
             Ok(Some(id)) => id,
@@ -231,6 +248,7 @@ impl PlayerSessionDelegate {
                     character: None,
                     inventory: None,
                     rejoin: None,
+                    party: None,
                 };
             }
             Err(e) => {
@@ -241,17 +259,22 @@ impl PlayerSessionDelegate {
                     character: None,
                     inventory: None,
                     rejoin: None,
+                    party: None,
                 };
             }
         };
 
         // 账号仍在进行中的战斗里：强制选回参战角色并重连，不进城镇。
-        let (character_id, active_battle) = resolve_select_character(
-            owned_id,
-            self.shared.active_battle_for_player(account_id),
-        );
+        let (character_id, active_battle) =
+            resolve_select_character(owned_id, self.shared.active_battle_for_player(account_id));
 
-        let character = match self.shared.load_character_by_id(character_id).await {
+        let character_result = self.shared.load_character_by_id(character_id).await;
+        if let Err((code, message)) =
+            self.validate_party_character_selection(account_id, req.character_id)
+        {
+            return Self::select_character_error(code, message);
+        }
+        let character = match character_result {
             Ok(Some(character)) => character,
             Ok(None) => {
                 return SelectCharacterResp {
@@ -260,6 +283,7 @@ impl PlayerSessionDelegate {
                     character: None,
                     inventory: None,
                     rejoin: None,
+                    party: None,
                 };
             }
             Err(e) => {
@@ -268,13 +292,18 @@ impl PlayerSessionDelegate {
             }
         };
 
-        let item_rows = match sqlx::query_as::<_, (i64, i64, i32)>(
+        let inventory_result = sqlx::query_as::<_, (i64, i64, i32)>(
             "SELECT id, config_id, count FROM inventory_items WHERE character_id = $1 ORDER BY id ASC",
         )
         .bind(character_id)
         .fetch_all(&self.shared.pool)
-        .await
+        .await;
+        if let Err((code, message)) =
+            self.validate_party_character_selection(account_id, req.character_id)
         {
+            return Self::select_character_error(code, message);
+        }
+        let item_rows = match inventory_result {
             Ok(rows) => rows,
             Err(e) => {
                 warn!("load inventory of character {} failed: {}", character_id, e);
@@ -297,16 +326,48 @@ impl PlayerSessionDelegate {
             fashions: character.fashions.clone(),
         };
 
-        *self.selected_character.lock().unwrap() = Some(character.clone());
-        self.shared
-            .set_selected_character_for_session(self.session_id, character.clone());
-
         let rejoin = match active_battle {
             Some(active) => match self.rejoin_active_battle(account_id, active).await {
                 RejoinOutcome::Rejoined(info) => Some(info),
                 RejoinOutcome::Stale | RejoinOutcome::Unavailable => None,
             },
             None => None,
+        };
+        if let Err((code, message)) =
+            self.validate_party_character_selection(account_id, req.character_id)
+        {
+            return Self::select_character_error(code, message);
+        }
+        self.finish_select_character(account_id, character, inventory, rejoin)
+    }
+
+    // Keep the response snapshot in the selection commit path: a push may arrive
+    // before the client has initialized its new party session.
+    fn finish_select_character(
+        &self,
+        account_id: i64,
+        character: CharacterInfo,
+        inventory: InventoryInfo,
+        rejoin: Option<BattleRejoinInfo>,
+    ) -> SelectCharacterResp {
+        if let Err((code, message)) =
+            self.validate_party_character_selection(account_id, character.character_id)
+        {
+            return Self::select_character_error(code, message);
+        }
+        if let Err((code, message)) = self.confirm_selected_character(account_id, &character) {
+            return Self::select_character_error(code, message);
+        }
+        let party = match self.shared.confirm_party_member_session(
+            account_id,
+            self.session_id,
+            character.character_id,
+        ) {
+            Ok(party) => party.map(|party| party.to_info()),
+            Err(crate::game_shared::PartyError::InactiveSession) => {
+                return Self::select_character_error(401, "session is no longer active");
+            }
+            Err(_) => return Self::select_character_error(409, "party changed during selection"),
         };
 
         SelectCharacterResp {
@@ -315,16 +376,62 @@ impl PlayerSessionDelegate {
             character: Some(character),
             inventory: Some(inventory),
             rejoin,
+            party,
         }
     }
 
+    pub(crate) fn validate_party_character_selection(
+        &self,
+        account_id: i64,
+        character_id: i64,
+    ) -> Result<(), (i32, &'static str)> {
+        if self.account_id() != Some(account_id)
+            || self.shared.session_for_player(account_id) != Some(self.session_id)
+        {
+            return Err((401, "session is no longer active"));
+        }
+        if self.shared.party_for_player(account_id).is_some() {
+            let current_character_id = self
+                .selected_character()
+                .map(|character| character.character_id)
+                .or_else(|| self.shared.party_member_character_id(account_id));
+            if current_character_id != Some(character_id) {
+                return Err((409, "leave the party before switching character"));
+            }
+        }
+        Ok(())
+    }
+
+    fn confirm_selected_character(
+        &self,
+        account_id: i64,
+        character: &CharacterInfo,
+    ) -> Result<(), (i32, &'static str)> {
+        // 登录替换与缓存确认共用账号锁，旧加载结果不能在清理后重新写入缓存。
+        let sessions = self.shared.account_sessions.lock().unwrap();
+        if self.account_id() != Some(account_id)
+            || sessions.get(&account_id) != Some(&self.session_id)
+        {
+            return Err((401, "session is no longer active"));
+        }
+        *self.selected_character.lock().unwrap() = Some(character.clone());
+        self.shared
+            .set_selected_character_for_session(self.session_id, character.clone());
+        Ok(())
+    }
+
     fn select_character_internal_error() -> SelectCharacterResp {
+        Self::select_character_error(-1, "internal server error")
+    }
+
+    fn select_character_error(code: i32, message: &str) -> SelectCharacterResp {
         SelectCharacterResp {
-            code: -1,
-            message: "internal server error".to_string(),
+            code,
+            message: message.to_string(),
             character: None,
             inventory: None,
             rejoin: None,
+            party: None,
         }
     }
 }
@@ -332,4 +439,488 @@ impl PlayerSessionDelegate {
 enum CreateOutcome {
     Created(CharacterInfo),
     LimitReached,
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use backend_framework::codec::{BackendFrame, encode_frame, try_extract_frame};
+    use backend_framework::delegate::BackendDelegate;
+    use backend_framework::service_id::{SERVICE_ID_BATTLE, SERVICE_ID_GAME};
+    use backend_framework::session::BackendSession;
+    use backend_framework::wire::{BACKEND_CMD_BUSINESS, BACKEND_CMD_CONTROL};
+    use bytes::BytesMut;
+    use protocol::battle_internal::BattleRejoinResp;
+    use protocol::gateway_internal::{BindServiceResp, ForwardToServerReq};
+    use protocol::message_map::{MessageType, decode_message, encode_message};
+    use sqlx::postgres::PgPoolOptions;
+
+    use super::*;
+    use crate::game_shared::{ActivePlayerBattle, PartyMember, PartyPresence};
+
+    async fn delegate() -> Arc<PlayerSessionDelegate> {
+        let pool = PgPoolOptions::new()
+            .connect_lazy("postgres://test:test@127.0.0.1/test")
+            .unwrap();
+        // A missed boundary check returns PoolClosed immediately; these tests never open a DB connection.
+        pool.close().await;
+        let shared = GameShared::new(
+            pool,
+            Arc::new(crate::tables::tests::sample_tables()),
+            BackendSession::new(SERVICE_ID_GAME, 1),
+        );
+        let delegate = Arc::new(PlayerSessionDelegate::new(42, shared));
+        *delegate.account_id.lock().unwrap() = Some(100);
+        delegate
+            .shared
+            .account_sessions
+            .lock()
+            .unwrap()
+            .insert(100, 42);
+        delegate
+            .confirm_selected_character(100, &character(11))
+            .unwrap();
+        delegate
+    }
+
+    fn character(character_id: i64) -> CharacterInfo {
+        CharacterInfo {
+            character_id,
+            class_id: 1,
+            name: format!("Character{character_id}"),
+            ..Default::default()
+        }
+    }
+
+    fn group(delegate: &PlayerSessionDelegate) -> crate::game_shared::PartySnapshot {
+        delegate.shared.bind_town_session(42, 7);
+        delegate
+            .shared
+            .create_party(
+                "Party".to_string(),
+                PartyMember {
+                    player_id: 100,
+                    character_id: 11,
+                    name: "Alice".to_string(),
+                    class_id: 1,
+                    profession_id: 0,
+                    level: 10,
+                    online: true,
+                },
+                &PartyPresence {
+                    participants: vec![(100, 42)],
+                    town_instance_id: 7,
+                },
+            )
+            .unwrap()
+    }
+
+    fn request(character_id: i64) -> SelectCharacterReq {
+        SelectCharacterReq { character_id }
+    }
+
+    async fn retained_captain() -> Arc<PlayerSessionDelegate> {
+        let delegate = delegate().await;
+        let party = group(&delegate);
+        let shared = &delegate.shared;
+        shared.account_sessions.lock().unwrap().insert(200, 43);
+        shared.bind_town_session(43, 7);
+        shared.set_selected_character_for_session(43, character(22));
+        let presence = PartyPresence {
+            participants: vec![(100, 42), (200, 43)],
+            town_instance_id: 7,
+        };
+        let invite = shared
+            .invite_to_party(
+                party.members[0].clone(),
+                200,
+                &party,
+                &presence,
+                std::time::Instant::now(),
+            )
+            .unwrap();
+        shared
+            .respond_party_invitation(
+                43,
+                invite,
+                invite.invitation_id,
+                true,
+                PartyMember {
+                    player_id: 200,
+                    character_id: 22,
+                    name: "Character22".into(),
+                    class_id: 1,
+                    profession_id: 0,
+                    level: 0,
+                    online: true,
+                },
+                &party,
+                Some(&presence),
+                std::time::Instant::now(),
+            )
+            .unwrap();
+        shared.on_session_offline(42);
+        shared.bind_account(42, 100).await;
+        *delegate.selected_character.lock().unwrap() = None;
+        delegate
+    }
+
+    // The database-backed loading stage cannot succeed with this closed-pool
+    // fixture; exercise the exact production selection commit and response path.
+    #[tokio::test]
+    async fn retained_selection_returns_online_snapshot_without_reclaiming_captaincy() {
+        let delegate = retained_captain().await;
+        let offline = delegate.shared.party_for_player(100).unwrap();
+        assert!(!offline.members[0].online);
+        assert_eq!(offline.leader_player_id, 200);
+        let response = delegate.finish_select_character(
+            100,
+            character(11),
+            InventoryInfo::default(),
+            None,
+        );
+        assert_eq!(response.code, 0);
+        let current = delegate.shared.party_for_player(100).unwrap();
+        assert!(current.members[0].online);
+        assert!(current.revision > offline.revision);
+        assert_eq!(current.leader_player_id, 200);
+        assert_eq!(response.party, Some(current.to_info()));
+        assert_eq!(response.character, Some(character(11)));
+        assert_eq!(delegate.shared.character_for_session(42), Some(character(11)));
+    }
+
+    #[tokio::test]
+    async fn retained_selection_commit_rejects_wrong_character_and_replaced_session() {
+        let delegate = retained_captain().await;
+        let offline = delegate.shared.party_for_player(100).unwrap();
+        let response = delegate.finish_select_character(
+            100, character(22), InventoryInfo::default(), None,
+        );
+        assert_eq!(response.code, 409);
+        assert!(response.party.is_none());
+        delegate.shared.account_sessions.lock().unwrap().insert(100, 99);
+        let response = delegate.finish_select_character(
+            100, character(11), InventoryInfo::default(), None,
+        );
+        assert_eq!(response.code, 401);
+        assert!(response.party.is_none());
+        assert_eq!(delegate.shared.party_for_player(100), Some(offline));
+        assert!(delegate.selected_character().is_none());
+    }
+
+    #[tokio::test]
+    async fn ungrouped_selection_commit_preserves_rejoin_without_party_snapshot() {
+        let delegate = delegate().await;
+        let rejoin = BattleRejoinInfo { battle_id: 5, ..Default::default() };
+        let response = delegate.finish_select_character(
+            100, character(22), InventoryInfo::default(), Some(rejoin.clone()),
+        );
+        assert_eq!(response.code, 0);
+        assert!(response.party.is_none());
+        assert_eq!(response.rejoin, Some(rejoin));
+    }
+
+    #[tokio::test]
+    async fn grouped_character_switch_is_rejected_before_database_access() {
+        let delegate = delegate().await;
+        let party = group(&delegate);
+        let response = delegate.handle_select_character(request(22)).await;
+        assert_eq!(response.code, 409);
+        assert_eq!(
+            response.message,
+            "leave the party before switching character"
+        );
+        assert!(
+            response.character.is_none()
+                && response.inventory.is_none()
+                && response.rejoin.is_none()
+        );
+        assert_eq!(delegate.selected_character(), Some(character(11)));
+        assert_eq!(
+            delegate.shared.character_for_session(42),
+            Some(character(11))
+        );
+        assert_eq!(delegate.shared.party_for_player(100), Some(party));
+    }
+
+    #[tokio::test]
+    async fn grouped_reconnect_without_cache_allows_only_the_retained_character() {
+        let delegate = delegate().await;
+        let party = group(&delegate);
+        *delegate.selected_character.lock().unwrap() = None;
+
+        assert_eq!(delegate.validate_party_character_selection(100, 11), Ok(()));
+        assert_eq!(
+            delegate.validate_party_character_selection(100, 22),
+            Err((409, "leave the party before switching character"))
+        );
+
+        let same_character = delegate.handle_select_character(request(11)).await;
+        assert_eq!(
+            (same_character.code, same_character.message.as_str()),
+            (-1, "internal server error")
+        );
+        let different_character = delegate.handle_select_character(request(22)).await;
+        assert_eq!(
+            (
+                different_character.code,
+                different_character.message.as_str()
+            ),
+            (409, "leave the party before switching character")
+        );
+        assert!(delegate.selected_character().is_none());
+        assert_eq!(delegate.shared.party_for_player(100), Some(party));
+    }
+
+    #[tokio::test]
+    async fn grouped_same_character_passes_the_boundary_and_reaches_the_closed_pool() {
+        let delegate = delegate().await;
+        let party = group(&delegate);
+        assert_eq!(delegate.validate_party_character_selection(100, 11), Ok(()));
+        let response = delegate.handle_select_character(request(11)).await;
+        assert_eq!(
+            (response.code, response.message.as_str()),
+            (-1, "internal server error")
+        );
+        assert_eq!(delegate.selected_character(), Some(character(11)));
+        assert_eq!(
+            delegate.shared.character_for_session(42),
+            Some(character(11))
+        );
+        assert_eq!(delegate.shared.party_for_player(100), Some(party));
+    }
+
+    #[tokio::test]
+    async fn selection_requires_the_original_live_account_session_before_database_access() {
+        let delegate = delegate().await;
+        let party = group(&delegate);
+        delegate
+            .shared
+            .account_sessions
+            .lock()
+            .unwrap()
+            .insert(100, 99);
+        delegate
+            .shared
+            .set_selected_character_for_session(99, character(33));
+        assert_eq!(
+            delegate.handle_select_character(request(11)).await.code,
+            401
+        );
+        *delegate.selected_character.lock().unwrap() = None;
+        assert_eq!(
+            delegate.validate_party_character_selection(100, 11),
+            Err((401, "session is no longer active"))
+        );
+        assert_eq!(
+            delegate.shared.character_for_session(99),
+            Some(character(33))
+        );
+        assert_eq!(delegate.shared.party_for_player(100), Some(party.clone()));
+
+        *delegate.account_id.lock().unwrap() = None;
+        assert_eq!(
+            delegate.handle_select_character(request(11)).await.code,
+            401
+        );
+        *delegate.account_id.lock().unwrap() = Some(200);
+        delegate
+            .shared
+            .account_sessions
+            .lock()
+            .unwrap()
+            .insert(100, 42);
+        assert_eq!(
+            delegate.validate_party_character_selection(100, 11),
+            Err((401, "session is no longer active"))
+        );
+        assert_eq!(delegate.shared.party_for_player(100), Some(party));
+    }
+
+    #[tokio::test]
+    async fn selection_transition_contention_is_rejected_before_database_access() {
+        let delegate = delegate().await;
+        let guard = delegate.shared.try_begin_transition(&[42]).unwrap();
+        let response = delegate.handle_select_character(request(22)).await;
+        assert_eq!(
+            (response.code, response.message.as_str()),
+            (409, "scene transition in progress")
+        );
+        assert_eq!(delegate.selected_character(), Some(character(11)));
+        drop(guard);
+        assert!(delegate.shared.try_begin_transition(&[42]).is_some());
+    }
+
+    #[tokio::test]
+    async fn selection_cache_confirmation_rejects_a_session_replaced_during_loading() {
+        let delegate = delegate().await;
+        assert_eq!(delegate.validate_party_character_selection(100, 22), Ok(()));
+        delegate
+            .shared
+            .account_sessions
+            .lock()
+            .unwrap()
+            .insert(100, 99);
+        delegate.shared.clear_session_runtime_state(42);
+        delegate
+            .shared
+            .set_selected_character_for_session(99, character(33));
+
+        assert_eq!(
+            delegate.confirm_selected_character(100, &character(22)),
+            Err((401, "session is no longer active"))
+        );
+        assert_eq!(delegate.selected_character(), Some(character(11)));
+        assert_eq!(delegate.shared.character_for_session(42), None);
+        assert_eq!(
+            delegate.shared.character_for_session(99),
+            Some(character(33))
+        );
+
+        delegate
+            .shared
+            .account_sessions
+            .lock()
+            .unwrap()
+            .insert(100, 42);
+        *delegate.account_id.lock().unwrap() = Some(200);
+        assert_eq!(
+            delegate.confirm_selected_character(100, &character(22)),
+            Err((401, "session is no longer active"))
+        );
+        assert_eq!(delegate.shared.character_for_session(42), None);
+
+        *delegate.account_id.lock().unwrap() = Some(100);
+        assert_eq!(
+            delegate.confirm_selected_character(100, &character(22)),
+            Ok(())
+        );
+        assert_eq!(delegate.selected_character(), Some(character(22)));
+        assert_eq!(
+            delegate.shared.character_for_session(42),
+            Some(character(22))
+        );
+    }
+
+    fn reply_frame(serial: i32, message: MessageType) -> BackendFrame {
+        let (id, payload) = encode_message(&message).unwrap();
+        BackendFrame {
+            cmd: BACKEND_CMD_CONTROL,
+            msg_id: id as u16,
+            serial: -serial,
+            session_id: 0,
+            payload: payload.into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn ungrouped_selection_keeps_duel_character_resolution_and_rejoin() {
+        let delegate = delegate().await;
+        let active = ActivePlayerBattle {
+            battle_id: 5,
+            battle_instance_id: 3,
+            room_id: 30002,
+            character_id: 22,
+            class_ids: vec![1, 2],
+        };
+        delegate.shared.bind_player_battle(100, active.clone());
+        assert_eq!(delegate.validate_party_character_selection(100, 77), Ok(()));
+        let (character_id, resolved) =
+            resolve_select_character(77, delegate.shared.active_battle_for_player(100));
+        assert_eq!(character_id, 22);
+        assert_eq!(resolved, Some(active.clone()));
+        delegate
+            .confirm_selected_character(100, &character(character_id))
+            .unwrap();
+
+        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+        delegate.shared.session.set_gateway_tx(sender);
+        let running = delegate.clone();
+        let task =
+            tokio::spawn(async move { running.rejoin_active_battle(100, resolved.unwrap()).await });
+        let data = receiver.recv().await.unwrap();
+        let bind = try_extract_frame(&mut BytesMut::from(data.as_ref()))
+            .unwrap()
+            .unwrap();
+        let MessageType::GatewayInternalBindServiceReq(request) =
+            decode_message(u32::from(bind.msg_id), &bind.payload).unwrap()
+        else {
+            panic!("expected Battle gateway bind");
+        };
+        assert_eq!(
+            (
+                request.session_id,
+                request.service_id,
+                request.target_instance_id
+            ),
+            (42, SERVICE_ID_BATTLE, 3)
+        );
+        delegate.shared.session.handle_control_frame(reply_frame(
+            bind.serial,
+            BindServiceResp {
+                session_id: 42,
+                service_id: SERVICE_ID_BATTLE,
+                instance_id: 3,
+                ..Default::default()
+            }
+            .into(),
+        ));
+
+        let data = receiver.recv().await.unwrap();
+        let frame = try_extract_frame(&mut BytesMut::from(data.as_ref()))
+            .unwrap()
+            .unwrap();
+        let MessageType::GatewayInternalForwardToServerReq(forward) =
+            decode_message(u32::from(frame.msg_id), &frame.payload).unwrap()
+        else {
+            panic!("expected forwarded Battle rejoin");
+        };
+        assert_eq!(
+            (forward.target_service_id, forward.target_instance_id),
+            (SERVICE_ID_BATTLE, 3)
+        );
+        let rejoin = try_extract_frame(&mut BytesMut::from(forward.payload.as_slice()))
+            .unwrap()
+            .unwrap();
+        let MessageType::BattleInternalBattleRejoinReq(request) =
+            decode_message(u32::from(rejoin.msg_id), &rejoin.payload).unwrap()
+        else {
+            panic!("expected Battle rejoin request");
+        };
+        assert_eq!(
+            (request.battle_id, request.player_id, request.session_id),
+            (5, 100, 42)
+        );
+        let response = reply_frame(rejoin.serial, BattleRejoinResp::default().into());
+        delegate.shared.session.handle_control_frame(reply_frame(
+            0,
+            ForwardToServerReq {
+                target_service_id: SERVICE_ID_GAME,
+                target_instance_id: 1,
+                source_service_id: SERVICE_ID_BATTLE,
+                source_instance_id: 3,
+                payload: encode_frame(
+                    BACKEND_CMD_BUSINESS,
+                    response.msg_id,
+                    response.serial,
+                    0,
+                    &response.payload,
+                )
+                .to_vec(),
+            }
+            .into(),
+        ));
+
+        let RejoinOutcome::Rejoined(info) = task.await.unwrap() else {
+            panic!("expected successful duel rejoin");
+        };
+        assert_eq!(
+            (info.battle_id, info.room_id, info.class_ids),
+            (5, 30002, active.class_ids)
+        );
+        assert_eq!(delegate.selected_character(), Some(character(22)));
+        assert!(delegate.shared.session_in_battle(42));
+        assert!(receiver.try_recv().is_err());
+    }
 }

@@ -75,6 +75,8 @@ private:
     battle::SerializedMessagePtr onBattleCreate(battle::ServerSource source, const battle::BackendFrame& frame);
     battle::SerializedMessagePtr onBattleRejoin(battle::ServerSource source, const battle::BackendFrame& frame);
     battle::SerializedMessagePtr onBattleCancel(battle::ServerSource source, const battle::BackendFrame& frame);
+    battle::SerializedMessagePtr onBattleRemovePartyMember(battle::ServerSource source,
+                                                           const battle::BackendFrame& frame);
     battle::SerializedMessagePtr makeBattleCreateResp(std::int32_t code,
                                                       const std::string& message,
                                                       std::uint32_t battleId) const;

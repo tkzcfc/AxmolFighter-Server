@@ -104,6 +104,8 @@ battle::SerializedMessagePtr BattleServer::onServerRequest(battle::BackendClient
         return onBattleRejoin(source, frame);
     if (frame.msgId == PB::BattleInternal::BattleCancelReq::Id)
         return onBattleCancel(source, frame);
+    if (frame.msgId == PB::BattleInternal::BattleRemovePartyMemberReq::Id)
+        return onBattleRemovePartyMember(source, frame);
 
     return nullptr;
 }
@@ -159,8 +161,7 @@ void BattleServer::onSessionOffline(battle::BackendClient& client, std::uint32_t
     (void)client;
     spdlog::info("Session offline: {}", sessionId);
     if (m_roomManager)
-        if (auto* room = m_roomManager->findRoomBySession(sessionId))
-            room->setSessionOnline(sessionId, false);
+        m_roomManager->setSessionOnline(sessionId, false);
 }
 
 battle::SerializedMessagePtr BattleServer::onClientRequest(battle::BackendClient& client,
@@ -316,7 +317,7 @@ battle::SerializedMessagePtr BattleServer::onBattleRejoin(battle::ServerSource s
 }
 
 battle::SerializedMessagePtr BattleServer::onBattleCancel(battle::ServerSource source,
-                                                         const battle::BackendFrame& frame)
+                                                          const battle::BackendFrame& frame)
 {
     PB::BattleInternal::BattleCancelResp resp;
     if (source.serviceId != battle::kServiceIdGame)
@@ -336,6 +337,33 @@ battle::SerializedMessagePtr BattleServer::onBattleCancel(battle::ServerSource s
 
     resp.set_code(static_cast<std::int32_t>(m_roomManager->cancelRoom(req.battle_id())));
     spdlog::info("BattleCancel battle={} -> code={}", req.battle_id(), resp.code());
+    return battle::makeSerializedMessage(resp);
+}
+
+battle::SerializedMessagePtr BattleServer::onBattleRemovePartyMember(battle::ServerSource source,
+                                                                       const battle::BackendFrame& frame)
+{
+    PB::BattleInternal::BattleRemovePartyMemberReq req;
+    if (!battle::parsePayload(req, frame.payload))
+        return nullptr;
+
+    PB::BattleInternal::BattleRemovePartyMemberResp resp;
+    resp.set_battle_id(req.battle_id());
+    resp.set_party_dungeon_id(req.party_dungeon_id());
+    resp.set_player_id(req.player_id());
+    resp.set_session_id(req.session_id());
+    if (source.serviceId != battle::kServiceIdGame)
+    {
+        resp.set_code(static_cast<std::int32_t>(battle::PartyMemberRemovalCode::Unauthorized));
+        spdlog::warn("Rejected BattleRemovePartyMemberReq from service_id={} instance_id={}",
+                     source.serviceId, source.instanceId);
+        return battle::makeSerializedMessage(resp);
+    }
+
+    resp.set_code(static_cast<std::int32_t>(m_roomManager->removePartyMember(
+        req.battle_id(), req.party_dungeon_id(), req.player_id(), req.session_id())));
+    spdlog::info("BattleRemovePartyMember battle={} party_dungeon={} player={} session={} -> code={}",
+                 req.battle_id(), req.party_dungeon_id(), req.player_id(), req.session_id(), resp.code());
     return battle::makeSerializedMessage(resp);
 }
 

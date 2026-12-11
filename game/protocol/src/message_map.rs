@@ -29,6 +29,8 @@ pub enum MessageType {
     GamePartyRespondResp(super::game::PartyRespondResp),
     GamePartyLeaveReq(super::game::PartyLeaveReq),
     GamePartyLeaveResp(super::game::PartyLeaveResp),
+    GamePartyKickReq(super::game::PartyKickReq),
+    GamePartyKickResp(super::game::PartyKickResp),
     GamePartyBrowseReq(super::game::PartyBrowseReq),
     GamePartyBrowseResp(super::game::PartyBrowseResp),
     GamePartyInspectReq(super::game::PartyInspectReq),
@@ -97,6 +99,8 @@ pub enum MessageType {
     BattleInternalBattleRejoinResp(super::battle_internal::BattleRejoinResp),
     BattleInternalBattleCancelReq(super::battle_internal::BattleCancelReq),
     BattleInternalBattleCancelResp(super::battle_internal::BattleCancelResp),
+    BattleInternalBattleRemovePartyMemberReq(super::battle_internal::BattleRemovePartyMemberReq),
+    BattleInternalBattleRemovePartyMemberResp(super::battle_internal::BattleRemovePartyMemberResp),
     TownInternalTownEnterSceneReq(super::town_internal::TownEnterSceneReq),
     TownInternalTownEnterSceneResp(super::town_internal::TownEnterSceneResp),
     TownInternalTownLeaveSceneReq(super::town_internal::TownLeaveSceneReq),
@@ -256,6 +260,16 @@ impl From<super::game::PartyLeaveReq> for MessageType {
 impl From<super::game::PartyLeaveResp> for MessageType {
     fn from(v: super::game::PartyLeaveResp) -> Self {
         MessageType::GamePartyLeaveResp(v)
+    }
+}
+impl From<super::game::PartyKickReq> for MessageType {
+    fn from(v: super::game::PartyKickReq) -> Self {
+        MessageType::GamePartyKickReq(v)
+    }
+}
+impl From<super::game::PartyKickResp> for MessageType {
+    fn from(v: super::game::PartyKickResp) -> Self {
+        MessageType::GamePartyKickResp(v)
     }
 }
 impl From<super::game::PartyBrowseReq> for MessageType {
@@ -598,6 +612,16 @@ impl From<super::battle_internal::BattleCancelResp> for MessageType {
         MessageType::BattleInternalBattleCancelResp(v)
     }
 }
+impl From<super::battle_internal::BattleRemovePartyMemberReq> for MessageType {
+    fn from(v: super::battle_internal::BattleRemovePartyMemberReq) -> Self {
+        MessageType::BattleInternalBattleRemovePartyMemberReq(v)
+    }
+}
+impl From<super::battle_internal::BattleRemovePartyMemberResp> for MessageType {
+    fn from(v: super::battle_internal::BattleRemovePartyMemberResp) -> Self {
+        MessageType::BattleInternalBattleRemovePartyMemberResp(v)
+    }
+}
 impl From<super::town_internal::TownEnterSceneReq> for MessageType {
     fn from(v: super::town_internal::TownEnterSceneReq) -> Self {
         MessageType::TownInternalTownEnterSceneReq(v)
@@ -766,6 +790,8 @@ pub fn get_message_id(message: &MessageType) -> Option<u32> {
         MessageType::GamePartyRespondResp(_) => Some(1325u32),
         MessageType::GamePartyLeaveReq(_) => Some(1326u32),
         MessageType::GamePartyLeaveResp(_) => Some(1327u32),
+        MessageType::GamePartyKickReq(_) => Some(1328u32),
+        MessageType::GamePartyKickResp(_) => Some(1329u32),
         MessageType::GamePartyBrowseReq(_) => Some(1330u32),
         MessageType::GamePartyBrowseResp(_) => Some(1331u32),
         MessageType::GamePartyInspectReq(_) => Some(1332u32),
@@ -834,6 +860,8 @@ pub fn get_message_id(message: &MessageType) -> Option<u32> {
         MessageType::BattleInternalBattleRejoinResp(_) => Some(60004u32),
         MessageType::BattleInternalBattleCancelReq(_) => Some(60005u32),
         MessageType::BattleInternalBattleCancelResp(_) => Some(60006u32),
+        MessageType::BattleInternalBattleRemovePartyMemberReq(_) => Some(60007u32),
+        MessageType::BattleInternalBattleRemovePartyMemberResp(_) => Some(60008u32),
         MessageType::TownInternalTownEnterSceneReq(_) => Some(61000u32),
         MessageType::TownInternalTownEnterSceneResp(_) => Some(61001u32),
         MessageType::TownInternalTownLeaveSceneReq(_) => Some(61002u32),
@@ -966,6 +994,14 @@ pub fn decode_message(message_id: u32, bytes: &[u8]) -> Result<MessageType, Deco
         },
         1327u32 => match super::game::PartyLeaveResp::decode(bytes) {
             Ok(message) => Ok(MessageType::GamePartyLeaveResp(message)),
+            Err(err) => Err(err),
+        },
+        1328u32 => match super::game::PartyKickReq::decode(bytes) {
+            Ok(message) => Ok(MessageType::GamePartyKickReq(message)),
+            Err(err) => Err(err),
+        },
+        1329u32 => match super::game::PartyKickResp::decode(bytes) {
+            Ok(message) => Ok(MessageType::GamePartyKickResp(message)),
             Err(err) => Err(err),
         },
         1330u32 => match super::game::PartyBrowseReq::decode(bytes) {
@@ -1240,6 +1276,14 @@ pub fn decode_message(message_id: u32, bytes: &[u8]) -> Result<MessageType, Deco
             Ok(message) => Ok(MessageType::BattleInternalBattleCancelResp(message)),
             Err(err) => Err(err),
         },
+        60007u32 => match super::battle_internal::BattleRemovePartyMemberReq::decode(bytes) {
+            Ok(message) => Ok(MessageType::BattleInternalBattleRemovePartyMemberReq(message)),
+            Err(err) => Err(err),
+        },
+        60008u32 => match super::battle_internal::BattleRemovePartyMemberResp::decode(bytes) {
+            Ok(message) => Ok(MessageType::BattleInternalBattleRemovePartyMemberResp(message)),
+            Err(err) => Err(err),
+        },
         61000u32 => match super::town_internal::TownEnterSceneReq::decode(bytes) {
             Ok(message) => Ok(MessageType::TownInternalTownEnterSceneReq(message)),
             Err(err) => Err(err),
@@ -1383,6 +1427,8 @@ pub fn encode_message(message: &MessageType) -> Option<(u32, Vec<u8>)> {
         MessageType::GamePartyRespondResp(msg) => Some((1325u32, msg.encode_to_vec())),
         MessageType::GamePartyLeaveReq(msg) => Some((1326u32, msg.encode_to_vec())),
         MessageType::GamePartyLeaveResp(msg) => Some((1327u32, msg.encode_to_vec())),
+        MessageType::GamePartyKickReq(msg) => Some((1328u32, msg.encode_to_vec())),
+        MessageType::GamePartyKickResp(msg) => Some((1329u32, msg.encode_to_vec())),
         MessageType::GamePartyBrowseReq(msg) => Some((1330u32, msg.encode_to_vec())),
         MessageType::GamePartyBrowseResp(msg) => Some((1331u32, msg.encode_to_vec())),
         MessageType::GamePartyInspectReq(msg) => Some((1332u32, msg.encode_to_vec())),
@@ -1451,6 +1497,8 @@ pub fn encode_message(message: &MessageType) -> Option<(u32, Vec<u8>)> {
         MessageType::BattleInternalBattleRejoinResp(msg) => Some((60004u32, msg.encode_to_vec())),
         MessageType::BattleInternalBattleCancelReq(msg) => Some((60005u32, msg.encode_to_vec())),
         MessageType::BattleInternalBattleCancelResp(msg) => Some((60006u32, msg.encode_to_vec())),
+        MessageType::BattleInternalBattleRemovePartyMemberReq(msg) => Some((60007u32, msg.encode_to_vec())),
+        MessageType::BattleInternalBattleRemovePartyMemberResp(msg) => Some((60008u32, msg.encode_to_vec())),
         MessageType::TownInternalTownEnterSceneReq(msg) => Some((61000u32, msg.encode_to_vec())),
         MessageType::TownInternalTownEnterSceneResp(msg) => Some((61001u32, msg.encode_to_vec())),
         MessageType::TownInternalTownLeaveSceneReq(msg) => Some((61002u32, msg.encode_to_vec())),
@@ -1510,6 +1558,8 @@ pub fn get_message_size(message: &MessageType) -> usize {
         MessageType::GamePartyRespondResp(msg) => msg.encoded_len(),
         MessageType::GamePartyLeaveReq(msg) => msg.encoded_len(),
         MessageType::GamePartyLeaveResp(msg) => msg.encoded_len(),
+        MessageType::GamePartyKickReq(msg) => msg.encoded_len(),
+        MessageType::GamePartyKickResp(msg) => msg.encoded_len(),
         MessageType::GamePartyBrowseReq(msg) => msg.encoded_len(),
         MessageType::GamePartyBrowseResp(msg) => msg.encoded_len(),
         MessageType::GamePartyInspectReq(msg) => msg.encoded_len(),
@@ -1578,6 +1628,8 @@ pub fn get_message_size(message: &MessageType) -> usize {
         MessageType::BattleInternalBattleRejoinResp(msg) => msg.encoded_len(),
         MessageType::BattleInternalBattleCancelReq(msg) => msg.encoded_len(),
         MessageType::BattleInternalBattleCancelResp(msg) => msg.encoded_len(),
+        MessageType::BattleInternalBattleRemovePartyMemberReq(msg) => msg.encoded_len(),
+        MessageType::BattleInternalBattleRemovePartyMemberResp(msg) => msg.encoded_len(),
         MessageType::TownInternalTownEnterSceneReq(msg) => msg.encoded_len(),
         MessageType::TownInternalTownEnterSceneResp(msg) => msg.encoded_len(),
         MessageType::TownInternalTownLeaveSceneReq(msg) => msg.encoded_len(),
@@ -1637,6 +1689,8 @@ pub fn encode_raw_message(message: &MessageType, buf: &mut impl BufMut) {
         MessageType::GamePartyRespondResp(msg) => msg.encode_raw(buf),
         MessageType::GamePartyLeaveReq(msg) => msg.encode_raw(buf),
         MessageType::GamePartyLeaveResp(msg) => msg.encode_raw(buf),
+        MessageType::GamePartyKickReq(msg) => msg.encode_raw(buf),
+        MessageType::GamePartyKickResp(msg) => msg.encode_raw(buf),
         MessageType::GamePartyBrowseReq(msg) => msg.encode_raw(buf),
         MessageType::GamePartyBrowseResp(msg) => msg.encode_raw(buf),
         MessageType::GamePartyInspectReq(msg) => msg.encode_raw(buf),
@@ -1705,6 +1759,8 @@ pub fn encode_raw_message(message: &MessageType, buf: &mut impl BufMut) {
         MessageType::BattleInternalBattleRejoinResp(msg) => msg.encode_raw(buf),
         MessageType::BattleInternalBattleCancelReq(msg) => msg.encode_raw(buf),
         MessageType::BattleInternalBattleCancelResp(msg) => msg.encode_raw(buf),
+        MessageType::BattleInternalBattleRemovePartyMemberReq(msg) => msg.encode_raw(buf),
+        MessageType::BattleInternalBattleRemovePartyMemberResp(msg) => msg.encode_raw(buf),
         MessageType::TownInternalTownEnterSceneReq(msg) => msg.encode_raw(buf),
         MessageType::TownInternalTownEnterSceneResp(msg) => msg.encode_raw(buf),
         MessageType::TownInternalTownLeaveSceneReq(msg) => msg.encode_raw(buf),
@@ -1765,6 +1821,8 @@ pub fn serialize_to_json(message: &MessageType) -> serde_json::Result<String> {
         MessageType::GamePartyRespondResp(msg) => serde_json::to_string(&msg),
         MessageType::GamePartyLeaveReq(msg) => serde_json::to_string(&msg),
         MessageType::GamePartyLeaveResp(msg) => serde_json::to_string(&msg),
+        MessageType::GamePartyKickReq(msg) => serde_json::to_string(&msg),
+        MessageType::GamePartyKickResp(msg) => serde_json::to_string(&msg),
         MessageType::GamePartyBrowseReq(msg) => serde_json::to_string(&msg),
         MessageType::GamePartyBrowseResp(msg) => serde_json::to_string(&msg),
         MessageType::GamePartyInspectReq(msg) => serde_json::to_string(&msg),
@@ -1833,6 +1891,8 @@ pub fn serialize_to_json(message: &MessageType) -> serde_json::Result<String> {
         MessageType::BattleInternalBattleRejoinResp(msg) => serde_json::to_string(&msg),
         MessageType::BattleInternalBattleCancelReq(msg) => serde_json::to_string(&msg),
         MessageType::BattleInternalBattleCancelResp(msg) => serde_json::to_string(&msg),
+        MessageType::BattleInternalBattleRemovePartyMemberReq(msg) => serde_json::to_string(&msg),
+        MessageType::BattleInternalBattleRemovePartyMemberResp(msg) => serde_json::to_string(&msg),
         MessageType::TownInternalTownEnterSceneReq(msg) => serde_json::to_string(&msg),
         MessageType::TownInternalTownEnterSceneResp(msg) => serde_json::to_string(&msg),
         MessageType::TownInternalTownLeaveSceneReq(msg) => serde_json::to_string(&msg),

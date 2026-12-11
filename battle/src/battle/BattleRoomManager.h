@@ -23,6 +23,11 @@ public:
     CancelRoomResult cancelRoom(std::uint32_t battleId);
     BattleRoom* findRoom(std::uint32_t battleId);
     BattleRoom* findRoomBySession(std::uint32_t sessionId);
+    // Game 已校验 party/run 后，请求 Battle 将建房时的成员与原 session 移出当前地图。
+    PartyMemberRemovalCode removePartyMember(std::uint32_t battleId, std::uint64_t partyDungeonId,
+                                             std::int64_t playerId, std::uint32_t originalSessionId);
+    // 转发 session 状态；party disconnect 一旦被权威移除就释放其旧 session 路由。
+    void setSessionOnline(std::uint32_t sessionId, bool online);
     // 玩家用新会话重新接入进行中的战斗：改绑槽位并更新 session 路由。
     RejoinResult rejoin(std::uint32_t battleId, std::int64_t playerId, std::uint32_t newSessionId);
 

@@ -14,6 +14,17 @@
 namespace battle
 {
 
+// Game 发起 party 成员移除时的 Battle 确认码；失败时不改动房间或会话路由。
+enum class PartyMemberRemovalCode : std::int32_t
+{
+    Accepted = 0,
+    BattleNotFound = 1,
+    InvalidMember = 2,
+    BattleEnded = 3,
+    CommandRejected = 4,
+    Unauthorized = 5,
+};
+
 // 单场战斗实例：持有服务器权威世界，负责就绪收集、固定帧推进、输入提交、
 // 帧广播、重同步与结束结算。网络发送经 IBattleSender 解耦。
 class BattleRoom
@@ -34,6 +45,9 @@ public:
     void handleResync(std::uint32_t sessionId, const PB::Battle::BattleResyncReq& req);
     // 处理投降 / 主动离开；battle_id 不匹配时忽略。
     void handleLeave(std::uint32_t sessionId, const PB::Battle::BattleLeaveReq& req);
+    // 仅由已认证的 Game 内部请求调用；以原始建房身份幂等准入并排入权威成员移除命令。
+    PartyMemberRemovalCode removePartyMember(std::uint64_t partyDungeonId, std::int64_t playerId,
+                                             std::uint32_t originalSessionId);
     // 仅团灭等待且预算可用时，将复活请求排入下一权威帧，不直接修改世界。
     void handleRevive(std::uint32_t sessionId, const PB::Battle::BattleReviveReq& req);
     // 会话上线 / 下线（断线标记与宽限计时）。下线后该槽位的输入被替换为空输入并松开所有按键，
@@ -51,6 +65,8 @@ public:
     // 结束后累计的宽限秒数，供 Manager 延迟销毁。
     float endedSeconds() const { return m_endedSeconds; }
     bool hasSession(std::uint32_t sessionId) const { return findSlot(sessionId) != nullptr; }
+    // 查询 party 的固定建房槽位是否已经正式离场。
+    bool partyMemberDeparted(std::uint32_t sessionId) const;
     // 只读访问权威锁步世界（供测试与诊断）。
     const mugen::sim::net::LockstepAuthority& authority() const { return *m_authority; }
 
@@ -72,6 +88,7 @@ private:
     BattleRoom(IBattleSender& sender, BattleRoomConfig config);
 
     void start();
+    bool queuePartyParticipantRemoval(PlayerSlot& slot);
     void end(BattleEndReason reason, int32_t winnerCamp, PveResult pveResult = PveResult::None);
     // 向每个已同步且在线的会话发送本 tick 的确认帧、新哈希与输入到达反馈。
     void broadcastFrames(const std::vector<ConfirmedFrame>& stepped,
@@ -110,6 +127,8 @@ private:
     float m_endedSeconds = 0.0f;
     // 已广播过的最大哈希帧号。
     std::uint64_t m_lastSentHashFrame = 0;
+    // PartyDungeon 中已离场的固定槽位；只做服务端 admission 幂等性，不改写初始 roster。
+    std::vector<std::int32_t> m_departedPartySlots;
 };
 
 }  // namespace battle

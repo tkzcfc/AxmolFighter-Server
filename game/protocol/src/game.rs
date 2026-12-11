@@ -709,6 +709,9 @@ pub struct SelectCharacterResp {
     /// 此时 game 服已把新 session 绑定回该 battle 实例。
     #[prost(message, optional, tag = "5")]
     pub rejoin: ::core::option::Option<BattleRejoinInfo>,
+    /// Authoritative retained party snapshot, applied after client session initialization.
+    #[prost(message, optional, tag = "6")]
+    pub party: ::core::option::Option<PartyInfo>,
 }
 /// Nested message and enum types in `SelectCharacterResp`.
 pub mod select_character_resp {
@@ -999,6 +1002,10 @@ pub struct PartyMemberInfo {
     pub slot: i32,
     #[prost(bool, tag = "6")]
     pub captain: bool,
+    #[prost(int32, tag = "7")]
+    pub profession_id: i32,
+    #[prost(bool, tag = "8")]
+    pub online: bool,
 }
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
 #[allow(clippy::derive_partial_eq_without_eq)]
@@ -1174,6 +1181,8 @@ pub struct PartyInviteResp {
     pub message: ::prost::alloc::string::String,
     #[prost(uint64, tag = "3")]
     pub invitation_id: u64,
+    #[prost(uint32, tag = "4")]
+    pub remaining_ms: u32,
 }
 /// Nested message and enum types in `PartyInviteResp`.
 pub mod party_invite_resp {
@@ -1416,6 +1425,110 @@ pub mod party_leave_resp {
     pub enum MsgId {
         None = 0,
         Id = 1327,
+    }
+    impl MsgId {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                MsgId::None => "None",
+                MsgId::Id => "Id",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "None" => Some(Self::None),
+                "Id" => Some(Self::Id),
+                _ => None,
+            }
+        }
+    }
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PartyKickReq {
+    #[prost(int64, tag = "1")]
+    pub target_player_id: i64,
+}
+/// Nested message and enum types in `PartyKickReq`.
+pub mod party_kick_req {
+    #[cfg_attr(
+        feature = "serde-serialize",
+        derive(serde::Serialize, serde::Deserialize)
+    )]
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
+    #[repr(i32)]
+    pub enum MsgId {
+        None = 0,
+        Id = 1328,
+    }
+    impl MsgId {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                MsgId::None => "None",
+                MsgId::Id => "Id",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "None" => Some(Self::None),
+                "Id" => Some(Self::Id),
+                _ => None,
+            }
+        }
+    }
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PartyKickResp {
+    #[prost(int32, tag = "1")]
+    pub code: i32,
+    #[prost(string, tag = "2")]
+    pub message: ::prost::alloc::string::String,
+    #[prost(message, optional, tag = "3")]
+    pub party: ::core::option::Option<PartyInfo>,
+}
+/// Nested message and enum types in `PartyKickResp`.
+pub mod party_kick_resp {
+    #[cfg_attr(
+        feature = "serde-serialize",
+        derive(serde::Serialize, serde::Deserialize)
+    )]
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
+    #[repr(i32)]
+    pub enum MsgId {
+        None = 0,
+        Id = 1329,
     }
     impl MsgId {
         /// String value of the enum field names used in the ProtoBuf definition.
@@ -1842,6 +1955,8 @@ pub struct PartyJoinResp {
     pub message: ::prost::alloc::string::String,
     #[prost(uint64, tag = "3")]
     pub request_id: u64,
+    #[prost(uint32, tag = "4")]
+    pub remaining_ms: u32,
 }
 /// Nested message and enum types in `PartyJoinResp`.
 pub mod party_join_resp {
@@ -2816,6 +2931,8 @@ pub struct PartyInvitePush {
     pub from_class_id: i32,
     #[prost(uint64, tag = "5")]
     pub invitation_id: u64,
+    #[prost(uint32, tag = "6")]
+    pub remaining_ms: u32,
 }
 /// Nested message and enum types in `PartyInvitePush`.
 pub mod party_invite_push {
@@ -2939,6 +3056,8 @@ pub struct PartyJoinRequestPush {
     pub requester_level: i32,
     #[prost(uint64, tag = "6")]
     pub request_id: u64,
+    #[prost(uint32, tag = "7")]
+    pub remaining_ms: u32,
 }
 /// Nested message and enum types in `PartyJoinRequestPush`.
 pub mod party_join_request_push {

@@ -131,3 +131,22 @@ message BattleCancelResp {
     // 0 成功；1 房间不存在（已清理）；2 房间已运行或结束；3 请求解析失败；4 来源不是 game。
     int32 code = 1;
 }
+
+message BattleRemovePartyMemberReq {
+    enum MsgId { None = 0; Id = 60007; }
+
+    uint32 battle_id = 1;
+    uint64 party_dungeon_id = 2;
+    int64 player_id = 3;
+    uint32 session_id = 4;
+}
+
+message BattleRemovePartyMemberResp {
+    enum MsgId { None = 0; Id = 60008; }
+
+    int32 code = 1;
+    uint32 battle_id = 2;
+    uint64 party_dungeon_id = 3;
+    int64 player_id = 4;
+    uint32 session_id = 5;
+}

@@ -69,6 +69,7 @@ impl SessionDelegate for PlayerSessionDelegate {
             MessageType::GamePartyInviteReq(req) => self.handle_party_invite(req).await.into(),
             MessageType::GamePartyRespondReq(req) => self.handle_party_respond(req).await.into(),
             MessageType::GamePartyLeaveReq(req) => self.handle_party_leave(req).await.into(),
+            MessageType::GamePartyKickReq(req) => self.handle_party_kick(req).await.into(),
             MessageType::GamePartyBrowseReq(req) => self.handle_party_browse(req).await.into(),
             MessageType::GamePartyInspectReq(req) => self.handle_party_inspect(req).await.into(),
             MessageType::GamePartyNearbyReq(req) => self.handle_party_nearby(req).await.into(),
@@ -119,11 +120,8 @@ impl SessionDelegate for PlayerSessionDelegate {
 
     async fn on_stop(&self) {
         debug!("session {} stopped", self.session_id);
-        if let Some(account_id) = self.account_id()
-            && self.shared.session_for_player(account_id) == Some(self.session_id)
-        {
-            self.shared.remove_party_member_for_session(self.session_id);
-        }
+        // Session-offline is the authoritative disconnect event and preserves the
+        // member's party slot. on_stop is later cleanup, never voluntary departure.
         self.shared.clear_session_runtime_state(self.session_id);
         if let Some(account_id) = self.account_id() {
             info!(

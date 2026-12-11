@@ -100,6 +100,42 @@ BattleRoom* BattleRoomManager::findRoomBySession(std::uint32_t sessionId)
     return findRoom(it->second);
 }
 
+PartyMemberRemovalCode BattleRoomManager::removePartyMember(std::uint32_t battleId, std::uint64_t partyDungeonId,
+                                                            std::int64_t playerId,
+                                                            std::uint32_t originalSessionId)
+{
+    auto* room = findRoom(battleId);
+    if (!room)
+        return PartyMemberRemovalCode::BattleNotFound;
+
+    const auto result = room->removePartyMember(partyDungeonId, playerId, originalSessionId);
+    if (result == PartyMemberRemovalCode::Accepted)
+    {
+        const auto route = m_sessionToRoom.find(originalSessionId);
+        if (route != m_sessionToRoom.end() && route->second == battleId)
+            m_sessionToRoom.erase(route);
+    }
+    return result;
+}
+
+void BattleRoomManager::setSessionOnline(std::uint32_t sessionId, bool online)
+{
+    const auto route = m_sessionToRoom.find(sessionId);
+    if (route == m_sessionToRoom.end())
+        return;
+    auto* room = findRoom(route->second);
+    if (!room)
+        return;
+
+    room->setSessionOnline(sessionId, online);
+    if (!online && room->partyMemberDeparted(sessionId))
+    {
+        const auto current = m_sessionToRoom.find(sessionId);
+        if (current != m_sessionToRoom.end() && current->second == room->battleId())
+            m_sessionToRoom.erase(current);
+    }
+}
+
 RejoinResult BattleRoomManager::rejoin(std::uint32_t battleId, std::int64_t playerId, std::uint32_t newSessionId)
 {
     auto* room = findRoom(battleId);
