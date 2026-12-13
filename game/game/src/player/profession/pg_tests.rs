@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use backend_framework::connection_identity::ConnectionIdentity;
 use backend_framework::service_id::SERVICE_ID_GAME;
@@ -7,62 +6,17 @@ use backend_framework::session::BackendSession;
 use protocol::game::SkillSlotsSyncReq;
 use protocol::types::CharacterInfo;
 use sqlx::PgPool;
-use sqlx::postgres::PgPoolOptions;
 
 use super::*;
 use crate::game_shared::GameShared;
 
 async fn isolated(case: impl AsyncFnOnce(PlayerSessionDelegate, CharacterInfo) + Send + 'static) {
-    let url = std::env::var("AXMOL_TEST_DATABASE_URL").expect("set AXMOL_TEST_DATABASE_URL");
-    assert!(!url.trim().is_empty());
-    let admin = PgPoolOptions::new()
-        .max_connections(1)
-        .connect(&url)
-        .await
-        .unwrap();
-    let schema = format!(
-        "profession_test_{}_{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    );
-    let search_path = format!("SET search_path TO {schema}");
-    let pool = PgPoolOptions::new()
-        .max_connections(1)
-        .after_connect(move |connection, _| {
-            let sql = search_path.clone();
-            Box::pin(async move {
-                sqlx::query(&sql).execute(connection).await?;
-                Ok(())
-            })
-        })
-        .connect_lazy(&url)
-        .unwrap();
-    sqlx::query(&format!("CREATE SCHEMA {schema}"))
-        .execute(&admin)
-        .await
-        .unwrap();
-    let db = pool.clone();
-    let result = tokio::task::LocalSet::new()
-        .run_until(async move {
-            tokio::task::spawn_local(async move {
-                sqlx::migrate!("./migrations").run(&db).await.unwrap();
-                let (player, initial) = seed(db).await;
-                assert_state(&player, &initial).await;
-                case(player, initial).await;
-            })
-            .await
-        })
-        .await;
-    pool.close().await;
-    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
-        .execute(&admin)
-        .await
-        .unwrap();
-    admin.close().await;
-    result.unwrap();
+    crate::player::pg_test_support::with_schema(1, async move |db| {
+        let (player, initial) = seed(db).await;
+        assert_state(&player, &initial).await;
+        case(player, initial).await;
+    })
+    .await;
 }
 
 fn slots(leaves: [i32; 3]) -> Vec<SkillSlotInfo> {

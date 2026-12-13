@@ -5,6 +5,8 @@ pub(crate) use account::VerifiedLogin;
 mod artifact_slot;
 mod character;
 mod fashion_defaults;
+#[cfg(test)]
+mod pg_test_support;
 mod profession;
 mod progress;
 mod skill_upgrade;

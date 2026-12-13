@@ -2,22 +2,22 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use backend_framework::codec::{BackendFrame, encode_frame, try_extract_frame};
+use backend_framework::codec::try_extract_frame;
 use backend_framework::connection_identity::ConnectionIdentity;
 use backend_framework::server_source::ServerSource;
 use backend_framework::service_id::{SERVICE_ID_BATTLE, SERVICE_ID_GAME, SERVICE_ID_TOWN};
 use backend_framework::session::BackendSession;
-use backend_framework::wire::{BACKEND_CMD_BUSINESS, BACKEND_CMD_CONTROL};
 use bytes::BytesMut;
 use protocol::battle_internal::{BattleCreateResp, BattleMode, BattleResultReq, PveResult};
 use protocol::game::PartyEnterDungeonReq;
-use protocol::gateway_internal::{BindServiceResp, ForwardToServerReq, UnbindServiceResp};
-use protocol::message_map::{MessageType, decode_message, encode_message};
+use protocol::gateway_internal::{BindServiceResp, UnbindServiceResp};
+use protocol::message_map::{MessageType, decode_message};
 use protocol::town_internal::{TownEnterSceneResp, TownScenePlayersResp};
 use protocol::types::{BattlePlayerResult, BattlePlayerSpec, CharacterInfo, SceneInfo};
 use sqlx::postgres::PgPoolOptions;
 
 use super::super::mapping::party_member;
+use super::super::tests::reply;
 use crate::domain::party::{
     PartyDungeonMemberReturn, PartyDungeonRecord, PartyError, PartySnapshot,
 };
@@ -190,31 +190,6 @@ pub(super) async fn before_member_mark(shared: &GameShared, run: &PartyDungeonRe
     assert_eq!(snapshot.await.unwrap(), (51, 99, vec![7]));
     assert!(shared.domain.party.party_recovery_pending(51));
     assert!(!shared.party_entry_active(run));
-}
-
-fn reply(session: &BackendSession, serial: i32, response: MessageType, source: Option<(u32, i32)>) {
-    assert!(serial < 0);
-    let (id, payload) = encode_message(&response).unwrap();
-    let (serial, id, payload) = if let Some((service, instance)) = source {
-        let forward = ForwardToServerReq {
-            target_service_id: SERVICE_ID_GAME,
-            target_instance_id: 1,
-            source_service_id: service,
-            source_instance_id: instance as u32,
-            payload: encode_frame(BACKEND_CMD_BUSINESS, id as u16, -serial, 0, &payload).to_vec(),
-        };
-        let (id, payload) = encode_message(&forward.into()).unwrap();
-        (0, id, payload)
-    } else {
-        (-serial, id, payload)
-    };
-    session.handle_control_frame(BackendFrame {
-        cmd: BACKEND_CMD_CONTROL,
-        msg_id: id as u16,
-        serial,
-        session_id: 0,
-        payload: payload.into(),
-    });
 }
 
 #[tokio::test(flavor = "current_thread")]

@@ -67,7 +67,13 @@ impl Fault {
     }
 }
 
-fn reply(session: &BackendSession, serial: i32, message: MessageType, source: Option<(u32, i32)>) {
+pub(super) fn reply(
+    session: &BackendSession,
+    serial: i32,
+    message: MessageType,
+    source: Option<(u32, i32)>,
+) {
+    assert!(serial < 0);
     let (id, payload) = encode_message(&message).unwrap();
     let (serial, id, payload) = if let Some((service, instance)) = source {
         let forward: MessageType = ForwardToServerReq {

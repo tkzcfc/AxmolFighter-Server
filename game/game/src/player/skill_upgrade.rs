@@ -184,7 +184,6 @@ fn response(
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     use backend_framework::connection_identity::ConnectionIdentity;
     use backend_framework::service_id::SERVICE_ID_GAME;
@@ -330,39 +329,10 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires AXMOL_TEST_DATABASE_URL for a PostgreSQL database with CREATE SCHEMA permission"]
     async fn skill_upgrade_postgres_persists_serializes_replays_and_restores_levels() {
-        let url = std::env::var("AXMOL_TEST_DATABASE_URL").expect("set AXMOL_TEST_DATABASE_URL");
-        let admin = PgPoolOptions::new()
-            .max_connections(1)
-            .connect(&url)
-            .await
-            .unwrap();
-        let schema = format!(
-            "skill_upgrade_test_{}_{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        );
-        sqlx::query(&format!("CREATE SCHEMA {schema}"))
-            .execute(&admin)
-            .await
-            .unwrap();
-        let search_path = format!("SET search_path TO {schema}");
-        let pool = PgPoolOptions::new()
-            .max_connections(4)
-            .after_connect(move |connection, _| {
-                let sql = search_path.clone();
-                Box::pin(async move {
-                    sqlx::query(&sql).execute(connection).await?;
-                    Ok(())
-                })
-            })
-            .connect(&url)
-            .await
-            .unwrap();
-        // 对独立 schema 运行真实迁移，避免影响开发库现有角色。
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        crate::player::pg_test_support::with_schema(4, check_skill_upgrade).await;
+    }
+
+    async fn check_skill_upgrade(pool: sqlx::PgPool) {
         let account_id = sqlx::query_scalar::<_, i64>("INSERT INTO accounts (account, password_hash) VALUES ('skill_test', 'test_hash') RETURNING id").fetch_one(&pool).await.unwrap();
         let character_id = sqlx::query_scalar::<_, i64>("INSERT INTO characters (player_id, name, class_id, profession_id, level, gold) VALUES ($1, 'skill_test', 1, 12, 100, 777) RETURNING id")
             .bind(account_id).fetch_one(&pool).await.unwrap();
@@ -545,11 +515,5 @@ mod tests {
                 .unwrap(),
             0
         );
-        pool.close().await;
-        sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
-            .execute(&admin)
-            .await
-            .unwrap();
-        admin.close().await;
     }
 }
