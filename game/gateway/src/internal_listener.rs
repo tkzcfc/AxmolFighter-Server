@@ -12,10 +12,10 @@ use ::protocol::gateway_internal::{
 use ::protocol::message_map::{MessageType, decode_message, encode_message};
 use async_trait::async_trait;
 use bytes::{Bytes, BytesMut};
+use subtle::ConstantTimeEq;
 use tokio::sync::Mutex;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
-use subtle::ConstantTimeEq;
 use tracing::{debug, info, warn};
 
 use backend_framework::server_source::validate_instance_id;
@@ -102,6 +102,8 @@ pub struct InternalDelegate {
     registered: Option<(u8, u32)>,
     heartbeat: Arc<Mutex<HeartbeatState>>,
     heartbeat_task: Option<JoinHandle<()>>,
+    #[cfg(test)]
+    after_remove: Option<Box<dyn FnOnce() + Send + Sync>>,
 }
 
 impl InternalDelegate {
@@ -113,6 +115,8 @@ impl InternalDelegate {
             registered: None,
             heartbeat: Arc::new(Mutex::new(HeartbeatState::default())),
             heartbeat_task: None,
+            #[cfg(test)]
+            after_remove: None,
         }
     }
 
@@ -276,7 +280,12 @@ impl SessionDelegate for InternalDelegate {
             task.abort();
         }
 
+        let _publication = self.ctx.registry.lock_publication();
         if let Some((service_id, instance_id)) = self.ctx.registry.remove(self.session_id) {
+            #[cfg(test)]
+            if let Some(after_remove) = self.after_remove.take() {
+                after_remove();
+            }
             info!(
                 "backend service_id={} instance {} unregistered (disconnected)",
                 service_id, instance_id
@@ -455,6 +464,8 @@ impl InternalDelegate {
                     return Ok(());
                 }
 
+                // Publish the reply and Online in the same order as registry ownership changes.
+                let publication = self.ctx.registry.lock_publication();
                 let register_result = self.ctx.registry.register(
                     self.session_id,
                     service_id,
@@ -558,6 +569,7 @@ impl InternalDelegate {
                     .broadcast_except(self.session_id, broadcast_data);
 
                 self.push_service_status(service_id, req.instance_id, true);
+                drop(publication);
 
                 for sid in self.ctx.sessions.authenticated_sessions() {
                     let online = MessageType::GatewayInternalSessionOnlinePush(SessionOnlinePush {
@@ -1023,11 +1035,7 @@ mod tests {
         assert!(matches!(rx.try_recv(), Ok(WriterMessage::Close)));
     }
 
-    fn register_req(
-        service_id: u32,
-        instance_id: u32,
-        auth_token: &str,
-    ) -> (u16, Bytes) {
+    fn register_req(service_id: u32, instance_id: u32, auth_token: &str) -> (u16, Bytes) {
         let (msg_id, payload) = encode_message(&MessageType::GatewayInternalServerRegReq(
             ::protocol::gateway_internal::ServerRegReq {
                 service_id,
@@ -1045,7 +1053,8 @@ mod tests {
     fn recv_register_resp(
         rx: &mut mpsc::UnboundedReceiver<WriterMessage>,
     ) -> (i32, ::protocol::gateway_internal::ServerRegResp) {
-        let WriterMessage::Send(data, _) = rx.try_recv().expect("expected register response") else {
+        let WriterMessage::Send(data, _) = rx.try_recv().expect("expected register response")
+        else {
             panic!("expected register send");
         };
         let mut buf = BytesMut::from(data.as_ref());
@@ -1054,6 +1063,95 @@ mod tests {
             MessageType::GatewayInternalServerRegResp(resp) => (frame.serial, resp),
             _ => panic!("expected ServerRegResp"),
         }
+    }
+
+    #[tokio::test]
+    async fn replacement_waits_for_offline_publication_and_old_route_cleanup() {
+        let ctx = test_context();
+        let (peer_tx, mut peer_rx) = mpsc::unbounded_channel();
+        let (old_tx, _old_rx) = mpsc::unbounded_channel();
+        assert_eq!(
+            ctx.registry.register(9000, 2, 1, peer_tx),
+            RegisterResult::Registered
+        );
+        assert_eq!(
+            ctx.registry.register(9001, 0, 1, old_tx),
+            RegisterResult::Registered
+        );
+        ctx.router.bind_service(42, 0, 1);
+
+        let mut old = InternalDelegate::new(ctx.clone());
+        old.session_id = 9001;
+        old.registered = Some((0, 1));
+        let (removed, at_gap) = tokio::sync::oneshot::channel();
+        let (waiting, contention) = std::sync::mpsc::channel();
+        let contention = std::sync::Mutex::new(contention);
+        old.after_remove = Some(Box::new(move || {
+            removed.send(()).unwrap();
+            // Release close only once the successor has tried the shared publication lock.
+            contention
+                .into_inner()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap();
+        }));
+        let closing = tokio::task::spawn_blocking(move || {
+            tokio::runtime::Handle::current()
+                .block_on(old.on_session_close())
+                .unwrap();
+        });
+        at_gap.await.unwrap();
+        assert!(ctx.registry.find_by_instance(0, 1).is_none());
+        assert_eq!(ctx.router.bound_instance(42, 0), Some(1));
+        assert!(peer_rx.is_empty());
+
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let mut next = InternalDelegate::new(ctx.clone());
+        next.ctx.registry.publication_waiter = Some(waiting);
+        next.session_id = 9002;
+        next.tx = Some(tx);
+        let (id, payload) = register_req(0, 1, "test-token");
+        next.handle_internal(BACKEND_CMD_CONTROL, id, -7, 0, payload)
+            .await
+            .unwrap();
+        let (serial, response) = recv_register_resp(&mut rx);
+        assert_eq!((serial, response.code), (7, SERVER_REG_OK));
+        assert_eq!(ctx.router.bound_instance(42, 0), None);
+        ctx.router.bind_service(42, 0, 1);
+        closing.await.unwrap();
+        assert_eq!(ctx.router.bound_instance(42, 0), Some(1));
+        assert!(
+            ctx.registry
+                .find_by_instance(0, 1)
+                .unwrap()
+                .same_channel(next.tx.as_ref().unwrap())
+        );
+
+        let mut notification = || {
+            let WriterMessage::Send(data, _) = peer_rx.try_recv().unwrap() else {
+                panic!("expected lifecycle notification");
+            };
+            let frame = try_extract_backend_frame(&mut BytesMut::from(data.as_ref()))
+                .unwrap()
+                .unwrap();
+            assert_eq!(frame.serial, 0);
+            decode_message(frame.msg_id.into(), &frame.payload).unwrap()
+        };
+        assert!(matches!(
+            notification(),
+            MessageType::GatewayInternalServerOfflinePush(ServerOfflinePush {
+                service_id: 0,
+                instance_id: 1
+            })
+        ));
+        assert!(matches!(
+            notification(),
+            MessageType::GatewayInternalServerOnlinePush(ServerOnlinePush {
+                service_id: 0,
+                instance_id: 1
+            })
+        ));
+        assert!(peer_rx.is_empty());
     }
 
     #[tokio::test]
@@ -1143,13 +1241,7 @@ mod tests {
         let (msg_id, payload) = register_req(0, 1, "test-token");
         for serial in [0, 5, i32::MIN] {
             delegate
-                .handle_internal(
-                    BACKEND_CMD_CONTROL,
-                    msg_id,
-                    serial,
-                    0,
-                    payload.clone(),
-                )
+                .handle_internal(BACKEND_CMD_CONTROL, msg_id, serial, 0, payload.clone())
                 .await
                 .unwrap();
             assert!(delegate.registered.is_none());

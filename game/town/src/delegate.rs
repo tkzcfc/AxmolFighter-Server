@@ -16,6 +16,13 @@ use crate::tables::TownTables;
 
 pub struct TownDelegate {
     shared: Arc<TownShared>,
+    #[cfg(test)]
+    before_mutation: std::sync::Mutex<
+        Option<(
+            tokio::sync::oneshot::Sender<()>,
+            tokio::sync::oneshot::Receiver<()>,
+        )>,
+    >,
 }
 
 impl TownDelegate {
@@ -27,6 +34,17 @@ impl TownDelegate {
     ) -> Self {
         Self {
             shared: TownShared::new(session, instance_id, config, tables),
+            #[cfg(test)]
+            before_mutation: std::sync::Mutex::new(None),
+        }
+    }
+
+    #[cfg(test)]
+    async fn pause_before_mutation(&self) {
+        let hold = self.before_mutation.lock().unwrap().take();
+        if let Some((reached, release)) = hold {
+            reached.send(()).unwrap();
+            release.await.unwrap();
         }
     }
 }
@@ -120,9 +138,13 @@ impl BackendDelegate for TownDelegate {
 
         let resp = match msg {
             MessageType::TownInternalTownEnterSceneReq(req) => {
+                #[cfg(test)]
+                self.pause_before_mutation().await;
                 self.shared.enter_scene(game_instance_id, req).into()
             }
             MessageType::TownInternalTownLeaveSceneReq(req) => {
+                #[cfg(test)]
+                self.pause_before_mutation().await;
                 self.shared.leave_scene(game_instance_id, req).into()
             }
             MessageType::TownInternalTownSameScenePlayersReq(req) => {
@@ -155,6 +177,8 @@ impl BackendDelegate for TownDelegate {
 
         match msg {
             MessageType::TownInternalTownUpdateAppearanceReq(req) => {
+                #[cfg(test)]
+                self.pause_before_mutation().await;
                 self.shared.update_appearance(game_instance_id, req);
             }
             other => {
@@ -235,10 +259,36 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn queued_enter_recreates_presence_and_high_water_after_inline_game_offline() {
+    async fn queued_enter_cannot_restore_presence_or_high_water_after_inline_game_offline() {
+        check_stale_mutation(StaleMutation::QueuedEnter).await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn dequeued_enter_cannot_restore_presence_after_game_offline_and_reonline() {
+        check_stale_mutation(StaleMutation::DequeuedEnter).await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn dequeued_leave_cannot_remove_replacement_after_game_offline_and_reonline() {
+        check_stale_mutation(StaleMutation::Leave).await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn dequeued_appearance_push_cannot_change_replacement_after_game_offline_and_reonline() {
+        check_stale_mutation(StaleMutation::Appearance).await;
+    }
+
+    enum StaleMutation {
+        QueuedEnter,
+        DequeuedEnter,
+        Leave,
+        Appearance,
+    }
+
+    async fn check_stale_mutation(mutation: StaleMutation) {
         use backend_framework::codec::{BackendFrame, encode_frame, try_extract_frame};
         use backend_framework::wire::{BACKEND_CMD_BUSINESS, BACKEND_CMD_CONTROL};
-        use protocol::gateway_internal::{ForwardToServerReq, ServerOfflinePush};
+        use protocol::gateway_internal::{ForwardToServerReq, ServerOfflinePush, ServerOnlinePush};
         use protocol::message_map::{decode_message, encode_message};
         use tokio_util::sync::CancellationToken;
 
@@ -282,18 +332,77 @@ mod tests {
         assert_eq!(before.enter_ids, [5]);
         assert_eq!(before.accepted_enter_ids, [5]);
 
-        // No yield on this runtime until after both control frames and the cleanup snapshot.
-        let (_, queued) = enter_request(1, 10, 100, 6);
-        let (id, payload) = encode_message(&queued).unwrap();
-        control(MessageType::GatewayInternalForwardToServerReq(
-            ForwardToServerReq {
-                source_service_id: SERVICE_ID_GAME,
-                source_instance_id: 1,
-                target_service_id: SERVICE_ID_TOWN,
-                target_instance_id: 7,
-                payload: encode_frame(BACKEND_CMD_BUSINESS, id as u16, -42, 0, &payload).to_vec(),
-            },
-        ));
+        let forward = |source_instance_id, serial, msg: MessageType| {
+            let (id, payload) = encode_message(&msg).unwrap();
+            control(MessageType::GatewayInternalForwardToServerReq(
+                ForwardToServerReq {
+                    source_service_id: SERVICE_ID_GAME,
+                    source_instance_id,
+                    target_service_id: SERVICE_ID_TOWN,
+                    target_instance_id: 7,
+                    payload: encode_frame(BACKEND_CMD_BUSINESS, id as u16, serial, 0, &payload)
+                        .to_vec(),
+                },
+            ));
+        };
+        let online = || {
+            control(MessageType::GatewayInternalServerOnlinePush(
+                ServerOnlinePush {
+                    service_id: SERVICE_ID_GAME,
+                    instance_id: 1,
+                },
+            ))
+        };
+        let (reached, wait) = tokio::sync::oneshot::channel();
+        let (release, resume) = tokio::sync::oneshot::channel();
+        let hold_after_dequeue = !matches!(mutation, StaleMutation::QueuedEnter);
+        if hold_after_dequeue {
+            *delegate.before_mutation.lock().unwrap() = Some((reached, resume));
+        }
+        match mutation {
+            StaleMutation::QueuedEnter | StaleMutation::DequeuedEnter => {
+                forward(1, -42, enter_request(1, 10, 100, 6).1);
+            }
+            StaleMutation::Leave => forward(
+                1,
+                -42,
+                TownLeaveSceneReq {
+                    session_id: 10,
+                    player_id: 100,
+                }
+                .into(),
+            ),
+            StaleMutation::Appearance => forward(
+                1,
+                0,
+                TownUpdateAppearanceReq {
+                    session_id: 10,
+                    player_id: 100,
+                    appearance: Some(TownAppearance {
+                        name: "stale".into(),
+                        ..Default::default()
+                    }),
+                }
+                .into(),
+            ),
+        }
+        if hold_after_dequeue {
+            tokio::time::timeout(std::time::Duration::from_secs(2), wait)
+                .await
+                .unwrap()
+                .unwrap();
+        }
+        // The other instance's reply proves the dispatcher passed the stale request or push.
+        forward(
+            2,
+            -43,
+            TownScenePlayersReq {
+                session_id: 11,
+                player_id: 101,
+                subscribed_only: false,
+            }
+            .into(),
+        );
         assert_eq!(snapshot().enter_ids, [5]);
         control(MessageType::GatewayInternalServerOfflinePush(
             ServerOfflinePush {
@@ -308,10 +417,75 @@ mod tests {
         assert_eq!(absent.accepted_enter_ids, [0]);
         assert!(rx.try_recv().is_err());
 
-        // Characterize the risk: game offline does not invalidate the gateway queue.
+        if hold_after_dequeue {
+            online();
+        }
+        // Scene-lock boundary test only. Install matching IDs directly while the old
+        // callback is paused. A production Enter would wait behind it in the FIFO.
+        let replacement = matches!(mutation, StaleMutation::Leave | StaleMutation::Appearance)
+            .then(|| {
+                let MessageType::TownInternalTownEnterSceneReq(mut req) =
+                    enter_request(1, 10, 100, 5).1
+                else {
+                    unreachable!();
+                };
+                req.appearance = Some(TownAppearance {
+                    name: "replacement".into(),
+                    ..Default::default()
+                });
+                assert_eq!(delegate.shared.enter_scene(1, req).code, 0);
+                let current = snapshot();
+                assert!(current.scene.is_some());
+                assert_eq!(current.player_ids, [100]);
+                assert_eq!(current.accepted_enter_ids, [5]);
+                assert_eq!(
+                    current.players[0].appearance.as_ref().unwrap().name,
+                    "replacement"
+                );
+                current
+            });
+        if hold_after_dequeue {
+            release.send(()).unwrap();
+        }
+        let barrier = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let outer = try_extract_frame(&mut barrier.as_ref().into())
+            .unwrap()
+            .unwrap();
+        let MessageType::GatewayInternalForwardToServerReq(reply) =
+            decode_message(outer.msg_id.into(), &outer.payload).unwrap()
+        else {
+            panic!("expected forwarded barrier reply");
+        };
+        assert_eq!(reply.target_instance_id, 2);
+        let inner = try_extract_frame(&mut reply.payload.as_slice().into())
+            .unwrap()
+            .unwrap();
+        assert_eq!(inner.serial, 43);
+        assert!(matches!(
+            decode_message(inner.msg_id.into(), &inner.payload).unwrap(),
+            MessageType::TownInternalTownScenePlayersResp(_)
+        ));
+        assert!(rx.is_empty());
+        if let Some(expected) = replacement {
+            assert_eq!(snapshot(), expected);
+            shutdown.cancel();
+            dispatcher.await.unwrap();
+            return;
+        }
+        let cleared = snapshot();
+        assert!(cleared.scene.is_none() && cleared.players.is_empty());
+        assert_eq!(cleared.enter_ids, [0]);
+        assert_eq!(cleared.accepted_enter_ids, [0]);
+        if !hold_after_dequeue {
+            online();
+        }
+        forward(1, -44, enter_request(1, 10, 100, 1).1);
         let data = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
             .await
-            .expect("missing queued Enter reply")
+            .expect("missing fresh Enter reply")
             .unwrap();
         let outer = try_extract_frame(&mut data.as_ref().into())
             .unwrap()
@@ -328,20 +502,20 @@ mod tests {
         let inner = try_extract_frame(&mut reply.payload.as_slice().into())
             .unwrap()
             .unwrap();
-        assert_eq!(inner.serial, 42);
+        assert_eq!(inner.serial, 44);
         let MessageType::TownInternalTownEnterSceneResp(entered) =
             decode_message(inner.msg_id.into(), &inner.payload).unwrap()
         else {
             panic!("expected Enter reply");
         };
-        assert_eq!((entered.code, entered.enter_id), (0, 6));
+        assert_eq!((entered.code, entered.enter_id), (0, 1));
         let after = snapshot();
         assert_eq!(after.code, 0);
         assert!(after.scene.is_some());
         assert_eq!(after.scene, entered.scene);
         assert_eq!(after.player_ids, [100]);
-        assert_eq!(after.enter_ids, [6]);
-        assert_eq!(after.accepted_enter_ids, [6]);
+        assert_eq!(after.enter_ids, [1]);
+        assert_eq!(after.accepted_enter_ids, [1]);
         shutdown.cancel();
         dispatcher.await.unwrap();
     }

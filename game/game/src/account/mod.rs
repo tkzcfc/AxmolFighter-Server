@@ -1,5 +1,5 @@
-use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use tokio::sync::Semaphore;
 
@@ -17,7 +17,7 @@ pub(crate) use replaced::replaced_401;
 pub(crate) struct AccountRuntime {
     pub(crate) account_sessions: Mutex<HashMap<i64, u32>>,
     pub(crate) account_gate: AccountGate,
-    session_transitions: Mutex<HashSet<u32>>,
+    session_transitions: Mutex<HashMap<u32, Arc<()>>>,
     pub(crate) selected_characters: Mutex<HashMap<u32, protocol::types::CharacterInfo>>,
     pub(crate) dummy_password_hash: String,
     pub(crate) argon2_limiter: Semaphore,
@@ -28,7 +28,7 @@ impl AccountRuntime {
         Self {
             account_sessions: Mutex::new(HashMap::new()),
             account_gate: AccountGate::new(),
-            session_transitions: Mutex::new(HashSet::new()),
+            session_transitions: Mutex::new(HashMap::new()),
             selected_characters: Mutex::new(HashMap::new()),
             dummy_password_hash: generate_dummy_password_hash(),
             argon2_limiter: argon2_semaphore(),
@@ -38,13 +38,15 @@ impl AccountRuntime {
     /// 原子地占用一组会话的切换权；任一会话已在切换中则全部不占用并返回 None。
     pub(crate) fn try_begin_transition(&self, sessions: &[u32]) -> Option<TransitionGuard<'_>> {
         let mut busy = self.session_transitions.lock().unwrap();
-        if sessions.iter().any(|sid| busy.contains(sid)) {
+        if sessions.iter().any(|sid| busy.contains_key(sid)) {
             return None;
         }
-        busy.extend(sessions.iter().copied());
+        let owner = Arc::new(());
+        busy.extend(sessions.iter().copied().map(|sid| (sid, owner.clone())));
         Some(TransitionGuard {
             runtime: self,
             sessions: sessions.to_vec(),
+            owner,
         })
     }
 
@@ -93,13 +95,19 @@ impl AccountRuntime {
 pub(crate) struct TransitionGuard<'a> {
     runtime: &'a AccountRuntime,
     sessions: Vec<u32>,
+    owner: Arc<()>,
 }
 
 impl Drop for TransitionGuard<'_> {
     fn drop(&mut self) {
         let mut busy = self.runtime.session_transitions.lock().unwrap();
         for sid in &self.sessions {
-            busy.remove(sid);
+            if busy
+                .get(sid)
+                .is_some_and(|owner| Arc::ptr_eq(owner, &self.owner))
+            {
+                busy.remove(sid);
+            }
         }
     }
 }

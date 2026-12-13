@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use backend_framework::session::BackendSession;
+use backend_framework::session::{BackendSession, town_game_work_is_current};
 use protocol::message_map::MessageType;
 use protocol::town::{
     ScenePlayerAppearancePush, ScenePlayerEnterPush, ScenePlayerLeavePush, ScenePlayerStatesPush,
@@ -521,6 +521,17 @@ impl TownShared {
         req: TownEnterSceneReq,
     ) -> TownEnterSceneResp {
         let mut manager = self.manager.lock().unwrap();
+        // Cleanup takes this same lock. An earlier commit is cleaned up, a later one must
+        // observe revocation before consuming the entry attempt. The dispatcher omits its reply.
+        if !town_game_work_is_current() {
+            return TownEnterSceneResp {
+                code: 409,
+                message: "stale game source".into(),
+                enter_id: req.enter_id,
+                town_instance_id: self.instance_id,
+                ..Default::default()
+            };
+        }
         let result = manager.enter_scene(self.instance_id, game_instance_id, req);
         self.send_pushes(result.pushes);
         drop(manager);
@@ -533,6 +544,12 @@ impl TownShared {
         req: TownLeaveSceneReq,
     ) -> TownLeaveSceneResp {
         let mut manager = self.manager.lock().unwrap();
+        if !town_game_work_is_current() {
+            return TownLeaveSceneResp {
+                code: 409,
+                message: "stale game source".into(),
+            };
+        }
         let result = manager.leave_scene(game_instance_id, req);
         self.send_pushes(result.pushes);
         drop(manager);
@@ -591,6 +608,9 @@ impl TownShared {
 
     pub(crate) fn update_appearance(&self, game_instance_id: u32, req: TownUpdateAppearanceReq) {
         let mut manager = self.manager.lock().unwrap();
+        if !town_game_work_is_current() {
+            return;
+        }
         let pushes = manager.update_appearance(game_instance_id, req);
         self.send_pushes(pushes);
         drop(manager);

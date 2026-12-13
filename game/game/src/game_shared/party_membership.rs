@@ -1,13 +1,28 @@
 use super::GameShared;
 use crate::domain::party::{
-    PartyAuthority, PartyError, PartyMember, PartyPresence, PartyRemoval, PartySnapshot,
-    PendingPartyInvite, PendingPartyJoin,
+    PartyAuthority, PartyError, PartyMember, PartyPresence, PartyRemoval, PartyReservationId,
+    PartySnapshot, PendingPartyInvite, PendingPartyJoin,
 };
 use protocol::message_map::MessageType;
 use std::collections::HashMap;
 use std::time::Instant;
 
+#[cfg(test)]
+type PartyDungeonReleaseProbe = Box<dyn FnOnce(&GameShared, PartyReservationId)>;
+
+#[cfg(test)]
+thread_local! {
+    static BEFORE_RELEASE: std::cell::Cell<Option<PartyDungeonReleaseProbe>> = const { std::cell::Cell::new(None) };
+}
+
 impl GameShared {
+    #[cfg(test)]
+    pub(crate) fn before_next_party_release(
+        probe: impl FnOnce(&GameShared, PartyReservationId) + 'static,
+    ) {
+        assert!(BEFORE_RELEASE.replace(Some(Box::new(probe))).is_none());
+    }
+
     pub(crate) fn create_party(
         &self,
         name: String,
@@ -385,6 +400,7 @@ impl GameShared {
         self.invite_to_party(from, target_player_id, expected, presence, now)
     }
 
+    #[cfg(test)]
     pub(crate) fn set_party_dungeon(
         &self,
         party_id: u64,
@@ -394,6 +410,21 @@ impl GameShared {
         let sessions = self.account.account_sessions.lock().unwrap();
         let mut authority = self.domain.party.party_authority.lock().unwrap();
         let party = authority.set_in_dungeon(party_id, captain_player_id, in_dungeon)?;
+        self.notify_party_with_sessions(&party, &sessions);
+        Ok(party)
+    }
+
+    pub(crate) fn release_party_reservation(
+        &self,
+        id: PartyReservationId,
+    ) -> Result<PartySnapshot, PartyError> {
+        #[cfg(test)]
+        if let Some(probe) = BEFORE_RELEASE.take() {
+            probe(self, id);
+        }
+        let sessions = self.account.account_sessions.lock().unwrap();
+        let mut authority = self.domain.party.party_authority.lock().unwrap();
+        let party = authority.release_reservation(id)?;
         self.notify_party_with_sessions(&party, &sessions);
         Ok(party)
     }

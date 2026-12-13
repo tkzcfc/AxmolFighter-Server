@@ -5,6 +5,7 @@ mod transport;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashMap;
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
@@ -19,6 +20,26 @@ use crate::delegate::BackendDelegate;
 use crate::gateway_client::GatewaySender;
 use crate::rpc::RpcManager;
 use crate::server_source::ServerSource;
+use crate::service_id::{SERVICE_ID_GAME, SERVICE_ID_TOWN};
+
+struct ServerWork {
+    source: ServerSource,
+    inner: BackendFrame,
+    generation: u64,
+    game_lifetime: Option<Weak<()>>,
+}
+
+tokio::task_local! {
+    static TOWN_GAME_LIFETIME: (u32, Weak<()>);
+}
+
+/// Check inside the same scene lock used by offline cleanup. Only the dispatcher scopes
+/// Game-to-Town work, and Town handles it directly without spawning child tasks.
+pub fn town_game_work_is_current() -> bool {
+    TOWN_GAME_LIFETIME
+        .try_with(|(_, token)| token.strong_count() != 0)
+        .unwrap_or(true)
+}
 
 struct SessionHandle {
     client_tx: mpsc::Sender<BackendFrame>,
@@ -51,7 +72,9 @@ pub struct BackendSession {
     sessions: DashMap<u32, SessionHandle>,
     lifecycle: SessionLifecycle,
     /// 服务间消息分发通道。每条消息携带入队时的网关连接代次。
-    server_dispatch_tx: OnceLock<mpsc::UnboundedSender<(ServerSource, BackendFrame, u64)>>,
+    server_dispatch_tx: OnceLock<mpsc::UnboundedSender<ServerWork>>,
+    /// Town owns the only strong reference per sending Game instance. Queued work cannot extend it.
+    town_game_lifetimes: Mutex<HashMap<u32, Arc<()>>>,
     /// 网关连接代次：断开/重连时递增，用于丢弃旧连接遗留的排队消息。
     gateway_generation: AtomicU64,
     #[cfg(test)]
@@ -79,6 +102,7 @@ impl BackendSession {
                 sessions: DashMap::new(),
                 lifecycle: SessionLifecycle::new(),
                 server_dispatch_tx: OnceLock::new(),
+                town_game_lifetimes: Mutex::new(HashMap::new()),
                 gateway_generation: AtomicU64::new(0),
                 #[cfg(test)]
                 waiting_tx: Mutex::new(None),
@@ -94,6 +118,27 @@ impl BackendSession {
             s.self_weak.set(weak.clone()).ok();
             s
         })
+    }
+
+    fn capture_game_lifetime(&self, source: ServerSource) -> Option<Weak<()>> {
+        if self.service_id != SERVICE_ID_TOWN || source.service_id != SERVICE_ID_GAME {
+            return None;
+        }
+        let mut games = self.town_game_lifetimes.lock().unwrap();
+        Some(Arc::downgrade(
+            games.entry(source.instance_id as u32).or_default(),
+        ))
+    }
+
+    fn revoke_game_lifetime(&self, service_id: u32, instance_id: u32) {
+        if self.service_id == SERVICE_ID_TOWN && service_id == SERVICE_ID_GAME {
+            // The gateway orders Offline before re-registration. A forwarded frame can be
+            // the first observation of a Game that was already online when Town connected.
+            self.town_game_lifetimes
+                .lock()
+                .unwrap()
+                .remove(&instance_id);
+        }
     }
 
     fn arc_self(&self) -> Arc<Self> {

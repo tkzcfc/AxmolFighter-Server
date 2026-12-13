@@ -60,6 +60,13 @@ pub(crate) struct PartyMember {
     pub online: bool,
 }
 
+// Both components increase without wrapping. The issuing revision stays fixed across handoffs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PartyReservationId {
+    party_id: u64,
+    reserved_at_revision: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PartySnapshot {
     pub party_id: u64,
@@ -68,6 +75,7 @@ pub(crate) struct PartySnapshot {
     pub members: Vec<PartyMember>,
     pub revision: u64,
     pub in_dungeon: bool,
+    pub reservation_id: Option<PartyReservationId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -184,6 +192,7 @@ impl PartyAuthority {
             members: vec![leader.clone()],
             revision: 1,
             in_dungeon: false,
+            reservation_id: None,
         };
         self.invitations.remove(&leader.player_id);
         self.offline_members.remove(&leader.player_id);
@@ -442,11 +451,36 @@ impl PartyAuthority {
         if party.in_dungeon == in_dungeon {
             return Err(PartyError::PartyChanged);
         }
+        Self::update_dungeon_state(party, in_dungeon)
+    }
+
+    pub(crate) fn release_reservation(
+        &mut self,
+        id: PartyReservationId,
+    ) -> Result<PartySnapshot, PartyError> {
+        let party = self
+            .parties
+            .get_mut(&id.party_id)
+            .ok_or(PartyError::UnknownParty)?;
+        if party.reservation_id != Some(id) {
+            return Err(PartyError::PartyChanged);
+        }
+        Self::update_dungeon_state(party, false)
+    }
+
+    fn update_dungeon_state(
+        party: &mut PartySnapshot,
+        in_dungeon: bool,
+    ) -> Result<PartySnapshot, PartyError> {
         let revision = party
             .revision
             .checked_add(1)
             .ok_or(PartyError::IdExhausted)?;
         party.in_dungeon = in_dungeon;
+        party.reservation_id = in_dungeon.then_some(PartyReservationId {
+            party_id: party.party_id,
+            reserved_at_revision: revision,
+        });
         party.revision = revision;
         Ok(party.clone())
     }

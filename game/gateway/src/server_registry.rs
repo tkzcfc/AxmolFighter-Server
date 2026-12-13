@@ -1,7 +1,7 @@
 use bytes::Bytes;
 use dashmap::DashMap;
 use dashmap::mapref::entry::Entry;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::mpsc;
 
 use base::net::WriterMessage;
@@ -55,6 +55,10 @@ pub struct BindCandidate {
 
 #[derive(Clone)]
 pub struct ServerRegistry {
+    // Removing the instance key alone cannot order Offline and route cleanup before reuse.
+    publication: Arc<Mutex<()>>,
+    #[cfg(test)]
+    pub(crate) publication_waiter: Option<std::sync::mpsc::Sender<()>>,
     conns: Arc<DashMap<u32, BackendConn>>,
     instances: Arc<DashMap<(u8, u32), u32>>,
 }
@@ -62,9 +66,24 @@ pub struct ServerRegistry {
 impl ServerRegistry {
     pub fn new() -> Self {
         Self {
+            publication: Arc::new(Mutex::new(())),
+            #[cfg(test)]
+            publication_waiter: None,
             conns: Arc::new(DashMap::new()),
             instances: Arc::new(DashMap::new()),
         }
+    }
+
+    pub(crate) fn lock_publication(&self) -> MutexGuard<'_, ()> {
+        #[cfg(test)]
+        if let Some(waiter) = &self.publication_waiter {
+            match self.publication.try_lock() {
+                Ok(guard) => return guard,
+                Err(std::sync::TryLockError::WouldBlock) => waiter.send(()).unwrap(),
+                Err(std::sync::TryLockError::Poisoned(_)) => panic!("publication lock poisoned"),
+            }
+        }
+        self.publication.lock().unwrap()
     }
 
     pub fn register(

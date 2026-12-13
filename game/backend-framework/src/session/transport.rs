@@ -164,6 +164,7 @@ impl BackendSession {
                 self.stop_session(push.session_id);
             }
             MessageType::GatewayInternalServerOnlinePush(push) => {
+                self.revoke_game_lifetime(push.service_id, push.instance_id);
                 debug!(
                     "server online: type={} instance={}",
                     push.service_id, push.instance_id
@@ -173,6 +174,7 @@ impl BackendSession {
                 }
             }
             MessageType::GatewayInternalServerOfflinePush(push) => {
+                self.revoke_game_lifetime(push.service_id, push.instance_id);
                 debug!(
                     "server offline: type={} instance={}",
                     push.service_id, push.instance_id
@@ -232,6 +234,7 @@ impl BackendSession {
 impl MessageHandler for BackendSession {
     fn on_gateway_connected(&self, tx: GatewaySender) {
         self.gateway_generation.fetch_add(1, Ordering::SeqCst);
+        self.town_game_lifetimes.lock().unwrap().clear();
         self.set_gateway_tx(tx);
         if let Some(delegate) = self.delegate() {
             delegate.on_connected();
@@ -241,6 +244,7 @@ impl MessageHandler for BackendSession {
     fn on_gateway_disconnected(&self) {
         // 先推进代次，令旧连接排队中的服务间消息在分发时被丢弃。
         self.gateway_generation.fetch_add(1, Ordering::SeqCst);
+        self.town_game_lifetimes.lock().unwrap().clear();
         if let Some(delegate) = self.delegate() {
             delegate.on_disconnected();
         }

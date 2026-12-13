@@ -45,6 +45,30 @@ impl PartyDungeonRecord {
 }
 
 impl GameShared {
+    pub(crate) fn try_mark_party_battle_route_attempt(
+        &self,
+        record: &PartyDungeonRecord,
+        session_id: u32,
+    ) -> bool {
+        // Match result claim's active lock and offline handling's lifecycle lock so
+        // recovery either sees this attempt or prevents the bind from starting.
+        let lifecycle = self.domain.battle.battle_service_lifecycle.lock().unwrap();
+        if lifecycle.instances.get(&record.battle_instance_id) == Some(&false) {
+            return false;
+        }
+        let active = self.domain.battle.active_battles.lock().unwrap();
+        if !record.owns_entry(&active, &self.domain.party.party_dungeons.lock().unwrap())
+            || self.domain.party.party_recovery_pending(record.battle_id)
+        {
+            return false;
+        }
+        self.domain.party.mark_party_battle_route_attempt(
+            record.battle_id,
+            session_id,
+            record.battle_instance_id,
+        )
+    }
+
     pub(crate) fn party_entry_active(&self, record: &PartyDungeonRecord) -> bool {
         // A result claims the active record before scheduling recovery. Its task may
         // even have finished by the time a pending Cancel response arrives.

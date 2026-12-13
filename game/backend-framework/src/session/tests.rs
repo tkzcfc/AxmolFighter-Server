@@ -6,15 +6,15 @@ use std::time::Duration;
 use async_trait::async_trait;
 use bytes::{Bytes, BytesMut};
 use protocol::gateway_internal::{
-    ForwardToServerReq, ServerOfflinePush, SessionOfflinePush, SessionOnlinePush,
+    ForwardToServerReq, ServerOfflinePush, ServerOnlinePush, SessionOfflinePush, SessionOnlinePush,
 };
 use protocol::message_map::{MessageType, decode_message, encode_message};
 use tokio::sync::{Barrier, Notify, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use super::BackendSession;
 use super::dispatch::CLIENT_MAILBOX_SIZE;
+use super::{BackendSession, ServerWork};
 use crate::codec::{BackendFrame, encode_frame, try_extract_frame};
 use crate::connection_identity::ConnectionIdentity;
 use crate::delegate::{BackendDelegate, common_error_response};
@@ -22,7 +22,7 @@ use crate::handler::MessageHandler;
 use crate::lifecycle::drain_join_set;
 use crate::rpc::{PendingOrigin, PendingResponse, RpcError};
 use crate::server_source::ServerSource;
-use crate::service_id::{SERVICE_ID_GAME, SERVICE_ID_TOWN};
+use crate::service_id::{SERVICE_ID_BATTLE, SERVICE_ID_GAME, SERVICE_ID_TOWN};
 use crate::session_delegate::SessionDelegate;
 use crate::wire::{BACKEND_CMD_BUSINESS, BACKEND_CMD_CONTROL};
 
@@ -88,26 +88,26 @@ async fn stale_server_messages_are_dropped_after_gateway_disconnect() {
     session.on_gateway_connected(gateway_tx);
     let dispatch_tx = session.server_dispatch_tx.get().unwrap().clone();
     let source = ServerSource::new(0, 1);
+    let work = |generation| ServerWork {
+        source,
+        inner: appearance_push_frame(),
+        generation,
+        game_lifetime: None,
+    };
     let generation = session.gateway_generation.load(Ordering::SeqCst);
 
-    dispatch_tx
-        .send((source, appearance_push_frame(), generation))
-        .unwrap();
+    dispatch_tx.send(work(generation)).unwrap();
     wait_for_pushes(&delegate, 1).await;
 
     session.on_gateway_disconnected();
-    dispatch_tx
-        .send((source, appearance_push_frame(), generation))
-        .unwrap();
+    dispatch_tx.send(work(generation)).unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(delegate.pushes.load(Ordering::SeqCst), 1);
 
     let (gateway_tx, _gateway_rx) = mpsc::unbounded_channel();
     session.on_gateway_connected(gateway_tx);
     let generation = session.gateway_generation.load(Ordering::SeqCst);
-    dispatch_tx
-        .send((source, appearance_push_frame(), generation))
-        .unwrap();
+    dispatch_tx.send(work(generation)).unwrap();
     wait_for_pushes(&delegate, 2).await;
 
     shutdown.cancel();
@@ -512,7 +512,11 @@ impl BackendDelegate for LifecycleProbe {
         ))
     }
 
-    async fn on_server_push(&self, _source: ServerSource, _msg: MessageType) -> anyhow::Result<()> {
+    async fn on_server_push(&self, _source: ServerSource, msg: MessageType) -> anyhow::Result<()> {
+        if matches!(msg, MessageType::BattleInternalBattleResultReq(_)) {
+            self.inner.push("battle_result");
+            return Ok(());
+        }
         let wait = self.inner.server_push_release.lock().unwrap().take();
         if let Some(wait) = wait {
             self.inner.push("server_push_held");
@@ -1337,7 +1341,7 @@ async fn request_server_rejects_ordinary_control_reply_but_completes_on_gateway_
 }
 
 #[tokio::test]
-async fn queued_town_enter_is_delivered_after_game_offline_on_the_same_gateway() {
+async fn queued_town_enter_is_revoked_across_game_offline_and_online_on_the_same_gateway() {
     let session = BackendSession::new(SERVICE_ID_TOWN, 1);
     let probe = LifecycleProbe::new();
     session.set_delegate(probe.clone());
@@ -1363,11 +1367,18 @@ async fn queued_town_enter_is_delivered_after_game_offline_on_the_same_gateway()
     };
     forward(0, appearance_msg());
     wait_probe(&probe, "server_push_held").await;
-    let enter = protocol::town_internal::TownEnterSceneReq {
-        enter_id: 42,
-        ..Default::default()
+    let enter = |enter_id| {
+        MessageType::TownInternalTownEnterSceneReq(protocol::town_internal::TownEnterSceneReq {
+            enter_id,
+            ..Default::default()
+        })
     };
-    forward(-1, MessageType::TownInternalTownEnterSceneReq(enter));
+    forward(-1, enter(42));
+    session.handle_control_frame(forwarded_response_frame(
+        ServerSource::new(SERVICE_ID_GAME, 4),
+        -2,
+        enter(43),
+    ));
     session.handle_control_frame(control_push_frame(
         MessageType::GatewayInternalServerOfflinePush(ServerOfflinePush {
             service_id: SERVICE_ID_GAME,
@@ -1379,16 +1390,62 @@ async fn queued_town_enter_is_delivered_after_game_offline_on_the_same_gateway()
         ["server_push_held", "server_offline:0:3"]
     );
 
+    session.handle_control_frame(control_push_frame(
+        MessageType::GatewayInternalServerOnlinePush(ServerOnlinePush {
+            service_id: SERVICE_ID_GAME,
+            instance_id: 3,
+        }),
+    ));
+    forward(-3, enter(44));
     release.send(()).unwrap();
-    wait_probe(&probe, "town_enter:0:3:42").await;
+    wait_probe(&probe, "town_enter:0:3:44").await;
     assert_eq!(
         probe.inner.snapshot(),
         [
             "server_push_held",
             "server_offline:0:3",
             "server_push_released",
-            "town_enter:0:3:42"
+            "town_enter:0:4:43",
+            "town_enter:0:3:44"
         ]
+    );
+    // Exercise the receiver in isolation. After revocation, a gateway-stamped forward
+    // starts a fresh lifetime even without an explicit Online in this test.
+    session.handle_control_frame(control_push_frame(
+        MessageType::GatewayInternalServerOfflinePush(ServerOfflinePush {
+            service_id: SERVICE_ID_GAME,
+            instance_id: 3,
+        }),
+    ));
+    forward(-4, enter(45));
+    wait_probe(&probe, "town_enter:0:3:45").await;
+    shutdown.cancel();
+    dispatcher.await.unwrap();
+}
+
+#[tokio::test]
+async fn game_keeps_queued_battle_result_after_battle_offline() {
+    let session = BackendSession::new(SERVICE_ID_GAME, 1);
+    let probe = LifecycleProbe::new();
+    session.set_delegate(probe.clone());
+    connect(&session);
+    let shutdown = CancellationToken::new();
+    let dispatcher = session.start_server_dispatcher(shutdown.clone());
+    session.handle_control_frame(forwarded_response_frame(
+        ServerSource::new(SERVICE_ID_BATTLE, 3),
+        0,
+        MessageType::BattleInternalBattleResultReq(Default::default()),
+    ));
+    session.handle_control_frame(control_push_frame(
+        MessageType::GatewayInternalServerOfflinePush(ServerOfflinePush {
+            service_id: SERVICE_ID_BATTLE,
+            instance_id: 3,
+        }),
+    ));
+    wait_probe(&probe, "battle_result").await;
+    assert_eq!(
+        probe.inner.snapshot(),
+        ["server_offline:1:3", "battle_result"]
     );
     shutdown.cancel();
     dispatcher.await.unwrap();

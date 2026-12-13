@@ -111,7 +111,7 @@ impl PlayerSessionDelegate {
                 .session_for_player(member.player_id)
                 .filter(|sid| presence.participants.contains(&(member.player_id, *sid)))
             else {
-                self.finish_party_dungeon_reservation(party.party_id);
+                self.finish_party_dungeon_reservation(&reservation);
                 return error(409, "party member session changed");
             };
             let Some(character) = (if session_id == self.session_id {
@@ -119,7 +119,7 @@ impl PlayerSessionDelegate {
             } else {
                 self.shared.account.character_for_session(session_id)
             }) else {
-                self.finish_party_dungeon_reservation(party.party_id);
+                self.finish_party_dungeon_reservation(&reservation);
                 return error(402, "party member has no selected character");
             };
             let Some(player_info) = town_snapshot
@@ -127,7 +127,7 @@ impl PlayerSessionDelegate {
                 .iter()
                 .find(|player| player.player_id == member.player_id)
             else {
-                self.finish_party_dungeon_reservation(party.party_id);
+                self.finish_party_dungeon_reservation(&reservation);
                 return error(406, "party member is no longer in the same town scene");
             };
             let mut spec = match battle_player_spec(
@@ -140,7 +140,7 @@ impl PlayerSessionDelegate {
             ) {
                 Ok(spec) => spec,
                 Err(message) => {
-                    self.finish_party_dungeon_reservation(party.party_id);
+                    self.finish_party_dungeon_reservation(&reservation);
                     return error(400, &message);
                 }
             };
@@ -151,7 +151,7 @@ impl PlayerSessionDelegate {
                 .iter()
                 .position(|id| *id == member.player_id)
             else {
-                self.finish_party_dungeon_reservation(party.party_id);
+                self.finish_party_dungeon_reservation(&reservation);
                 return error(406, "party member scene state is missing");
             };
             return_members.push(crate::domain::party::PartyDungeonMemberReturn {
@@ -167,7 +167,7 @@ impl PlayerSessionDelegate {
         let battle_id = match self.shared.next_battle_id().await {
             Ok(id) => id,
             Err(err) => {
-                self.finish_party_dungeon_reservation(party.party_id);
+                self.finish_party_dungeon_reservation(&reservation);
                 return error(-1, &format!("allocate battle id failed: {err}"));
             }
         };
@@ -200,11 +200,11 @@ impl PlayerSessionDelegate {
         let error = |code, message: &str| dungeon_error(&req, code, message);
         for member in &mut return_members {
             if member.enter_id == 0 {
-                self.finish_party_dungeon_reservation(party.party_id);
+                self.finish_party_dungeon_reservation(&reservation);
                 return error(400, "invalid town entry id");
             }
             let Some(attempt) = member.enter_id.checked_add(1) else {
-                self.finish_party_dungeon_reservation(party.party_id);
+                self.finish_party_dungeon_reservation(&reservation);
                 return error(409, "town entry id exhausted");
             };
             member.return_enter_id = attempt;
@@ -225,7 +225,7 @@ impl PlayerSessionDelegate {
             Err(()) => {
                 drop(permit.take());
                 self.shared.unbind_party_battle(captain, rpc_timeout).await;
-                self.finish_party_dungeon_reservation(party.party_id);
+                self.finish_party_dungeon_reservation(&reservation);
                 return error(503, "battle destination selection failed");
             }
         };
@@ -245,7 +245,7 @@ impl PlayerSessionDelegate {
         ) {
             drop(permit.take());
             self.shared.unbind_party_battle(captain, rpc_timeout).await;
-            self.finish_party_dungeon_reservation(party.party_id);
+            self.finish_party_dungeon_reservation(&reservation);
             return error(503, "battle destination changed during selection");
         }
         if !self.shared.party_entry_active(&record) {
@@ -298,12 +298,13 @@ impl PlayerSessionDelegate {
                 return error(409, "party changed during dungeon entry");
             }
             if member.session_id != captain.session_id {
+                #[cfg(test)]
+                handoff_tests::before_member_mark(&self.shared, &record, slot).await;
                 attempted.push(member.clone());
-                if !self.shared.domain.party.mark_party_battle_route_attempt(
-                    record.battle_id,
-                    member.session_id,
-                    destination,
-                ) {
+                if !self
+                    .shared
+                    .try_mark_party_battle_route_attempt(&record, member.session_id)
+                {
                     self.rollback_party_dungeon(&record, &attempted, false, rpc_timeout, permit)
                         .await;
                     return error(409, "party battle bind ownership changed");
@@ -417,12 +418,12 @@ impl PlayerSessionDelegate {
             .await;
     }
 
-    fn finish_party_dungeon_reservation(&self, party_id: u64) {
-        if let Some(party) = self.shared.domain.party.inspect_party(party_id) {
-            self.shared
-                .set_party_dungeon(party_id, party.leader_player_id, false)
-                .ok();
-        }
+    fn finish_party_dungeon_reservation(&self, reservation: &PartySnapshot) {
+        let id = reservation
+            .reservation_id
+            .expect("reserved party has an owner");
+        // The party may have dissolved or moved on while preselection was outstanding.
+        let _ = self.shared.release_party_reservation(id);
     }
 
     pub(super) async fn bind_party_battle(

@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
-use protocol::message_map::decode_message;
+use protocol::message_map::{MessageType, decode_message};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, warn};
 
-use super::BackendSession;
+use super::{BackendSession, ServerWork, TOWN_GAME_LIFETIME};
 use crate::codec::{BackendFrame, response_serial};
 use crate::connection_identity::ConnectionIdentity;
 use crate::delegate::common_error_response;
@@ -29,7 +29,16 @@ impl BackendSession {
 
         if let Some(tx) = self.server_dispatch_tx.get() {
             let generation = self.current_gateway_generation();
-            if tx.send((source, inner, generation)).is_err() {
+            let game_lifetime = self.capture_game_lifetime(source);
+            if tx
+                .send(ServerWork {
+                    source,
+                    inner,
+                    generation,
+                    game_lifetime,
+                })
+                .is_err()
+            {
                 warn!("server dispatch channel closed");
             }
         }
@@ -40,7 +49,7 @@ impl BackendSession {
         self: &Arc<Self>,
         shutdown: CancellationToken,
     ) -> JoinHandle<()> {
-        let (tx, mut rx) = mpsc::unbounded_channel::<(ServerSource, BackendFrame, u64)>();
+        let (tx, mut rx) = mpsc::unbounded_channel::<ServerWork>();
         let _ = self.server_dispatch_tx.set(tx);
         let session = self.clone();
         tokio::spawn(async move {
@@ -49,7 +58,7 @@ impl BackendSession {
                     biased;
                     _ = shutdown.cancelled() => break,
                     item = rx.recv() => {
-                        let Some((source, inner, generation)) = item else { break };
+                        let Some(ServerWork { source, inner, generation, game_lifetime }) = item else { break };
                         if generation != session.current_gateway_generation() {
                             debug!(
                                 "dropped server message from previous gateway connection source={}",
@@ -57,7 +66,14 @@ impl BackendSession {
                             );
                             continue;
                         }
-                        session.process_server_message(source, inner).await;
+                        let work = session.process_server_message(source, inner);
+                        if let Some(token) = game_lifetime {
+                            if token.strong_count() != 0 {
+                                TOWN_GAME_LIFETIME.scope((source.instance_id as u32, token), work).await;
+                            }
+                        } else {
+                            work.await;
+                        }
                     }
                 }
             }
@@ -65,6 +81,27 @@ impl BackendSession {
             #[cfg(test)]
             session.record_test_event("dispatcher_exit");
         })
+    }
+
+    fn reply_to_server_work(&self, source: ServerSource, resp: &MessageType, serial: i32) {
+        // Order the final check and synchronous reply enqueue against Game revocation.
+        let send = || self.send_server_msg(source, resp, serial);
+        let result = TOWN_GAME_LIFETIME
+            .try_with(|(instance_id, token)| {
+                let lifetimes = self.town_game_lifetimes.lock().unwrap();
+                if lifetimes
+                    .get(instance_id)
+                    .is_some_and(|current| Arc::downgrade(current).ptr_eq(token))
+                {
+                    send()
+                } else {
+                    Ok(())
+                }
+            })
+            .unwrap_or_else(|_| send());
+        if let Err(err) = result {
+            warn!("failed to reply server request serial={}: {}", serial, err);
+        }
     }
 
     async fn process_server_message(&self, source: ServerSource, inner: BackendFrame) {
@@ -90,9 +127,7 @@ impl BackendSession {
                             common_error_response(err)
                         }
                     };
-                    if let Err(err) = self.send_server_msg(source, &resp, reply_serial) {
-                        warn!("failed to reply server request serial={}: {}", serial, err);
-                    }
+                    self.reply_to_server_work(source, &resp, reply_serial);
                 } else if serial > 0 {
                     // RPC 响应已在 read_loop 内联解析,不应到这里
                     debug!(
@@ -112,7 +147,7 @@ impl BackendSession {
                 if let Some(reply_serial) = response_serial(serial) {
                     let resp =
                         common_error_response(format!("decode server message failed: {err}"));
-                    let _ = self.send_server_msg(source, &resp, reply_serial);
+                    self.reply_to_server_work(source, &resp, reply_serial);
                 }
             }
         }
