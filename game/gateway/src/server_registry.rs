@@ -74,6 +74,14 @@ impl ServerRegistry {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn publication_locked(&self) -> bool {
+        matches!(
+            self.publication.try_lock(),
+            Err(std::sync::TryLockError::WouldBlock)
+        )
+    }
+
     pub(crate) fn lock_publication(&self) -> MutexGuard<'_, ()> {
         #[cfg(test)]
         if let Some(waiter) = &self.publication_waiter {

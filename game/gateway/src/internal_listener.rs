@@ -609,13 +609,19 @@ impl InternalDelegate {
                     return Ok(());
                 };
 
-                if let Some((session_id, service_id, instance_id)) =
-                    self.ctx
-                        .binds
-                        .start(&self.ctx, BindRequester { serial, tx }, req)
-                {
-                    self.send_service_status_to_session(session_id, service_id, instance_id, true);
-                }
+                self.ctx.binds.start(
+                    &self.ctx,
+                    BindRequester { serial, tx },
+                    req,
+                    |session_id, service_id, instance_id| {
+                        self.send_service_status_to_session(
+                            session_id,
+                            service_id,
+                            instance_id,
+                            true,
+                        );
+                    },
+                );
             }
 
             MessageType::GatewayInternalServiceLoadReportPush(report) => {

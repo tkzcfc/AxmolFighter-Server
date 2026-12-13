@@ -38,6 +38,80 @@ fn test_delegate() -> PlayerSessionDelegate {
     player
 }
 
+tokio::task_local! {
+    static OFFLINE_BEFORE_ENTER_COMMIT: bool;
+}
+
+pub(super) fn offline_before_enter_commit(shared: &GameShared, instance: u32) {
+    if let Ok(restart) = OFFLINE_BEFORE_ENTER_COMMIT.try_with(|restart| *restart) {
+        shared.handle_town_server_offline(instance);
+        if restart {
+            shared.on_server_online(SERVICE_ID_TOWN, instance);
+        }
+        assert!(shared.domain.town.town_sessions.lock().unwrap().is_empty());
+        assert!(
+            shared
+                .domain
+                .town
+                .town_instance_sessions
+                .lock()
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+#[tokio::test]
+async fn ordinary_enter_commit_rejects_offline_even_after_same_instance_restart() {
+    for existing in [false, true] {
+        for restart in [false, true] {
+            let delegate = test_delegate();
+            *delegate.account_id.lock().unwrap() = Some(100);
+            *delegate.selected_character.lock().unwrap() = Some(CharacterInfo::default());
+            let shared = &delegate.shared;
+            let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+            shared.session.set_gateway_tx(sender);
+            let town = &shared.domain.town;
+            shared.on_server_online(SERVICE_ID_TOWN, 7);
+            if existing {
+                town.bind_town_session(42, 7);
+            }
+            let epoch = town.town_service_epoch();
+            let enter = OFFLINE_BEFORE_ENTER_COMMIT
+                .scope(restart, delegate.handle_enter_scene(enter_request(11)));
+            let replies = async {
+                let (enter, message) =
+                    next_request_to_town_instance(&mut receiver, if existing { 7 } else { -1 })
+                        .await;
+                assert!(
+                    matches!(message, MessageType::TownInternalTownEnterSceneReq(req)
+                    if (req.enter_id, req.session_id, req.player_id) == (11, 42, 100))
+                );
+                reply_enter(&delegate, enter.serial, 1001);
+                let (bind, message) = next_request(&mut receiver).await;
+                assert!(
+                    matches!(message, MessageType::GatewayInternalBindServiceReq(req)
+                    if (req.session_id, req.service_id, req.target_instance_id) == (42, SERVICE_ID_TOWN, 7))
+                );
+                reply_bind(&delegate, bind.serial, 0);
+            };
+            let (result, ()) = tokio::join!(enter, replies);
+            assert_eq!(
+                (result.enter_id, result.code, result.message.as_str()),
+                (11, 409, "town service changed during scene transition"),
+                "existing={existing} restart={restart}"
+            );
+            assert_eq!(town.town_service_epoch(), epoch + 1 + u128::from(restart));
+            assert_eq!(
+                town.town_service_lifecycle.lock().unwrap().instances[&7],
+                restart
+            );
+            assert!(town.town_sessions.lock().unwrap().is_empty());
+            assert!(town.town_instance_sessions.lock().unwrap().is_empty());
+        }
+    }
+}
+
 fn create_test_party(shared: &GameShared, session_id: u32) -> crate::domain::party::PartySnapshot {
     shared.domain.town.bind_town_session(session_id, 7);
     shared

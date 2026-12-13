@@ -41,6 +41,7 @@ pub(crate) struct TownState {
 }
 
 impl TownState {
+    #[cfg(test)]
     pub(crate) fn bind_town_session(&self, session_id: u32, town_instance_id: u32) {
         let _lifecycle = self.town_service_lifecycle.lock().unwrap();
         let mut towns = self.town_sessions.lock().unwrap();

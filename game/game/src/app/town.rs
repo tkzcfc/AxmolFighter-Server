@@ -223,10 +223,16 @@ impl PlayerSessionDelegate {
                     && resp.service_id == SERVICE_ID_TOWN
                     && resp.instance_id == town_resp.town_instance_id =>
             {
-                self.shared
-                    .domain
-                    .town
-                    .bind_town_session(self.session_id, town_resp.town_instance_id);
+                #[cfg(test)]
+                tests::offline_before_enter_commit(&self.shared, resp.instance_id);
+                if let Err((code, message)) = self.commit_town_enter(
+                    account_id,
+                    town_epoch,
+                    original_instance,
+                    town_resp.town_instance_id,
+                ) {
+                    return enter_scene_error(enter_id, code, message);
+                }
                 return EnterSceneResp {
                     enter_id,
                     code: 0,
@@ -413,6 +419,35 @@ impl PlayerSessionDelegate {
                 false
             }
         }
+    }
+
+    fn commit_town_enter(
+        &self,
+        account_id: i64,
+        town_epoch: u128,
+        original_instance: Option<u32>,
+        instance: u32,
+    ) -> Result<(), (i32, &'static str)> {
+        // Offline must either invalidate this Enter or remove its committed route.
+        let town = &self.shared.domain.town;
+        let lifecycle = town.town_service_lifecycle.lock().unwrap();
+        let sessions = self.shared.account.account_sessions.lock().unwrap();
+        let mut towns = town.town_sessions.lock().unwrap();
+        if self.account_id() != Some(account_id)
+            || !self.identity.is_active()
+            || sessions.get(&account_id) != Some(&self.session_id)
+        {
+            return Err((401, "session is no longer active"));
+        }
+        if lifecycle.epoch != town_epoch {
+            return Err((409, "town service changed during scene transition"));
+        }
+        // Ordinary re-entry permits a new binding generation on the same instance.
+        if towns.get(&self.session_id).map(|state| state.instance_id) != original_instance {
+            return Err((409, "town binding changed during scene transition"));
+        }
+        town.bind_town_locked(&mut towns, self.session_id, instance);
+        Ok(())
     }
 
     fn validate_town_transition(
