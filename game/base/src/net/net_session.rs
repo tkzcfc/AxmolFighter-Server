@@ -84,7 +84,7 @@ where
 
 /// 循环写入数据
 ///
-/// 使用 `BufWriter` 批量写入减少 syscall；`Bytes` 参数直接写入无需拷贝。
+/// `BufWriter` batches writes; `Bytes` data is passed directly without an extra copy.
 /// Close 与通道自然 drain 共用循环后唯一 flush，否则 Send(false) 留在缓冲里会随 writer drop 丢尾。
 /// CloseDelayed 只先 flush 一次再等 duration；flush 失败不等待、不再 flush。
 /// 写路径出错直接 return，不走循环后 flush，避免重试掩盖错误。
@@ -95,8 +95,7 @@ async fn poll_write<S>(
 ) where
     S: AsyncRead + AsyncWrite + Send + 'static,
 {
-    // 64KB 写缓冲：减少 syscall 次数
-    // 默认 8KB 对代理流量太小，实测 64KB 可将 syscall 次数降低约 8x
+    // Buffer capacity controls how much data can be batched before reaching the socket.
     let mut writer = BufWriter::with_capacity(65536, writer);
 
     while let Some(message) = delegate_receiver.recv().await {
@@ -132,8 +131,8 @@ async fn poll_write<S>(
                         error!("[{addr}] error when write_all {}", error);
                         return;
                     }
-                    // flush 和 callback 并发，不互相等待
-                    callback().await; // 先发 release，不等 flush
+                    // The callback runs after write_all and before the buffered flush.
+                    callback().await;
                     if let Err(error) = writer.flush().await {
                         error!("[{addr}] error when flushing {}", error);
                         return;
@@ -303,7 +302,10 @@ mod tests {
                     tx.send(WriterMessage::CloseDelayed(Duration::ZERO))?;
                 }
                 AfterSend::SendTo => {
-                    tx.send(WriterMessage::SendTo(Bytes::from_static(b"unsupported"), test_addr()))?;
+                    tx.send(WriterMessage::SendTo(
+                        Bytes::from_static(b"unsupported"),
+                        test_addr(),
+                    ))?;
                 }
             }
             Ok(())
@@ -579,11 +581,8 @@ mod tests {
         let extract_calls = Arc::new(AtomicU32::new(0));
         let frames = Arc::new(Mutex::new(Vec::new()));
         let close_calls = Arc::new(AtomicU32::new(0));
-        let delegate = ExtractDelegate::bad(
-            extract_calls.clone(),
-            frames.clone(),
-            close_calls.clone(),
-        );
+        let delegate =
+            ExtractDelegate::bad(extract_calls.clone(), frames.clone(), close_calls.clone());
         let task = tokio::spawn(run(
             1,
             test_addr(),
@@ -630,7 +629,10 @@ mod tests {
         let _ = peer.shutdown().await;
         task.await.expect("session task panicked");
         drop(shutdown_tx);
-        assert_eq!(*frames.lock().unwrap(), vec![Bytes::from_static(&[3, b'a', b'b', b'c'])]);
+        assert_eq!(
+            *frames.lock().unwrap(),
+            vec![Bytes::from_static(&[3, b'a', b'b', b'c'])]
+        );
         assert_eq!(close_calls.load(Ordering::SeqCst), 1);
         assert!(extract_calls.load(Ordering::SeqCst) >= 2);
     }
@@ -663,7 +665,10 @@ mod tests {
         drop(shutdown_tx);
         assert_eq!(
             *frames.lock().unwrap(),
-            vec![Bytes::from_static(&[1, b'x']), Bytes::from_static(&[1, b'y'])]
+            vec![
+                Bytes::from_static(&[1, b'x']),
+                Bytes::from_static(&[1, b'y'])
+            ]
         );
         assert_eq!(extract_calls.load(Ordering::SeqCst), 2);
         assert_eq!(close_calls.load(Ordering::SeqCst), 1);

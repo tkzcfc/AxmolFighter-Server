@@ -41,11 +41,11 @@ impl PlayerSessionDelegate {
     ) -> ArtifactSlotSyncResp {
         let Some(account_id) = self
             .account_id()
-            .filter(|&id| self.shared.session_for_player(id) == Some(self.session_id))
+            .filter(|&id| self.shared.account.session_for_player(id) == Some(self.session_id))
         else {
             return response(0, Vec::new(), 401, "please log in first");
         };
-        let Some(_transition) = self.shared.try_begin_transition(&[self.session_id]) else {
+        let Some(_transition) = self.shared.account.try_begin_transition(&[self.session_id]) else {
             return response(0, Vec::new(), 409, "scene transition in progress");
         };
         // 在取得互斥权后读取角色，不能保留等待切换前的角色快照。
@@ -53,8 +53,13 @@ impl PlayerSessionDelegate {
             return response(0, Vec::new(), 2, "please select character first");
         };
         let character_id = character.character_id;
-        if self.shared.session_in_battle(self.session_id)
-            || self.shared.active_battle_for_player(account_id).is_some()
+        if self.shared.domain.battle.session_in_battle(self.session_id)
+            || self
+                .shared
+                .domain
+                .battle
+                .active_battle_for_player(account_id)
+                .is_some()
         {
             return response(character_id, Vec::new(), 405, "player is in battle");
         }
@@ -63,7 +68,7 @@ impl PlayerSessionDelegate {
         let occupied = match validate_slots(&req.slots) {
             Ok(occupied) => occupied,
             Err(SlotErrorCode::InvalidShape) => {
-                return response(character_id, Vec::new(), 3, "invalid artifact slot shape")
+                return response(character_id, Vec::new(), 3, "invalid artifact slot shape");
             }
             Err(SlotErrorCode::DuplicateOccupation) => {
                 return response(
@@ -71,18 +76,11 @@ impl PlayerSessionDelegate {
                     Vec::new(),
                     4,
                     "two occupied slots share the same occupation",
-                )
+                );
             }
         };
 
-        match save_artifact_slots_tx(
-            &self.shared.pool,
-            account_id,
-            character_id,
-            &occupied,
-        )
-        .await
-        {
+        match save_artifact_slots_tx(&self.shared.pool, account_id, character_id, &occupied).await {
             Ok(SaveOutcome::Saved(confirmed)) => {
                 self.update_artifact_slots_cache(account_id, character_id, &confirmed);
                 response(character_id, confirmed, 0, "")
@@ -112,7 +110,7 @@ impl PlayerSessionDelegate {
         character_id: i64,
         confirmed: &[ArtifactSlotInfo],
     ) {
-        if self.shared.session_for_player(account_id) != Some(self.session_id) {
+        if self.shared.account.session_for_player(account_id) != Some(self.session_id) {
             return;
         }
 
@@ -124,6 +122,7 @@ impl PlayerSessionDelegate {
         }
         if let Some(character) = guard.clone() {
             self.shared
+                .account
                 .set_selected_character_for_session(self.session_id, character);
         }
     }
@@ -288,7 +287,10 @@ mod tests {
     fn validate_accepts_empty_partial_and_two_distinct_occupation_slots() {
         assert_eq!(occupied_only(&[]), Vec::<(i32, i32, i32, i32)>::new());
         // 空槽位是全零，不进入确认集合。
-        assert_eq!(occupied_only(&[(1, 0, 0, 0)]), Vec::<(i32, i32, i32, i32)>::new());
+        assert_eq!(
+            occupied_only(&[(1, 0, 0, 0)]),
+            Vec::<(i32, i32, i32, i32)>::new()
+        );
         assert_eq!(occupied_only(&[(2, 3001, 3, 5)]), vec![(2, 3001, 3, 5)]);
         // 只存占用槽位并按位置升序。
         assert_eq!(
@@ -379,12 +381,14 @@ mod tests {
             .bind(account_id).fetch_one(&pool).await.unwrap();
         // unlock-all 语义：所有权即 character_armaments 中的行，本地 star 与槽位 star 无关。
         for config_id in [3001, 3002] {
-            sqlx::query("INSERT INTO character_armaments (character_id, config_id) VALUES ($1, $2)")
-                .bind(character_id)
-                .bind(config_id)
-                .execute(&pool)
-                .await
-                .unwrap();
+            sqlx::query(
+                "INSERT INTO character_armaments (character_id, config_id) VALUES ($1, $2)",
+            )
+            .bind(character_id)
+            .bind(config_id)
+            .execute(&pool)
+            .await
+            .unwrap();
         }
 
         // 未拥有的武装拒绝保存且不落库。

@@ -2,9 +2,8 @@ use protocol::game::{ProfessionChangeReq, ProfessionChangeResp};
 use protocol::types::SkillSlotInfo;
 use tracing::warn;
 
-use crate::tables::{
-    CharacterClassId, HotbarError, ProfessionChange, ProfessionError, ProfessionId,
-};
+use crate::repository::skills::{self, ProfessionTxError};
+use crate::tables::ProfessionId;
 
 use super::PlayerSessionDelegate;
 
@@ -15,26 +14,36 @@ impl PlayerSessionDelegate {
     ) -> ProfessionChangeResp {
         let Some(account_id) = self
             .account_id()
-            .filter(|&id| self.shared.session_for_player(id) == Some(self.session_id))
+            .filter(|&id| self.shared.account.session_for_player(id) == Some(self.session_id))
         else {
             return Self::profession_error(401, "please log in first");
         };
         let Some(character) = self.selected_character() else {
             return Self::profession_error(2, "please select character first");
         };
-        let Some(_transition) = self.shared.try_begin_transition(&[self.session_id]) else {
+        let Some(_transition) = self.shared.account.try_begin_transition(&[self.session_id]) else {
             return Self::profession_error(409, "scene transition in progress");
         };
-        if self.shared.session_in_battle(self.session_id)
-            || self.shared.active_battle_for_player(account_id).is_some()
+        if self.shared.domain.battle.session_in_battle(self.session_id)
+            || self
+                .shared
+                .domain
+                .battle
+                .active_battle_for_player(account_id)
+                .is_some()
         {
             return Self::profession_error(405, "player is in battle");
         }
 
         let target = ProfessionId(req.profession_id);
-        let result = self
-            .change_profession_tx(account_id, character.character_id, target)
-            .await;
+        let result = skills::change_profession_tx(
+            &self.shared.pool,
+            &self.shared.tables,
+            account_id,
+            character.character_id,
+            target,
+        )
+        .await;
         match result {
             Ok((profession_id, slots)) => {
                 self.update_profession_cache(
@@ -64,72 +73,6 @@ impl PlayerSessionDelegate {
         }
     }
 
-    async fn change_profession_tx(
-        &self,
-        account_id: i64,
-        character_id: i64,
-        target: ProfessionId,
-    ) -> Result<(ProfessionId, Vec<SkillSlotInfo>), ProfessionTxError> {
-        let mut tx = self.shared.pool.begin().await?;
-        let Some((class_id, current_id)) = sqlx::query_as::<_, (i32, i32)>(
-            "SELECT class_id, profession_id FROM characters WHERE id = $1 AND player_id = $2 FOR UPDATE",
-        )
-        .bind(character_id)
-        .bind(account_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        else {
-            return Err(ProfessionTxError::CharacterNotOwned);
-        };
-
-        let current = ProfessionId(current_id);
-        let action = self
-            .shared
-            .tables
-            .profession_change(CharacterClassId(class_id), current, target)
-            .map_err(ProfessionTxError::Rule)?;
-        let slots = match action {
-            ProfessionChange::Unchanged => {
-                let saved = sqlx::query_as::<_, (i32, i32)>(
-                    "SELECT slot, leaf_id FROM character_skill_slots WHERE character_id = $1 ORDER BY slot ASC",
-                )
-                .bind(character_id)
-                .fetch_all(&mut *tx)
-                .await?;
-                let saved: Vec<SkillSlotInfo> = saved
-                    .into_iter()
-                    .map(|(slot, leaf_id)| SkillSlotInfo { slot, leaf_id })
-                    .collect();
-                if saved.is_empty() {
-                    self.shared
-                        .tables
-                        .default_hotbar_full(current)
-                        .ok_or(ProfessionTxError::Rule(ProfessionError::MissingLoadout))?
-                } else {
-                    self.shared
-                        .tables
-                        .validate_hotbar(&saved)
-                        .map_err(ProfessionTxError::Hotbar)?;
-                    saved
-                }
-            }
-            ProfessionChange::Replace(defaults) => {
-                sqlx::query(
-                    "UPDATE characters SET profession_id = $2, updated_at = NOW() WHERE id = $1",
-                )
-                .bind(character_id)
-                .bind(target.0)
-                .execute(&mut *tx)
-                .await?;
-                replace_skill_slots(&mut tx, character_id, &defaults).await?;
-                defaults
-            }
-        };
-
-        tx.commit().await?;
-        Ok((target, slots))
-    }
-
     fn update_profession_cache(
         &self,
         account_id: i64,
@@ -137,7 +80,7 @@ impl PlayerSessionDelegate {
         profession_id: ProfessionId,
         slots: &[SkillSlotInfo],
     ) {
-        if self.shared.session_for_player(account_id) != Some(self.session_id) {
+        if self.shared.account.session_for_player(account_id) != Some(self.session_id) {
             return;
         }
         let mut guard = self.selected_character.lock().unwrap();
@@ -153,6 +96,7 @@ impl PlayerSessionDelegate {
         }
         if let Some(character) = guard.clone() {
             self.shared
+                .account
                 .set_selected_character_for_session(self.session_id, character);
         }
     }
@@ -167,40 +111,8 @@ impl PlayerSessionDelegate {
     }
 }
 
-async fn replace_skill_slots(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    character_id: i64,
-    slots: &[SkillSlotInfo],
-) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM character_skill_slots WHERE character_id = $1")
-        .bind(character_id)
-        .execute(&mut **tx)
-        .await?;
-    for slot in slots {
-        sqlx::query(
-            "INSERT INTO character_skill_slots (character_id, slot, leaf_id) VALUES ($1, $2, $3)",
-        )
-        .bind(character_id)
-        .bind(slot.slot)
-        .bind(slot.leaf_id)
-        .execute(&mut **tx)
-        .await?;
-    }
-    Ok(())
-}
-
-enum ProfessionTxError {
-    Rule(ProfessionError),
-    Hotbar(HotbarError),
-    CharacterNotOwned,
-    Database(sqlx::Error),
-}
-
-impl From<sqlx::Error> for ProfessionTxError {
-    fn from(value: sqlx::Error) -> Self {
-        Self::Database(value)
-    }
-}
+#[cfg(test)]
+mod pg_tests;
 
 #[cfg(test)]
 mod tests {
@@ -232,6 +144,7 @@ mod tests {
         *player.account_id.lock().unwrap() = Some(100);
         player
             .shared
+            .account
             .account_sessions
             .lock()
             .unwrap()
@@ -252,7 +165,7 @@ mod tests {
     async fn profession_change_rejects_while_scene_transition_is_active() {
         let player = delegate().await;
         select_character(&player);
-        let _transition = player.shared.try_begin_transition(&[42]).unwrap();
+        let _transition = player.shared.account.try_begin_transition(&[42]).unwrap();
 
         let response = player
             .handle_profession_change(ProfessionChangeReq { profession_id: 12 })
@@ -265,7 +178,7 @@ mod tests {
     async fn profession_change_rejects_while_in_battle() {
         let player = delegate().await;
         select_character(&player);
-        player.shared.bind_battle_session(42, 5, 1);
+        player.shared.domain.battle.bind_battle_session(42, 5, 1);
 
         let response = player
             .handle_profession_change(ProfessionChangeReq { profession_id: 12 })
@@ -280,6 +193,7 @@ mod tests {
         select_character(&player);
         player
             .shared
+            .account
             .account_sessions
             .lock()
             .unwrap()
@@ -324,9 +238,11 @@ mod tests {
         select_character(&player);
         player
             .shared
+            .account
             .set_selected_character_for_session(42, player.selected_character().unwrap());
         player
             .shared
+            .account
             .account_sessions
             .lock()
             .unwrap()
@@ -339,12 +255,18 @@ mod tests {
         player.update_profession_cache(100, 11, ProfessionId(12), &slots);
         assert_eq!(player.selected_character().unwrap().profession_id, 1);
         assert_eq!(
-            player.shared.character_for_session(42).unwrap().profession_id,
+            player
+                .shared
+                .account
+                .character_for_session(42)
+                .unwrap()
+                .profession_id,
             1
         );
 
         player
             .shared
+            .account
             .account_sessions
             .lock()
             .unwrap()

@@ -1,0 +1,460 @@
+use std::time::Duration;
+
+use protocol::game::*;
+use protocol::message_map::MessageType;
+use tracing::warn;
+
+use super::mapping::{dungeon_error, party_error_code, party_error_message};
+use crate::account::{AccountPermit, TransitionGuard};
+use crate::app::battle_spec::battle_player_spec;
+use crate::domain::party::{PARTY_MEMBER_LIMIT, PartySnapshot};
+use crate::player::PlayerSessionDelegate;
+
+#[cfg(test)]
+mod handoff_tests;
+
+impl PlayerSessionDelegate {
+    pub(crate) async fn handle_party_enter_dungeon(
+        &self,
+        req: PartyEnterDungeonReq,
+        permit: &mut Option<AccountPermit>,
+    ) -> PartyEnterDungeonResp {
+        let error = |code, message: &str| dungeon_error(&req, code, message);
+        let Some(captain_id) = self.account_id() else {
+            return error(401, "please login first");
+        };
+        let Some(party) = self.shared.domain.party.party_for_member(captain_id) else {
+            return error(404, "party not found");
+        };
+        if party.leader_player_id != captain_id {
+            return error(403, "captain authorization required");
+        }
+        if party.in_dungeon {
+            return error(409, "party is already in a dungeon");
+        }
+        if req.copy_id <= 0 || req.room_id <= 0 {
+            return error(400, "invalid dungeon selection");
+        }
+        if party.members.is_empty() || party.members.len() > PARTY_MEMBER_LIMIT {
+            return error(409, "party size is not valid for dungeon entry");
+        }
+        if self
+            .shared
+            .domain
+            .party
+            .party_has_offline_member(party.party_id)
+        {
+            return error(409, "party has an offline member");
+        }
+        let other_ids: Vec<_> = party
+            .members
+            .iter()
+            .filter(|member| member.player_id != captain_id)
+            .map(|member| member.player_id)
+            .collect();
+        let presence = match self.revalidate_same_town(&other_ids).await {
+            Ok(presence) => presence,
+            Err((code, message)) => return error(code, message),
+        };
+        let sessions: Vec<_> = presence.participants.iter().map(|(_, sid)| *sid).collect();
+        let Some(_guard): Option<TransitionGuard<'_>> =
+            self.shared.account.try_begin_transition(&sessions)
+        else {
+            return error(409, "party member is changing scene");
+        };
+        let refreshed = match self.revalidate_same_town(&other_ids).await {
+            Ok(presence) => presence,
+            Err((code, message)) => return error(code, message),
+        };
+        if refreshed.participants != presence.participants
+            || refreshed.town_instance_id != presence.town_instance_id
+        {
+            return error(409, "party presence changed");
+        }
+        let town_snapshot = match self
+            .shared
+            .town_scene_players(self.session_id, captain_id)
+            .await
+        {
+            Ok(snapshot) if snapshot.code == 0 => snapshot,
+            _ => return error(409, "town presence unavailable"),
+        };
+        if town_snapshot.scene.is_none()
+            || town_snapshot.player_ids.len() != town_snapshot.enter_ids.len()
+            || town_snapshot.player_ids.len() != town_snapshot.accepted_enter_ids.len()
+            || town_snapshot.enter_ids.iter().any(|id| *id == 0)
+            || town_snapshot
+                .enter_ids
+                .iter()
+                .zip(&town_snapshot.accepted_enter_ids)
+                .any(|(attempt, accepted)| *accepted == 0 || accepted > attempt)
+            || party.members.iter().any(|member| {
+                !town_snapshot
+                    .players
+                    .iter()
+                    .any(|player| player.player_id == member.player_id && player.movement.is_some())
+            })
+        {
+            return error(409, "incomplete town return state");
+        }
+        let party_dungeon_id = self.shared.domain.party.next_party_dungeon_id();
+        let reservation = match self.shared.reserve_party_dungeon(&party, &presence) {
+            Ok(party) => party,
+            Err(reason) => return error(party_error_code(reason), party_error_message(reason)),
+        };
+        let mut players = Vec::with_capacity(party.members.len());
+        let mut return_members = Vec::with_capacity(party.members.len());
+        for (slot, member) in party.members.iter().enumerate() {
+            let Some(session_id) = self
+                .shared
+                .account
+                .session_for_player(member.player_id)
+                .filter(|sid| presence.participants.contains(&(member.player_id, *sid)))
+            else {
+                self.finish_party_dungeon_reservation(party.party_id);
+                return error(409, "party member session changed");
+            };
+            let Some(character) = (if session_id == self.session_id {
+                self.selected_character()
+            } else {
+                self.shared.account.character_for_session(session_id)
+            }) else {
+                self.finish_party_dungeon_reservation(party.party_id);
+                return error(402, "party member has no selected character");
+            };
+            let Some(player_info) = town_snapshot
+                .players
+                .iter()
+                .find(|player| player.player_id == member.player_id)
+            else {
+                self.finish_party_dungeon_reservation(party.party_id);
+                return error(406, "party member is no longer in the same town scene");
+            };
+            let mut spec = match battle_player_spec(
+                &self.shared.tables,
+                session_id,
+                member.player_id,
+                &character,
+                slot as i32,
+                2,
+            ) {
+                Ok(spec) => spec,
+                Err(message) => {
+                    self.finish_party_dungeon_reservation(party.party_id);
+                    return error(400, &message);
+                }
+            };
+            spec.appearance = player_info.appearance.clone();
+            players.push(spec);
+            let Some(index) = town_snapshot
+                .player_ids
+                .iter()
+                .position(|id| *id == member.player_id)
+            else {
+                self.finish_party_dungeon_reservation(party.party_id);
+                return error(406, "party member scene state is missing");
+            };
+            return_members.push(crate::domain::party::PartyDungeonMemberReturn {
+                player_id: member.player_id,
+                session_id,
+                town_instance_id: presence.town_instance_id,
+                enter_id: town_snapshot.enter_ids[index],
+                return_enter_id: 0,
+                scene: town_snapshot.scene.clone().unwrap(),
+                movement: player_info.movement.clone().unwrap_or_default(),
+            });
+        }
+        let battle_id = match self.shared.next_battle_id().await {
+            Ok(id) => id,
+            Err(err) => {
+                self.finish_party_dungeon_reservation(party.party_id);
+                return error(-1, &format!("allocate battle id failed: {err}"));
+            }
+        };
+        self.start_party_dungeon(
+            req,
+            reservation,
+            return_members,
+            players,
+            battle_id,
+            party_dungeon_id,
+            Duration::from_secs(10),
+            permit,
+        )
+        .await
+    }
+
+    // The caller holds every member's transition guard across this entire operation.
+    pub(super) async fn start_party_dungeon(
+        &self,
+        req: PartyEnterDungeonReq,
+        reservation: PartySnapshot,
+        mut return_members: Vec<crate::domain::party::PartyDungeonMemberReturn>,
+        players: Vec<protocol::types::BattlePlayerSpec>,
+        battle_id: u32,
+        party_dungeon_id: u64,
+        rpc_timeout: Duration,
+        permit: &mut Option<AccountPermit>,
+    ) -> PartyEnterDungeonResp {
+        let party = &reservation;
+        let error = |code, message: &str| dungeon_error(&req, code, message);
+        for member in &mut return_members {
+            if member.enter_id == 0 {
+                self.finish_party_dungeon_reservation(party.party_id);
+                return error(400, "invalid town entry id");
+            }
+            let Some(attempt) = member.enter_id.checked_add(1) else {
+                self.finish_party_dungeon_reservation(party.party_id);
+                return error(409, "town entry id exhausted");
+            };
+            member.return_enter_id = attempt;
+        }
+        let captain = return_members
+            .iter()
+            .find(|member| member.player_id == party.leader_player_id)
+            .expect("reserved party contains captain");
+        // Preselection is a real bind, including when its reply is lost. No create is
+        // sent until the gateway has supplied one validated concrete destination.
+        let mut attempted = vec![captain.clone()];
+        let enrollment_epoch = self.shared.domain.battle.battle_enrollment_epoch();
+        let destination = match self
+            .bind_party_battle(captain.session_id, -1, rpc_timeout)
+            .await
+        {
+            Ok(instance) => instance,
+            Err(()) => {
+                drop(permit.take());
+                self.shared.unbind_party_battle(captain, rpc_timeout).await;
+                self.finish_party_dungeon_reservation(party.party_id);
+                return error(503, "battle destination selection failed");
+            }
+        };
+        let record = crate::domain::party::PartyDungeonRecord {
+            party_id: party.party_id,
+            battle_id,
+            battle_instance_id: destination,
+            copy_id: req.copy_id,
+            room_id: req.room_id,
+            party_dungeon_id,
+            members: return_members.clone(),
+        };
+        if !self.shared.enroll_party_dungeon_with_route_attempts(
+            enrollment_epoch,
+            record.clone(),
+            &[captain.session_id],
+        ) {
+            drop(permit.take());
+            self.shared.unbind_party_battle(captain, rpc_timeout).await;
+            self.finish_party_dungeon_reservation(party.party_id);
+            return error(503, "battle destination changed during selection");
+        }
+        if !self.shared.party_entry_active(&record) {
+            return error(503, "battle destination went offline");
+        }
+        let create = MessageType::BattleInternalBattleCreateReq(
+            protocol::battle_internal::BattleCreateReq {
+                battle_id,
+                room_id: req.room_id,
+                random_seed: self.shared.next_random_seed(),
+                pvp: false,
+                players,
+                mode: protocol::battle_internal::BattleMode::PartyDungeon as i32,
+                copy_id: req.copy_id,
+                party_dungeon_id,
+            },
+        );
+        let created = self
+            .shared
+            .request_party_battle_timeout(&record, create, rpc_timeout)
+            .await;
+        if !matches!(created, Ok(MessageType::BattleInternalBattleCreateResp(ref resp))
+            if resp.code == 0 && resp.battle_id == battle_id && resp.battle_instance_id == destination)
+        {
+            self.rollback_party_dungeon(&record, &attempted, false, rpc_timeout, permit)
+                .await;
+            return error(503, "battle creation was not confirmed");
+        }
+        if !self
+            .shared
+            .commit_party_entry_players(&reservation, &record)
+        {
+            self.rollback_party_dungeon(&record, &attempted, false, rpc_timeout, permit)
+                .await;
+            return error(409, "party changed during dungeon entry");
+        }
+        for (slot, member) in return_members.iter().enumerate() {
+            if self.shared.account.session_for_player(member.player_id) != Some(member.session_id)
+                || !self.shared.party_entry_active(&record)
+                || self
+                    .shared
+                    .domain
+                    .party
+                    .inspect_party(party.party_id)
+                    .as_ref()
+                    != Some(&reservation)
+            {
+                self.rollback_party_dungeon(&record, &attempted, false, rpc_timeout, permit)
+                    .await;
+                return error(409, "party changed during dungeon entry");
+            }
+            if member.session_id != captain.session_id {
+                attempted.push(member.clone());
+                if !self.shared.domain.party.mark_party_battle_route_attempt(
+                    record.battle_id,
+                    member.session_id,
+                    destination,
+                ) {
+                    self.rollback_party_dungeon(&record, &attempted, false, rpc_timeout, permit)
+                        .await;
+                    return error(409, "party battle bind ownership changed");
+                }
+                if self
+                    .bind_party_battle(member.session_id, destination as i32, rpc_timeout)
+                    .await
+                    .is_err()
+                {
+                    self.rollback_party_dungeon(&record, &attempted, false, rpc_timeout, permit)
+                        .await;
+                    return error(-1, "party battle bind failed");
+                }
+            }
+            if !self
+                .shared
+                .commit_party_entry_route(&reservation, &record, slot)
+            {
+                self.rollback_party_dungeon(&record, &attempted, false, rpc_timeout, permit)
+                    .await;
+                return error(409, "party battle bind ownership changed");
+            }
+        }
+        for member in &return_members {
+            if self.shared.account.session_for_player(member.player_id) != Some(member.session_id)
+                || !self.shared.party_entry_active(&record)
+                || self
+                    .shared
+                    .domain
+                    .party
+                    .inspect_party(party.party_id)
+                    .as_ref()
+                    != Some(&reservation)
+                || !self
+                    .shared
+                    .leave_town_for_party_dungeon(member.session_id)
+                    .await
+            {
+                self.rollback_party_dungeon(&record, &attempted, true, rpc_timeout, permit)
+                    .await;
+                return error(-1, "failed to move party into battle");
+            }
+            self.shared
+                .domain
+                .town
+                .clear_town_session(member.session_id);
+        }
+        if !self
+            .shared
+            .publish_party_dungeon_start(&reservation, &record)
+        {
+            self.rollback_party_dungeon(&record, &attempted, true, rpc_timeout, permit)
+                .await;
+            return error(409, "party changed during dungeon entry");
+        }
+        let roster = reservation.member_info();
+        PartyEnterDungeonResp {
+            code: 0,
+            message: String::new(),
+            copy_id: req.copy_id,
+            battle_id,
+            room_id: req.room_id,
+            party_dungeon_id,
+            roster,
+        }
+    }
+
+    pub(super) async fn rollback_party_dungeon(
+        &self,
+        record: &crate::domain::party::PartyDungeonRecord,
+        attempted: &[crate::domain::party::PartyDungeonMemberReturn],
+        restore_town: bool,
+        rpc_timeout: Duration,
+        permit: &mut Option<AccountPermit>,
+    ) {
+        // Entry can no longer publish. Keep the reservation and all transition guards
+        // through cancellation and restoration without blocking a replacement login.
+        drop(permit.take());
+        loop {
+            // Result or offline recovery may already have finished during an RPC.
+            if !self.shared.party_entry_active(record) {
+                return;
+            }
+            let result = self
+                .shared
+                .request_party_battle_timeout(
+                    record,
+                    MessageType::BattleInternalBattleCancelReq(
+                        protocol::battle_internal::BattleCancelReq {
+                            battle_id: record.battle_id,
+                        },
+                    ),
+                    rpc_timeout,
+                )
+                .await;
+            if !self.shared.party_entry_active(record) {
+                return;
+            }
+            if matches!(result, Ok(MessageType::BattleInternalBattleCancelResp(resp)) if matches!(resp.code, 0 | 1))
+            {
+                break;
+            }
+            warn!(
+                "party battle cancellation unconfirmed battle={} instance={}",
+                record.battle_id, record.battle_instance_id
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        self.shared
+            .rollback_cancelled_party_entry(record, attempted, restore_town, rpc_timeout)
+            .await;
+    }
+
+    fn finish_party_dungeon_reservation(&self, party_id: u64) {
+        if let Some(party) = self.shared.domain.party.inspect_party(party_id) {
+            self.shared
+                .set_party_dungeon(party_id, party.leader_player_id, false)
+                .ok();
+        }
+    }
+
+    pub(super) async fn bind_party_battle(
+        &self,
+        session_id: u32,
+        target: i32,
+        timeout: Duration,
+    ) -> Result<u32, ()> {
+        let result = self
+            .shared
+            .request_gateway_timeout(
+                MessageType::GatewayInternalBindServiceReq(
+                    protocol::gateway_internal::BindServiceReq {
+                        session_id,
+                        service_id: backend_framework::service_id::SERVICE_ID_BATTLE,
+                        target_instance_id: target,
+                    },
+                ),
+                timeout,
+            )
+            .await;
+        match result {
+            Ok(MessageType::GatewayInternalBindServiceResp(resp))
+                if resp.code == 0
+                    && resp.session_id == session_id
+                    && resp.service_id == backend_framework::service_id::SERVICE_ID_BATTLE
+                    && resp.instance_id <= i32::MAX as u32
+                    && (target == -1 || resp.instance_id == target as u32) =>
+            {
+                Ok(resp.instance_id)
+            }
+            _ => Err(()),
+        }
+    }
+}

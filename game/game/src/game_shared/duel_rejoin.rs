@@ -1,4 +1,12 @@
-use super::*;
+use super::GameShared;
+use crate::domain::battle::{ActivePlayerBattle, BattleRecord, BattleSessionState};
+use crate::domain::duel::PendingDuel;
+use backend_framework::server_source::ServerSource;
+use backend_framework::service_id::SERVICE_ID_BATTLE;
+use protocol::gateway_internal::UnbindServiceReq;
+use protocol::message_map::MessageType;
+use std::future::{Future, poll_fn};
+use tracing::warn;
 
 /// 登记后结果已可认领，只有两个 Start 都入队后才允许重连。
 pub(crate) struct PreparingDuel<'a> {
@@ -15,12 +23,17 @@ impl PreparingDuel<'_> {
         let shared = self.shared;
         let id = self.players[0].battle_id;
         let instance = self.record.battle_instance_id;
-        let lifecycle = shared.battle_service_lifecycle.lock().unwrap();
-        let sessions = shared.account_sessions.lock().unwrap();
-        let records = shared.active_battles.lock().unwrap();
-        let mut preparing = shared.preparing_duels.lock().unwrap();
-        let players = shared.player_battles.lock().unwrap();
-        let mut routes = shared.battle_sessions.lock().unwrap();
+        let lifecycle = shared
+            .domain
+            .battle
+            .battle_service_lifecycle
+            .lock()
+            .unwrap();
+        let sessions = shared.account.account_sessions.lock().unwrap();
+        let records = shared.domain.battle.active_battles.lock().unwrap();
+        let mut preparing = shared.domain.duel.preparing_duels.lock().unwrap();
+        let players = shared.domain.battle.player_battles.lock().unwrap();
+        let mut routes = shared.domain.battle.battle_sessions.lock().unwrap();
         if lifecycle.epoch != self.epoch
             || lifecycle.instances.get(&instance) == Some(&false)
             || records.get(&id) != Some(&self.record)
@@ -58,6 +71,8 @@ impl PreparingDuel<'_> {
                 },
             );
             shared
+                .domain
+                .battle
                 .battle_instance_sessions
                 .lock()
                 .unwrap()
@@ -80,19 +95,19 @@ impl PreparingDuel<'_> {
 impl Drop for PreparingDuel<'_> {
     fn drop(&mut self) {
         let id = self.players[0].battle_id;
-        let mut records = self.shared.active_battles.lock().unwrap();
-        let mut preparing = self.shared.preparing_duels.lock().unwrap();
+        let mut records = self.shared.domain.battle.active_battles.lock().unwrap();
+        let mut preparing = self.shared.domain.duel.preparing_duels.lock().unwrap();
         if !preparing.remove(&id) || records.get(&id) != Some(&self.record) {
             return;
         }
         // Future 被取消时也不能把未发布的房间暴露给重连。
         records.remove(&id);
-        let mut players = self.shared.player_battles.lock().unwrap();
+        let mut players = self.shared.domain.battle.player_battles.lock().unwrap();
         for (i, pid) in self.record.player_ids.iter().enumerate() {
             if players.get(pid) == Some(&self.players[i]) {
                 players.remove(pid);
             }
-            self.shared.clear_battle_session_for_run(
+            self.shared.domain.battle.clear_battle_session_for_run(
                 self.sessions[i],
                 id,
                 self.record.battle_instance_id,
@@ -143,8 +158,8 @@ impl GameShared {
                 return request.as_mut().poll(cx).map(Some);
             }
             // 首次 poll 同步入队，结果或实例下线已接管时不再撤房。
-            let lifecycle = self.battle_service_lifecycle.lock().unwrap();
-            let records = self.active_battles.lock().unwrap();
+            let lifecycle = self.domain.battle.battle_service_lifecycle.lock().unwrap();
+            let records = self.domain.battle.active_battles.lock().unwrap();
             if records.get(&id) != expected || !lifecycle.battle_target_unchanged(instance, epoch) {
                 return std::task::Poll::Ready(None);
             }
@@ -207,12 +222,17 @@ impl PreparingDuel<'_> {
                 return request.as_mut().poll(cx).map(Some);
             }
             // Gateway 仅按 sid 解绑。已提交后被清掉的路由不能当成未提交的 Bind。
-            let lifecycle = shared.battle_service_lifecycle.lock().unwrap();
-            let sessions = shared.account_sessions.lock().unwrap();
-            let records = shared.active_battles.lock().unwrap();
-            let preparing = shared.preparing_duels.lock().unwrap();
-            let players = shared.player_battles.lock().unwrap();
-            let routes = shared.battle_sessions.lock().unwrap();
+            let lifecycle = shared
+                .domain
+                .battle
+                .battle_service_lifecycle
+                .lock()
+                .unwrap();
+            let sessions = shared.account.account_sessions.lock().unwrap();
+            let records = shared.domain.battle.active_battles.lock().unwrap();
+            let preparing = shared.domain.duel.preparing_duels.lock().unwrap();
+            let players = shared.domain.battle.player_battles.lock().unwrap();
+            let routes = shared.domain.battle.battle_sessions.lock().unwrap();
             let owns_route = match records.get(&id) {
                 Some(record) => {
                     record == &self.record
@@ -261,12 +281,12 @@ impl GameShared {
             battle_instance_id: instance,
             player_ids: vec![pending.challenger_player_id, pending.target_player_id],
         };
-        let lifecycle = self.battle_service_lifecycle.lock().unwrap();
-        let logins = self.account_sessions.lock().unwrap();
-        let mut records = self.active_battles.lock().unwrap();
-        let mut preparing = self.preparing_duels.lock().unwrap();
-        let mut active = self.player_battles.lock().unwrap();
-        let routes = self.battle_sessions.lock().unwrap();
+        let lifecycle = self.domain.battle.battle_service_lifecycle.lock().unwrap();
+        let logins = self.account.account_sessions.lock().unwrap();
+        let mut records = self.domain.battle.active_battles.lock().unwrap();
+        let mut preparing = self.domain.duel.preparing_duels.lock().unwrap();
+        let mut active = self.domain.battle.player_battles.lock().unwrap();
+        let routes = self.domain.battle.battle_sessions.lock().unwrap();
         if lifecycle.epoch != epoch
             || lifecycle.instances.get(&instance) == Some(&false)
             || records.contains_key(&id)
@@ -292,14 +312,6 @@ impl GameShared {
         })
     }
 
-    pub(crate) fn is_party_dungeon_battle(&self, active: &ActivePlayerBattle) -> bool {
-        self.party_dungeons
-            .lock()
-            .unwrap()
-            .get(&active.battle_id)
-            .is_some_and(|record| record.battle_instance_id == active.battle_instance_id)
-    }
-
     /// 锁序：lifecycle → account_sessions → active_battles → party_dungeons → player_battles。
     pub(crate) fn capture_duel_rejoin_attempt(
         &self,
@@ -307,12 +319,14 @@ impl GameShared {
         session_id: u32,
         active: &ActivePlayerBattle,
     ) -> Option<DuelRejoinAttempt> {
-        let lifecycle = self.battle_service_lifecycle.lock().unwrap();
-        let sessions = self.account_sessions.lock().unwrap();
-        let records = self.active_battles.lock().unwrap();
+        let lifecycle = self.domain.battle.battle_service_lifecycle.lock().unwrap();
+        let sessions = self.account.account_sessions.lock().unwrap();
+        let records = self.domain.battle.active_battles.lock().unwrap();
         // 副本不支持重连，不能让 Duel 的 NoPlayer 回复释放副本归属。
-        if self.is_party_dungeon_battle(active)
+        if self.domain.party.is_party_dungeon_battle(active)
             || self
+                .domain
+                .duel
                 .preparing_duels
                 .lock()
                 .unwrap()
@@ -320,7 +334,7 @@ impl GameShared {
         {
             return None;
         }
-        let player_battles = self.player_battles.lock().unwrap();
+        let player_battles = self.domain.battle.player_battles.lock().unwrap();
 
         if sessions.get(&account_id) != Some(&session_id) {
             return None;
@@ -352,10 +366,10 @@ impl GameShared {
         attempt: &DuelRejoinAttempt,
         code: i32,
     ) -> DuelRejoinDecision {
-        let lifecycle = self.battle_service_lifecycle.lock().unwrap();
-        let sessions = self.account_sessions.lock().unwrap();
-        let records = self.active_battles.lock().unwrap();
-        let mut player_battles = self.player_battles.lock().unwrap();
+        let lifecycle = self.domain.battle.battle_service_lifecycle.lock().unwrap();
+        let sessions = self.account.account_sessions.lock().unwrap();
+        let records = self.domain.battle.active_battles.lock().unwrap();
+        let mut player_battles = self.domain.battle.player_battles.lock().unwrap();
 
         let live_session = sessions.get(&attempt.account_id).copied();
         let current_active = player_battles.get(&attempt.account_id);
@@ -370,7 +384,7 @@ impl GameShared {
         match code {
             0 if same_run => {
                 drop(player_battles);
-                self.bind_battle_session(
+                self.domain.battle.bind_battle_session(
                     attempt.session_id,
                     attempt.active.battle_id,
                     attempt.active.battle_instance_id,
@@ -380,7 +394,7 @@ impl GameShared {
             1 | 2 | 3 if same_run => {
                 player_battles.remove(&attempt.account_id);
                 drop(player_battles);
-                self.clear_battle_session_for_run(
+                self.domain.battle.clear_battle_session_for_run(
                     attempt.session_id,
                     attempt.active.battle_id,
                     attempt.active.battle_instance_id,
@@ -397,8 +411,8 @@ impl GameShared {
 mod tests {
     use std::sync::Arc;
 
-    use backend_framework::connection_identity::ConnectionIdentity;
     use backend_framework::codec::{BackendFrame, encode_frame, try_extract_frame};
+    use backend_framework::connection_identity::ConnectionIdentity;
     use backend_framework::delegate::BackendDelegate;
     use backend_framework::service_id::{SERVICE_ID_BATTLE, SERVICE_ID_GAME, SERVICE_ID_TOWN};
     use backend_framework::session::BackendSession;
@@ -477,17 +491,34 @@ mod tests {
             battle_instance_id: INSTANCE,
             player_ids: vec![ACCOUNT, TEAMMATE],
         };
-        shared.register_battle(BATTLE_ID, record.clone());
-        shared.bind_player_battle(ACCOUNT, active.clone());
-        shared.bind_player_battle(TEAMMATE, teammate_active.clone());
         shared
+            .domain
+            .battle
+            .register_battle(BATTLE_ID, record.clone());
+        shared
+            .domain
+            .battle
+            .bind_player_battle(ACCOUNT, active.clone());
+        shared
+            .domain
+            .battle
+            .bind_player_battle(TEAMMATE, teammate_active.clone());
+        shared
+            .account
             .account_sessions
             .lock()
             .unwrap()
             .extend([(ACCOUNT, PLAYER_SESSION), (TEAMMATE, TEAMMATE_SESSION)]);
-        shared.bind_battle_session(TEAMMATE_SESSION, BATTLE_ID, INSTANCE);
-        shared.set_selected_character_for_session(PLAYER_SESSION, character(CHARACTER));
-        shared.set_selected_character_for_session(TEAMMATE_SESSION, character(TEAMMATE_CHARACTER));
+        shared
+            .domain
+            .battle
+            .bind_battle_session(TEAMMATE_SESSION, BATTLE_ID, INSTANCE);
+        shared
+            .account
+            .set_selected_character_for_session(PLAYER_SESSION, character(CHARACTER));
+        shared
+            .account
+            .set_selected_character_for_session(TEAMMATE_SESSION, character(TEAMMATE_CHARACTER));
 
         let (identity, owner) = ConnectionIdentity::issue_owned(PLAYER_SESSION);
         let player = PlayerSessionDelegate::new(PLAYER_SESSION, shared.clone(), identity);
@@ -795,14 +826,28 @@ mod tests {
 
     fn assert_teammate_run_retained(fixture: &DuelFixture) {
         assert_eq!(
-            fixture.player.shared.active_battle_for_player(TEAMMATE),
+            fixture
+                .player
+                .shared
+                .domain
+                .battle
+                .active_battle_for_player(TEAMMATE),
             Some(fixture.teammate_active.clone())
         );
-        assert!(fixture.player.shared.session_in_battle(TEAMMATE_SESSION));
+        assert!(
+            fixture
+                .player
+                .shared
+                .domain
+                .battle
+                .session_in_battle(TEAMMATE_SESSION)
+        );
         assert_eq!(
             fixture
                 .player
                 .shared
+                .domain
+                .battle
                 .active_battles
                 .lock()
                 .unwrap()
@@ -834,10 +879,22 @@ mod tests {
             reply_unbind(&fixture.player.shared, unbind_serial, session_id);
             assert_eq!(task.await.unwrap(), ObservedRejoin::Unavailable);
             assert_eq!(
-                fixture.player.shared.active_battle_for_player(ACCOUNT),
+                fixture
+                    .player
+                    .shared
+                    .domain
+                    .battle
+                    .active_battle_for_player(ACCOUNT),
                 Some(fixture.active.clone())
             );
-            assert!(!fixture.player.shared.session_in_battle(PLAYER_SESSION));
+            assert!(
+                !fixture
+                    .player
+                    .shared
+                    .domain
+                    .battle
+                    .session_in_battle(PLAYER_SESSION)
+            );
             assert_teammate_run_retained(&fixture);
             let blocked = fixture.player.handle_enter_scene(enter_request()).await;
             assert_eq!(
@@ -869,9 +926,21 @@ mod tests {
                     class_ids: fixture.active.class_ids.clone(),
                 }
             );
-            assert!(fixture.player.shared.session_in_battle(PLAYER_SESSION));
+            assert!(
+                fixture
+                    .player
+                    .shared
+                    .domain
+                    .battle
+                    .session_in_battle(PLAYER_SESSION)
+            );
             assert_eq!(
-                fixture.player.shared.active_battle_for_player(ACCOUNT),
+                fixture
+                    .player
+                    .shared
+                    .domain
+                    .battle
+                    .active_battle_for_player(ACCOUNT),
                 Some(fixture.active.clone())
             );
             assert!(receiver.try_recv().is_err());
@@ -885,8 +954,23 @@ mod tests {
             reply_rejoin(&held.fixture.player.shared, held.rejoin_serial, code);
             let (fixture, outcome) = complete_after_reply(held, true).await;
             assert_eq!(outcome, ObservedRejoin::Stale);
-            assert_eq!(fixture.player.shared.active_battle_for_player(ACCOUNT), None);
-            assert!(!fixture.player.shared.session_in_battle(PLAYER_SESSION));
+            assert_eq!(
+                fixture
+                    .player
+                    .shared
+                    .domain
+                    .battle
+                    .active_battle_for_player(ACCOUNT),
+                None
+            );
+            assert!(
+                !fixture
+                    .player
+                    .shared
+                    .domain
+                    .battle
+                    .session_in_battle(PLAYER_SESSION)
+            );
             assert_teammate_run_retained(&fixture);
             let teammate_blocked = fixture.teammate.handle_enter_scene(enter_request()).await;
             assert_eq!(
@@ -906,7 +990,12 @@ mod tests {
             .await;
         assert!(outcome.is_unavailable());
         assert_eq!(
-            fixture.player.shared.active_battle_for_player(ACCOUNT),
+            fixture
+                .player
+                .shared
+                .domain
+                .battle
+                .active_battle_for_player(ACCOUNT),
             Some(fixture.active.clone())
         );
 
@@ -935,10 +1024,22 @@ mod tests {
         reply_unbind(&fixture.player.shared, unbind_serial, session_id);
         assert_eq!(task.await.unwrap(), ObservedRejoin::Unavailable);
         assert_eq!(
-            fixture.player.shared.active_battle_for_player(ACCOUNT),
+            fixture
+                .player
+                .shared
+                .domain
+                .battle
+                .active_battle_for_player(ACCOUNT),
             Some(fixture.active.clone())
         );
-        assert!(!fixture.player.shared.session_in_battle(PLAYER_SESSION));
+        assert!(
+            !fixture
+                .player
+                .shared
+                .domain
+                .battle
+                .session_in_battle(PLAYER_SESSION)
+        );
         assert_teammate_run_retained(&fixture);
     }
 
@@ -960,15 +1061,45 @@ mod tests {
         reply_unbind(&held.fixture.player.shared, serial, session_id);
         result_task.await.unwrap();
         assert_eq!(
-            held.fixture.player.shared.active_battle_for_player(ACCOUNT),
+            held.fixture
+                .player
+                .shared
+                .domain
+                .battle
+                .active_battle_for_player(ACCOUNT),
             None
         );
-        assert!(held.fixture.player.shared.active_battles.lock().unwrap().is_empty());
+        assert!(
+            held.fixture
+                .player
+                .shared
+                .domain
+                .battle
+                .active_battles
+                .lock()
+                .unwrap()
+                .is_empty()
+        );
         reply_rejoin(&held.fixture.player.shared, held.rejoin_serial, 0);
         let (fixture, outcome) = complete_after_reply(held, true).await;
         assert_eq!(outcome, ObservedRejoin::Stale);
-        assert_eq!(fixture.player.shared.active_battle_for_player(ACCOUNT), None);
-        assert!(!fixture.player.shared.session_in_battle(PLAYER_SESSION));
+        assert_eq!(
+            fixture
+                .player
+                .shared
+                .domain
+                .battle
+                .active_battle_for_player(ACCOUNT),
+            None
+        );
+        assert!(
+            !fixture
+                .player
+                .shared
+                .domain
+                .battle
+                .session_in_battle(PLAYER_SESSION)
+        );
         assert_town_enter_request_emitted(fixture.player.clone()).await;
     }
 
@@ -985,14 +1116,34 @@ mod tests {
             .shared
             .on_server_online(SERVICE_ID_BATTLE, INSTANCE);
         assert_eq!(
-            held.fixture.player.shared.active_battle_for_player(ACCOUNT),
+            held.fixture
+                .player
+                .shared
+                .domain
+                .battle
+                .active_battle_for_player(ACCOUNT),
             None
         );
         reply_rejoin(&held.fixture.player.shared, held.rejoin_serial, 0);
         let (fixture, outcome) = complete_after_reply(held, true).await;
         assert_eq!(outcome, ObservedRejoin::Stale);
-        assert_eq!(fixture.player.shared.active_battle_for_player(ACCOUNT), None);
-        assert!(!fixture.player.shared.session_in_battle(PLAYER_SESSION));
+        assert_eq!(
+            fixture
+                .player
+                .shared
+                .domain
+                .battle
+                .active_battle_for_player(ACCOUNT),
+            None
+        );
+        assert!(
+            !fixture
+                .player
+                .shared
+                .domain
+                .battle
+                .session_in_battle(PLAYER_SESSION)
+        );
         assert_town_enter_request_emitted(fixture.player.clone()).await;
     }
 
@@ -1007,10 +1158,22 @@ mod tests {
         let (fixture, outcome) = complete_after_reply(held, true).await;
         assert_eq!(outcome, ObservedRejoin::Unavailable);
         assert_eq!(
-            fixture.player.shared.active_battle_for_player(ACCOUNT),
+            fixture
+                .player
+                .shared
+                .domain
+                .battle
+                .active_battle_for_player(ACCOUNT),
             Some(fixture.active.clone())
         );
-        assert!(!fixture.player.shared.session_in_battle(PLAYER_SESSION));
+        assert!(
+            !fixture
+                .player
+                .shared
+                .domain
+                .battle
+                .session_in_battle(PLAYER_SESSION)
+        );
         assert_teammate_run_retained(&fixture);
         let blocked = fixture.player.handle_enter_scene(enter_request()).await;
         assert_eq!(
@@ -1029,22 +1192,50 @@ mod tests {
             .await;
         drain_observed(&mut held.receiver);
         assert_eq!(
-            held.fixture.player.shared.session_for_player(ACCOUNT),
+            held.fixture
+                .player
+                .shared
+                .account
+                .session_for_player(ACCOUNT),
             Some(REPLACEMENT_SESSION)
         );
         assert_eq!(
-            held.fixture.player.shared.active_battle_for_player(ACCOUNT),
+            held.fixture
+                .player
+                .shared
+                .domain
+                .battle
+                .active_battle_for_player(ACCOUNT),
             Some(held.fixture.active.clone())
         );
         reply_rejoin(&held.fixture.player.shared, held.rejoin_serial, 0);
         let (fixture, outcome) = complete_after_reply(held, true).await;
         assert_eq!(outcome, ObservedRejoin::Unavailable);
         assert_eq!(
-            fixture.player.shared.active_battle_for_player(ACCOUNT),
+            fixture
+                .player
+                .shared
+                .domain
+                .battle
+                .active_battle_for_player(ACCOUNT),
             Some(fixture.active.clone())
         );
-        assert!(!fixture.player.shared.session_in_battle(PLAYER_SESSION));
-        assert!(!fixture.player.shared.session_in_battle(REPLACEMENT_SESSION));
+        assert!(
+            !fixture
+                .player
+                .shared
+                .domain
+                .battle
+                .session_in_battle(PLAYER_SESSION)
+        );
+        assert!(
+            !fixture
+                .player
+                .shared
+                .domain
+                .battle
+                .session_in_battle(REPLACEMENT_SESSION)
+        );
         assert_teammate_run_retained(&fixture);
     }
 
@@ -1073,7 +1264,7 @@ mod tests {
             character_id: CHARACTER,
             class_ids: vec![1, 2],
         };
-        held.fixture.player.shared.register_battle(
+        held.fixture.player.shared.domain.battle.register_battle(
             8,
             BattleRecord {
                 battle_instance_id: INSTANCE,
@@ -1083,36 +1274,68 @@ mod tests {
         held.fixture
             .player
             .shared
+            .domain
+            .battle
             .bind_player_battle(ACCOUNT, new_active.clone());
+        held.fixture.player.shared.domain.battle.bind_player_battle(
+            TEAMMATE,
+            ActivePlayerBattle {
+                character_id: TEAMMATE_CHARACTER,
+                ..new_active.clone()
+            },
+        );
         held.fixture
             .player
             .shared
-            .bind_player_battle(
-                TEAMMATE,
-                ActivePlayerBattle {
-                    character_id: TEAMMATE_CHARACTER,
-                    ..new_active.clone()
-                },
-            );
-        held.fixture
-            .player
-            .shared
+            .domain
+            .battle
             .bind_battle_session(TEAMMATE_SESSION, 8, INSTANCE);
 
         reply_rejoin(&held.fixture.player.shared, held.rejoin_serial, 0);
         let (fixture, outcome) = complete_after_reply(held, true).await;
         assert_eq!(outcome, ObservedRejoin::Unavailable);
         assert_eq!(
-            fixture.player.shared.active_battle_for_player(ACCOUNT),
+            fixture
+                .player
+                .shared
+                .domain
+                .battle
+                .active_battle_for_player(ACCOUNT),
             Some(new_active)
         );
-        assert!(!fixture.player.shared.session_in_battle(PLAYER_SESSION));
-        assert!(fixture.player.shared.session_in_battle(TEAMMATE_SESSION));
-        assert!(fixture.player.shared.active_battles.lock().unwrap().contains_key(&8));
         assert!(
             !fixture
                 .player
                 .shared
+                .domain
+                .battle
+                .session_in_battle(PLAYER_SESSION)
+        );
+        assert!(
+            fixture
+                .player
+                .shared
+                .domain
+                .battle
+                .session_in_battle(TEAMMATE_SESSION)
+        );
+        assert!(
+            fixture
+                .player
+                .shared
+                .domain
+                .battle
+                .active_battles
+                .lock()
+                .unwrap()
+                .contains_key(&8)
+        );
+        assert!(
+            !fixture
+                .player
+                .shared
+                .domain
+                .battle
                 .active_battles
                 .lock()
                 .unwrap()
@@ -1145,10 +1368,22 @@ mod tests {
                 "wrong bind echo must not send BattleRejoin"
             );
             assert_eq!(
-                fixture.player.shared.active_battle_for_player(ACCOUNT),
+                fixture
+                    .player
+                    .shared
+                    .domain
+                    .battle
+                    .active_battle_for_player(ACCOUNT),
                 Some(fixture.active.clone())
             );
-            assert!(!fixture.player.shared.session_in_battle(PLAYER_SESSION));
+            assert!(
+                !fixture
+                    .player
+                    .shared
+                    .domain
+                    .battle
+                    .session_in_battle(PLAYER_SESSION)
+            );
             assert_teammate_run_retained(&fixture);
         }
     }
@@ -1164,31 +1399,42 @@ mod tests {
         let active = active_for(CHARACTER);
         shared.on_server_online(SERVICE_ID_BATTLE, INSTANCE);
         shared
+            .account
             .account_sessions
             .lock()
             .unwrap()
             .insert(ACCOUNT, PLAYER_SESSION);
-        shared.bind_player_battle(ACCOUNT, active.clone());
-        assert!(shared
-            .capture_duel_rejoin_attempt(ACCOUNT, PLAYER_SESSION, &active)
-            .is_none());
-        shared.register_battle(
+        shared
+            .domain
+            .battle
+            .bind_player_battle(ACCOUNT, active.clone());
+        assert!(
+            shared
+                .capture_duel_rejoin_attempt(ACCOUNT, PLAYER_SESSION, &active)
+                .is_none()
+        );
+        shared.domain.battle.register_battle(
             BATTLE_ID,
             BattleRecord {
                 battle_instance_id: INSTANCE,
                 player_ids: vec![ACCOUNT, TEAMMATE],
             },
         );
-        assert!(shared
-            .capture_duel_rejoin_attempt(ACCOUNT, PLAYER_SESSION, &active)
-            .is_some());
+        assert!(
+            shared
+                .capture_duel_rejoin_attempt(ACCOUNT, PLAYER_SESSION, &active)
+                .is_some()
+        );
         shared
+            .account
             .account_sessions
             .lock()
             .unwrap()
             .insert(ACCOUNT, REPLACEMENT_SESSION);
-        assert!(shared
-            .capture_duel_rejoin_attempt(ACCOUNT, PLAYER_SESSION, &active)
-            .is_none());
+        assert!(
+            shared
+                .capture_duel_rejoin_attempt(ACCOUNT, PLAYER_SESSION, &active)
+                .is_none()
+        );
     }
 }

@@ -4,13 +4,10 @@ use tracing::warn;
 use super::PlayerSessionDelegate;
 
 impl PlayerSessionDelegate {
-    pub(crate) async fn handle_story_complete(
-        &self,
-        req: StoryCompleteReq,
-    ) -> StoryCompleteResp {
+    pub(crate) async fn handle_story_complete(&self, req: StoryCompleteReq) -> StoryCompleteResp {
         let Some(account_id) = self
             .account_id()
-            .filter(|&id| self.shared.session_for_player(id) == Some(self.session_id))
+            .filter(|&id| self.shared.account.session_for_player(id) == Some(self.session_id))
         else {
             return response(&req, 0, 401, "please log in first");
         };
@@ -24,14 +21,7 @@ impl PlayerSessionDelegate {
             return response(&req, character_id, 3, "story id must be positive");
         }
 
-        match complete_story_tx(
-            &self.shared.pool,
-            account_id,
-            character_id,
-            req.story_id,
-        )
-        .await
-        {
+        match complete_story_tx(&self.shared.pool, account_id, character_id, req.story_id).await {
             Ok(true) => {
                 self.update_story_seen_cache(account_id, character_id, req.story_id);
                 response(&req, character_id, 0, "")
@@ -50,7 +40,7 @@ impl PlayerSessionDelegate {
     }
 
     fn update_story_seen_cache(&self, account_id: i64, character_id: i64, story_id: i64) {
-        if self.shared.session_for_player(account_id) != Some(self.session_id) {
+        if self.shared.account.session_for_player(account_id) != Some(self.session_id) {
             return;
         }
 
@@ -64,6 +54,7 @@ impl PlayerSessionDelegate {
         }
         if let Some(character) = guard.clone() {
             self.shared
+                .account
                 .set_selected_character_for_session(self.session_id, character);
         }
     }

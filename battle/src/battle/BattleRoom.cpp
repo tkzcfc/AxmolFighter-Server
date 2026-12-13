@@ -559,50 +559,70 @@ void BattleRoom::tick(float dt)
 {
     if (m_state == State::Ended)
     {
-        m_endedSeconds += dt;
+        tickEnded(dt);
         return;
     }
 
     if (m_state == State::WaitingReady)
     {
-        m_waitingSeconds += dt;
-
-        bool allReady = !m_config.players.empty();
-        bool anyReady = false;
-        for (const auto& p : m_config.players)
-        {
-            if (m_config.mode == BattleMode::PartyDungeon &&
-                std::find(m_departedPartySlots.begin(), m_departedPartySlots.end(), p.slot) !=
-                    m_departedPartySlots.end())
-                continue;
-            if (p.ready && (m_config.mode == BattleMode::Duel || p.connected))
-                anyReady = true;
-            else
-                allReady = false;
-        }
-
-        if (allReady && (m_config.mode == BattleMode::Duel || anyReady))
-        {
-            start();
-            return;
-        }
-        if (m_waitingSeconds >= kReadyTimeoutSeconds)
-        {
-            if (m_config.mode == BattleMode::Duel && anyReady)
-                start();
-            else if (m_config.mode == BattleMode::PartyDungeon)
-                end(BattleEndReason::Abort, 0, PveResult::Aborted);
-            else
-                end(BattleEndReason::Abort, 0);
-        }
+        tickWaitingReady(dt);
         return;
     }
 
-    // Duel 仍按断线宽限判负；PartyDungeon 的断线槽位已在通知到达时移出权威地图。
+    // PartyDungeon 断线时已排入成员移除命令，只有 Duel 等待重连。
+    if (m_config.mode == BattleMode::Duel && tickDuelDisconnects(dt))
+        return;
+
+    std::vector<ConfirmedFrame> stepped;
+    const PveResult pveResult = advanceFixedFrames(dt, stepped);
+    // 客户端必须先收到最终确认帧，才能在 BattleEndPush 到达前推进到结束帧。
+    broadcastTickUpdates(stepped);
+    resolveOutcome(pveResult);
+}
+
+void BattleRoom::tickEnded(float dt)
+{
+    m_endedSeconds += dt;
+}
+
+void BattleRoom::tickWaitingReady(float dt)
+{
+    m_waitingSeconds += dt;
+
+    bool allReady = !m_config.players.empty();
+    bool anyReady = false;
+    for (const auto& p : m_config.players)
+    {
+        if (m_config.mode == BattleMode::PartyDungeon &&
+            std::find(m_departedPartySlots.begin(), m_departedPartySlots.end(), p.slot) !=
+                m_departedPartySlots.end())
+            continue;
+        if (p.ready && (m_config.mode == BattleMode::Duel || p.connected))
+            anyReady = true;
+        else
+            allReady = false;
+    }
+
+    if (allReady && (m_config.mode == BattleMode::Duel || anyReady))
+    {
+        start();
+        return;
+    }
+    if (m_waitingSeconds >= kReadyTimeoutSeconds)
+    {
+        if (m_config.mode == BattleMode::Duel && anyReady)
+            start();
+        else if (m_config.mode == BattleMode::PartyDungeon)
+            end(BattleEndReason::Abort, 0, PveResult::Aborted);
+        else
+            end(BattleEndReason::Abort, 0);
+    }
+}
+
+bool BattleRoom::tickDuelDisconnects(float dt)
+{
     for (auto& p : m_config.players)
     {
-        if (m_config.mode == BattleMode::PartyDungeon)
-            break;
         if (p.connected)
             continue;
         p.disconnectedSeconds += dt;
@@ -611,16 +631,19 @@ void BattleRoom::tick(float dt)
             spdlog::warn("BattleRoom {}: session {} did not return within {}s, forfeit",
                          m_config.battleId, p.sessionId, m_config.reconnectGraceSeconds);
             end(BattleEndReason::Disconnect, opponentCamp(p.sessionId));
-            return;
+            return true;
         }
     }
+    return false;
+}
 
-    // 按墙钟累加器推进目标帧，落后时多步追赶并封顶。
+PveResult BattleRoom::advanceFixedFrames(float dt, std::vector<ConfirmedFrame>& stepped)
+{
+    // 固定 dt 累加决定目标帧，单次追帧封顶后保留余量。
     m_elapsedMs += static_cast<double>(dt) * 1000.0;
     const std::uint64_t targetFrame =
         static_cast<std::uint64_t>(m_elapsedMs / static_cast<double>(kBattleFrameMs));
 
-    std::vector<ConfirmedFrame> stepped;
     std::uint32_t catchUp = 0;
     PveResult pveResult = PveResult::None;
     // 产出结果的那一帧即为最后一帧，之后不再推进。
@@ -632,7 +655,11 @@ void BattleRoom::tick(float dt)
         ++catchUp;
         pveResult = authoritativePveResult();
     }
+    return pveResult;
+}
 
+void BattleRoom::broadcastTickUpdates(const std::vector<ConfirmedFrame>& stepped)
+{
     // 收集自上次广播以来的新哈希（哈希表只保留最近窗口，从上次位置之后开始取）。
     std::vector<std::pair<std::uint64_t, std::uint64_t>> newHashes;
     const auto& hashes = m_authority->hashes();
@@ -642,11 +669,12 @@ void BattleRoom::tick(float dt)
         m_lastSentHashFrame = it->first;
     }
 
-    // 先把本 tick 的确认帧（含决出胜负的最后一帧）发出去，客户端才能推进到结束帧后再收到 BattleEndPush。
     if (!stepped.empty() || !newHashes.empty())
         broadcastFrames(stepped, newHashes);
+}
 
-    // 权威世界产出结果时结算。
+void BattleRoom::resolveOutcome(PveResult pveResult)
+{
     if (auto outcome = m_authority->outcome())
     {
         const BattleEndReason reason = outcome->reason == mugen::sim::PvpRoundEndReason::Ko

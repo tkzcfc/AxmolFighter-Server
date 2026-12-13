@@ -56,7 +56,7 @@ public:
     // 玩家用新会话重新接入：把槽位改绑到 newSessionId，清除断线计时，并等待新会话
     // 发 BattleReadyReq 后补发开始参数与快照。oldSessionId 返回被替换的会话（供 Manager 更新路由）。
     RejoinResult rejoin(std::int64_t playerId, std::uint32_t newSessionId, std::uint32_t& oldSessionId);
-    // 推进战斗状态机；dt 为墙钟秒数。
+    // 推进战斗状态机，dt 为调度器传入的固定步长（秒）。
     void tick(float dt);
 
     std::uint32_t battleId() const { return m_config.battleId; }
@@ -86,6 +86,13 @@ private:
     };
 
     BattleRoom(IBattleSender& sender, BattleRoomConfig config);
+
+    void tickEnded(float dt);
+    void tickWaitingReady(float dt);
+    bool tickDuelDisconnects(float dt);
+    PveResult advanceFixedFrames(float dt, std::vector<ConfirmedFrame>& stepped);
+    void broadcastTickUpdates(const std::vector<ConfirmedFrame>& stepped);
+    void resolveOutcome(PveResult pveResult);
 
     void start();
     bool queuePartyParticipantRemoval(PlayerSlot& slot);
@@ -117,9 +124,9 @@ private:
     std::unique_ptr<mugen::sim::net::LockstepAuthority> m_authority;
     State m_state = State::WaitingReady;
 
-    // 墙钟累计毫秒，驱动目标帧。
+    // 运行期间按固定 dt 累加的毫秒数，驱动目标帧。
     double m_elapsedMs = 0.0;
-    // 开始运行时记录的墙钟基准（帧 0 对应时间戳）。
+    // 开始运行时记录的单调时钟基准（帧 0 对应时间戳）。
     std::uint64_t m_startServerTimeMs = 0;
     // 就绪等待累计秒数。
     float m_waitingSeconds = 0.0f;

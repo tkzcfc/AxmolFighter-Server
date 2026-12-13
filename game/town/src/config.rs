@@ -3,7 +3,7 @@ use backend_framework::server_source::validate_instance_id;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
-use crate::scene::SyncConfig;
+use crate::rules::SyncConfig;
 
 /// 城镇服配置。
 #[derive(Debug, Deserialize)]

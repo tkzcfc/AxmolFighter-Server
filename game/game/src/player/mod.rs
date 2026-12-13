@@ -1,21 +1,14 @@
 mod account;
-mod account_gate;
 
-pub(crate) use account::{argon2_semaphore, generate_dummy_password_hash};
 #[cfg(test)]
 pub(crate) use account::VerifiedLogin;
-pub(crate) use account_gate::AccountGate;
 mod artifact_slot;
-mod battle;
 mod character;
 mod fashion_defaults;
-mod party;
 mod profession;
 mod progress;
 mod skill_upgrade;
 mod story;
-mod town;
-pub(crate) use town::town_appearance_from_character;
 
 #[cfg(test)]
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -31,7 +24,7 @@ use backend_framework::session_delegate::SessionDelegate;
 
 use crate::game_shared::GameShared;
 
-use self::account_gate::{AccountPermit, replaced_401};
+use crate::account::{AccountPermit, replaced_401};
 
 #[cfg(test)]
 mod account_dispatch_tests;
@@ -169,9 +162,9 @@ impl PlayerSessionDelegate {
             .map(|character| character.character_id)
     }
 
-    fn live_on_this_session(&self, account: i64) -> bool {
+    pub(crate) fn live_on_this_session(&self, account: i64) -> bool {
         self.identity.is_active()
-            && self.shared.session_for_player(account) == Some(self.session_id)
+            && self.shared.account.session_for_player(account) == Some(self.session_id)
     }
 
     fn dispatch_still_matches(&self, captured: &CapturedDispatch) -> bool {
@@ -205,7 +198,7 @@ impl PlayerSessionDelegate {
             session: self.session_id,
             character_id: self.captured_character_id(),
         };
-        let mut permit = Some(self.shared.account_gate.acquire(account).await);
+        let mut permit = Some(self.shared.account.account_gate.acquire(account).await);
         if !self.dispatch_still_matches(&captured) {
             self.cleanup_original_if_invalid(&captured);
             return Ok(replaced_401(&msg));
@@ -313,9 +306,10 @@ impl SessionDelegate for PlayerSessionDelegate {
         debug!("session {} stopped", self.session_id);
         // Never await the account gate: an accepted write may still hold the permit.
         if let Some(account_id) = self.account_id()
-            && let Some(_permit) = self.shared.account_gate.try_acquire(account_id)
+            && let Some(_permit) = self.shared.account.account_gate.try_acquire(account_id)
         {
-            self.shared.cleanup_account_session(account_id, self.session_id);
+            self.shared
+                .cleanup_account_session(account_id, self.session_id);
         } else {
             self.shared.clear_session_runtime_state(self.session_id);
         }

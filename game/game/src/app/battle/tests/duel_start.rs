@@ -98,8 +98,8 @@ async fn finish_result(
         ));
     }
     result_task.await.unwrap();
-    assert!(shared.active_battle_for_player(100).is_none());
-    assert!(shared.active_battle_for_player(200).is_none());
+    assert!(shared.domain.battle.active_battle_for_player(100).is_none());
+    assert!(shared.domain.battle.active_battle_for_player(200).is_none());
 }
 
 async fn exercise(timing: Timing, instance: u32) {
@@ -110,9 +110,9 @@ async fn exercise(timing: Timing, instance: u32) {
     let target = login_town_player(&shared, 8, 200, bob.clone());
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     shared.session.set_gateway_tx(tx.clone());
-    let _transition = shared.try_begin_transition(&[7, 8]).unwrap();
+    let _transition = shared.account.try_begin_transition(&[7, 8]).unwrap();
     let pending = pending_duel();
-    let epoch = shared.battle_enrollment_epoch();
+    let epoch = shared.domain.battle.battle_enrollment_epoch();
     match timing {
         Timing::OtherOnlineDuringCreate => shared.on_server_online(SERVICE_ID_BATTLE, 2),
         Timing::OtherOfflineDuringCreate => shared.on_server_offline(SERVICE_ID_BATTLE, 2),
@@ -174,9 +174,11 @@ async fn exercise(timing: Timing, instance: u32) {
                 if result_slot == Some(binds.len() - 1) {
                     finish_result(&shared, &mut rx, &mut unbinds, binds.len() - 1).await;
                     match timing {
-                        Timing::ResultThenNewRoute => shared.bind_battle_session(8, 10, 2),
+                        Timing::ResultThenNewRoute => {
+                            shared.domain.battle.bind_battle_session(8, 10, 2)
+                        }
                         Timing::ResultThenNewPlayerBattle => {
-                            shared.bind_player_battle(200, active(10, 22))
+                            shared.domain.battle.bind_player_battle(200, active(10, 22))
                         }
                         Timing::ResultThenNewLogin => shared.bind_account(18, 200).await,
                         _ => {}
@@ -187,7 +189,7 @@ async fn exercise(timing: Timing, instance: u32) {
                         Timing::LateBind => {
                             shared.on_server_offline(SERVICE_ID_BATTLE, instance);
                             shared.on_server_online(SERVICE_ID_BATTLE, instance);
-                            shared.bind_battle_session(8, 10, 2);
+                            shared.domain.battle.bind_battle_session(8, 10, 2);
                         }
                         Timing::ReplaceDuringBind => shared.bind_account(17, 100).await,
                         Timing::ReplaceBoundTarget => shared.bind_account(18, 200).await,
@@ -199,7 +201,9 @@ async fn exercise(timing: Timing, instance: u32) {
                             shared.session.set_gateway_tx(tx.clone());
                             continue;
                         }
-                        Timing::NewRouteDuringBind => shared.bind_battle_session(8, 10, 2),
+                        Timing::NewRouteDuringBind => {
+                            shared.domain.battle.bind_battle_session(8, 10, 2)
+                        }
                         _ => {}
                     }
                 }
@@ -220,7 +224,15 @@ async fn exercise(timing: Timing, instance: u32) {
                     MessageType::TownInternalTownLeaveSceneReq(req) => {
                         assert_eq!(forward.target_service_id, SERVICE_ID_TOWN);
                         leaves.push(req.session_id);
-                        assert!(shared.preparing_duels.lock().unwrap().contains(&9));
+                        assert!(
+                            shared
+                                .domain
+                                .duel
+                                .preparing_duels
+                                .lock()
+                                .unwrap()
+                                .contains(&9)
+                        );
                         match (timing, req.session_id) {
                             (Timing::Replace, 7) => {
                                 shared.bind_account(17, 100).await;
@@ -229,14 +241,15 @@ async fn exercise(timing: Timing, instance: u32) {
                                     PlayerSessionDelegate::new(17, shared.clone(), identity);
                                 replacement.bind_fixture_identity(owner);
                                 *replacement.account_id.lock().unwrap() = Some(100);
-                                let active = shared.active_battle_for_player(100).unwrap();
+                                let active =
+                                    shared.domain.battle.active_battle_for_player(100).unwrap();
                                 assert!(
                                     replacement
                                         .rejoin_active_battle(100, active)
                                         .await
                                         .is_unavailable()
                                 );
-                                assert!(!shared.session_in_battle(17));
+                                assert!(!shared.domain.battle.session_in_battle(17));
                             }
                             (Timing::Offline, 8) => {
                                 shared.on_server_offline(SERVICE_ID_BATTLE, 1);
@@ -259,7 +272,7 @@ async fn exercise(timing: Timing, instance: u32) {
                         assert_eq!(req.battle_id, 9);
                         cancels += 1;
                         if timing == Timing::Replace {
-                            shared.bind_battle_session(8, 10, 2);
+                            shared.domain.battle.bind_battle_session(8, 10, 2);
                         }
                         respond(
                             &shared.session,
@@ -289,7 +302,7 @@ async fn exercise(timing: Timing, instance: u32) {
             MessageType::GatewayInternalUnbindServiceReq(req) => {
                 assert_eq!(req.service_id, SERVICE_ID_BATTLE);
                 if req.session_id == 8 && timing != Timing::Result {
-                    assert!(!shared.session_in_battle(8));
+                    assert!(!shared.domain.battle.session_in_battle(8));
                 }
                 unbinds.push(req.session_id);
                 shared.session.handle_control_frame(rpc_response(
@@ -316,7 +329,15 @@ async fn exercise(timing: Timing, instance: u32) {
         unbinds.sort_unstable();
         assert_eq!(unbinds, [7, 8]);
     }
-    assert!(shared.preparing_duels.lock().unwrap().is_empty());
+    assert!(
+        shared
+            .domain
+            .duel
+            .preparing_duels
+            .lock()
+            .unwrap()
+            .is_empty()
+    );
     let outcome = completed.unwrap();
     if i32::try_from(instance).is_err() {
         assert!(outcome.is_err());
@@ -377,27 +398,33 @@ async fn exercise(timing: Timing, instance: u32) {
                 .capture_duel_rejoin_attempt(100, 7, &expected)
                 .is_some()
         );
-        assert!(shared.session_battle_matches(8, 9, instance));
+        assert!(shared.domain.battle.session_battle_matches(8, 9, instance));
     } else {
         assert!(starts.is_empty());
-        assert!(shared.active_battle_for_player(100).is_none());
+        assert!(shared.domain.battle.active_battle_for_player(100).is_none());
         if timing == Timing::ResultThenNewPlayerBattle {
-            assert_eq!(shared.active_battle_for_player(200), Some(active(10, 22)));
+            assert_eq!(
+                shared.domain.battle.active_battle_for_player(200),
+                Some(active(10, 22))
+            );
         } else {
-            assert!(shared.active_battle_for_player(200).is_none());
+            assert!(shared.domain.battle.active_battle_for_player(200).is_none());
         }
-        assert!(!shared.session_in_battle(7) && !shared.session_in_battle(17));
-        assert!(!shared.session_in_battle(18));
+        assert!(
+            !shared.domain.battle.session_in_battle(7)
+                && !shared.domain.battle.session_in_battle(17)
+        );
+        assert!(!shared.domain.battle.session_in_battle(18));
         if matches!(timing, Timing::Replace | Timing::LateBind) {
-            assert!(shared.session_battle_matches(8, 10, 2));
+            assert!(shared.domain.battle.session_battle_matches(8, 10, 2));
             assert!(unbinds.is_empty(), "cleared or replaced route was unbound");
         } else if matches!(
             timing,
             Timing::NewRouteDuringBind | Timing::ResultThenNewRoute
         ) {
-            assert!(shared.session_battle_matches(8, 10, 2));
+            assert!(shared.domain.battle.session_battle_matches(8, 10, 2));
         } else {
-            assert!(!shared.session_in_battle(8));
+            assert!(!shared.domain.battle.session_in_battle(8));
         }
     }
 }

@@ -10,7 +10,9 @@ use sqlx::postgres::PgPoolOptions;
 use tokio::sync::mpsc::{UnboundedReceiver, error::TryRecvError};
 
 use super::{VerifiedLogin, login_error};
-use crate::game_shared::{ActivePlayerBattle, GameShared, PartyMember, PartyPresence, PartySnapshot};
+use crate::domain::battle::ActivePlayerBattle;
+use crate::domain::party::{PartyMember, PartyPresence, PartySnapshot};
+use crate::game_shared::GameShared;
 use crate::player::PlayerSessionDelegate;
 
 const SESSION: u32 = 42;
@@ -100,6 +102,7 @@ fn occupy(
     *delegate.account_id.lock().unwrap() = Some(account_id);
     delegate
         .shared
+        .account
         .account_sessions
         .lock()
         .unwrap()
@@ -107,13 +110,22 @@ fn occupy(
     *delegate.selected_character.lock().unwrap() = Some(selected.clone());
     delegate
         .shared
+        .account
         .set_selected_character_for_session(session_id, selected.clone());
-    delegate.shared.bind_town_session(session_id, town);
     delegate
         .shared
-        .bind_battle_session(session_id, battle.battle_id, battle.battle_instance_id);
+        .domain
+        .town
+        .bind_town_session(session_id, town);
+    delegate.shared.domain.battle.bind_battle_session(
+        session_id,
+        battle.battle_id,
+        battle.battle_instance_id,
+    );
     delegate
         .shared
+        .domain
+        .battle
         .bind_player_battle(account_id, battle.clone());
     delegate
         .shared
@@ -154,24 +166,51 @@ async fn occupied_session() -> Occupied {
 fn assert_occupied(occupied: &Occupied) {
     let delegate = &occupied.delegate;
     assert_eq!(delegate.account_id(), Some(ACCOUNT));
-    assert_eq!(delegate.selected_character(), Some(occupied.character.clone()));
-    assert_eq!(delegate.shared.session_for_player(ACCOUNT), Some(SESSION));
     assert_eq!(
-        delegate.shared.character_for_session(SESSION),
+        delegate.selected_character(),
         Some(occupied.character.clone())
     );
-    assert_eq!(delegate.shared.town_instance_for_session(SESSION), Some(TOWN));
-    assert!(delegate.shared.session_in_battle(SESSION));
     assert_eq!(
-        delegate.shared.active_battle_for_player(ACCOUNT),
+        delegate.shared.account.session_for_player(ACCOUNT),
+        Some(SESSION)
+    );
+    assert_eq!(
+        delegate.shared.account.character_for_session(SESSION),
+        Some(occupied.character.clone())
+    );
+    assert_eq!(
+        delegate
+            .shared
+            .domain
+            .town
+            .town_instance_for_session(SESSION),
+        Some(TOWN)
+    );
+    assert!(delegate.shared.domain.battle.session_in_battle(SESSION));
+    assert_eq!(
+        delegate
+            .shared
+            .domain
+            .battle
+            .active_battle_for_player(ACCOUNT),
         Some(occupied.player_battle.clone())
     );
-    assert_eq!(delegate.shared.party_for_player(ACCOUNT), Some(occupied.party.clone()));
-    assert!(delegate.shared.session_for_player(OTHER_ACCOUNT).is_none());
+    assert_eq!(
+        delegate.shared.domain.party.party_for_player(ACCOUNT),
+        Some(occupied.party.clone())
+    );
+    assert!(
+        delegate
+            .shared
+            .account
+            .session_for_player(OTHER_ACCOUNT)
+            .is_none()
+    );
 }
 
 #[tokio::test]
-async fn verified_same_account_login_keeps_selected_town_party_and_battle_without_gateway_commands() {
+async fn verified_same_account_login_keeps_selected_town_party_and_battle_without_gateway_commands()
+{
     let mut occupied = occupied_session().await;
     let resp = occupied
         .delegate
@@ -211,6 +250,7 @@ async fn verified_stale_session_cannot_reacquire_account_or_kick_new_owner() {
     occupied
         .delegate
         .shared
+        .account
         .account_sessions
         .lock()
         .unwrap()
@@ -218,9 +258,15 @@ async fn verified_stale_session_cannot_reacquire_account_or_kick_new_owner() {
     occupied
         .delegate
         .shared
+        .account
         .set_selected_character_for_session(OTHER_SESSION, owner_character.clone());
-    occupied.delegate.shared.bind_town_session(OTHER_SESSION, OTHER_TOWN);
-    occupied.delegate.shared.bind_battle_session(
+    occupied
+        .delegate
+        .shared
+        .domain
+        .town
+        .bind_town_session(OTHER_SESSION, OTHER_TOWN);
+    occupied.delegate.shared.domain.battle.bind_battle_session(
         OTHER_SESSION,
         owner_battle.battle_id,
         owner_battle.battle_instance_id,
@@ -241,33 +287,75 @@ async fn verified_stale_session_cannot_reacquire_account_or_kick_new_owner() {
         Some(occupied.character.clone())
     );
     assert_eq!(
-        occupied.delegate.shared.session_for_player(ACCOUNT),
+        occupied.delegate.shared.account.session_for_player(ACCOUNT),
         Some(OTHER_SESSION)
     );
     assert_eq!(
-        occupied.delegate.shared.character_for_session(SESSION),
+        occupied
+            .delegate
+            .shared
+            .account
+            .character_for_session(SESSION),
         Some(occupied.character.clone())
     );
     assert_eq!(
-        occupied.delegate.shared.character_for_session(OTHER_SESSION),
+        occupied
+            .delegate
+            .shared
+            .account
+            .character_for_session(OTHER_SESSION),
         Some(owner_character)
     );
     assert_eq!(
-        occupied.delegate.shared.town_instance_for_session(SESSION),
+        occupied
+            .delegate
+            .shared
+            .domain
+            .town
+            .town_instance_for_session(SESSION),
         Some(TOWN)
     );
     assert_eq!(
-        occupied.delegate.shared.town_instance_for_session(OTHER_SESSION),
+        occupied
+            .delegate
+            .shared
+            .domain
+            .town
+            .town_instance_for_session(OTHER_SESSION),
         Some(OTHER_TOWN)
     );
-    assert!(occupied.delegate.shared.session_in_battle(SESSION));
-    assert!(occupied.delegate.shared.session_in_battle(OTHER_SESSION));
+    assert!(
+        occupied
+            .delegate
+            .shared
+            .domain
+            .battle
+            .session_in_battle(SESSION)
+    );
+    assert!(
+        occupied
+            .delegate
+            .shared
+            .domain
+            .battle
+            .session_in_battle(OTHER_SESSION)
+    );
     assert_eq!(
-        occupied.delegate.shared.active_battle_for_player(ACCOUNT),
+        occupied
+            .delegate
+            .shared
+            .domain
+            .battle
+            .active_battle_for_player(ACCOUNT),
         Some(occupied.player_battle.clone())
     );
     assert_eq!(
-        occupied.delegate.shared.party_for_player(ACCOUNT),
+        occupied
+            .delegate
+            .shared
+            .domain
+            .party
+            .party_for_player(ACCOUNT),
         Some(occupied.party.clone())
     );
     assert_no_gateway(&mut occupied.gateway_rx);
@@ -278,6 +366,7 @@ async fn verified_first_login_binds_account_without_gateway_commands() {
     let delegate = new_delegate(SESSION).await;
     delegate
         .shared
+        .account
         .account_sessions
         .lock()
         .unwrap()
@@ -291,15 +380,38 @@ async fn verified_first_login_binds_account_without_gateway_commands() {
     assert_eq!(resp.player_id, ACCOUNT);
     assert_eq!(delegate.account_id(), Some(ACCOUNT));
     assert!(delegate.selected_character().is_none());
-    assert_eq!(delegate.shared.session_for_player(ACCOUNT), Some(SESSION));
     assert_eq!(
-        delegate.shared.session_for_player(OTHER_ACCOUNT),
+        delegate.shared.account.session_for_player(ACCOUNT),
+        Some(SESSION)
+    );
+    assert_eq!(
+        delegate.shared.account.session_for_player(OTHER_ACCOUNT),
         Some(OTHER_SESSION)
     );
-    assert!(delegate.shared.character_for_session(SESSION).is_none());
-    assert!(delegate.shared.town_instance_for_session(SESSION).is_none());
-    assert!(!delegate.shared.session_in_battle(SESSION));
-    assert!(delegate.shared.party_for_player(ACCOUNT).is_none());
+    assert!(
+        delegate
+            .shared
+            .account
+            .character_for_session(SESSION)
+            .is_none()
+    );
+    assert!(
+        delegate
+            .shared
+            .domain
+            .town
+            .town_instance_for_session(SESSION)
+            .is_none()
+    );
+    assert!(!delegate.shared.domain.battle.session_in_battle(SESSION));
+    assert!(
+        delegate
+            .shared
+            .domain
+            .party
+            .party_for_player(ACCOUNT)
+            .is_none()
+    );
     assert_no_gateway(&mut gateway_rx);
 }
 
@@ -308,14 +420,20 @@ async fn verified_first_login_of_elsewhere_bound_account_uses_bind_account() {
     let delegate = new_delegate(SESSION).await;
     delegate
         .shared
+        .account
         .account_sessions
         .lock()
         .unwrap()
         .insert(ACCOUNT, OTHER_SESSION);
     delegate
         .shared
+        .account
         .set_selected_character_for_session(OTHER_SESSION, character(22));
-    delegate.shared.bind_town_session(OTHER_SESSION, OTHER_TOWN);
+    delegate
+        .shared
+        .domain
+        .town
+        .bind_town_session(OTHER_SESSION, OTHER_TOWN);
     let mut gateway_rx = attach_gateway(&delegate);
 
     let resp = delegate
@@ -323,7 +441,10 @@ async fn verified_first_login_of_elsewhere_bound_account_uses_bind_account() {
         .await;
     assert_eq!(resp.code, 0);
     assert_eq!(delegate.account_id(), Some(ACCOUNT));
-    assert_eq!(delegate.shared.session_for_player(ACCOUNT), Some(SESSION));
+    assert_eq!(
+        delegate.shared.account.session_for_player(ACCOUNT),
+        Some(SESSION)
+    );
     assert!(
         gateway_rx.try_recv().is_ok(),
         "first bind of an account owned elsewhere still uses bind_account"
@@ -374,6 +495,12 @@ async fn verified_revoked_unbound_login_is_rejected() {
         login_error(401, "session is no longer the live account session")
     );
     assert!(delegate.account_id().is_none());
-    assert!(delegate.shared.session_for_player(ACCOUNT).is_none());
+    assert!(
+        delegate
+            .shared
+            .account
+            .session_for_player(ACCOUNT)
+            .is_none()
+    );
     assert_no_gateway(&mut gateway_rx);
 }

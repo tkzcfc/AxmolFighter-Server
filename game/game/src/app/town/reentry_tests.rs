@@ -87,41 +87,65 @@ async fn assert_failed_entry(task: JoinHandle<EnterSceneResp>, code: i32) {
 #[tokio::test]
 async fn grouped_reentry_bind_failure_allows_next_enter_on_the_same_session() {
     let (delegate, mut requests) = grouped_session().await;
-    let party = delegate.shared.party_for_player(100).unwrap();
-    delegate.shared.bind_town_session(43, 7);
+    let party = delegate.shared.domain.party.party_for_player(100).unwrap();
+    delegate.shared.domain.town.bind_town_session(43, 7);
     let (task, bind) = enter_until_bind(&delegate, &mut requests, 11, 7, 1001).await;
     reply_bind(&delegate, bind, 403);
     let leave = pending_rollback(&mut requests).await;
     assert!(!task.is_finished());
-    assert_eq!(delegate.shared.town_instance_for_session(42), Some(7));
+    assert_eq!(
+        delegate.shared.domain.town.town_instance_for_session(42),
+        Some(7)
+    );
     reply_from_town(
         &delegate.shared.session,
         leave,
         TownLeaveSceneResp::default().into(),
     );
     assert_failed_entry(task, 403).await;
-    assert_eq!(delegate.shared.town_instance_for_session(42), None);
-    assert_eq!(delegate.shared.town_instance_for_session(43), Some(7));
-    assert_eq!(delegate.shared.party_for_player(100), Some(party.clone()));
+    assert_eq!(
+        delegate.shared.domain.town.town_instance_for_session(42),
+        None
+    );
+    assert_eq!(
+        delegate.shared.domain.town.town_instance_for_session(43),
+        Some(7)
+    );
+    assert_eq!(
+        delegate.shared.domain.party.party_for_player(100),
+        Some(party.clone())
+    );
     assert_no_more_requests(&mut requests);
 
     // Town 已删除在场并保留编号 11。重试应直接进城，不再向旧实例索取原在场。
     let (retry, bind) = enter_until_bind(&delegate, &mut requests, 12, -1, 1001).await;
-    assert_eq!(delegate.shared.town_instance_for_session(42), None);
+    assert_eq!(
+        delegate.shared.domain.town.town_instance_for_session(42),
+        None
+    );
     reply_bind(&delegate, bind, 0);
     let response = retry.await.unwrap();
     assert_eq!((response.code, response.enter_id), (0, 12));
     assert_eq!(response.scene, Some(scene(1001)));
-    assert_eq!(response.players, presence(Some(scene(1001)), 12, 12).players);
-    assert_eq!(delegate.shared.town_instance_for_session(42), Some(7));
-    assert_eq!(delegate.shared.party_for_player(100), Some(party));
+    assert_eq!(
+        response.players,
+        presence(Some(scene(1001)), 12, 12).players
+    );
+    assert_eq!(
+        delegate.shared.domain.town.town_instance_for_session(42),
+        Some(7)
+    );
+    assert_eq!(
+        delegate.shared.domain.party.party_for_player(100),
+        Some(party)
+    );
     assert_no_more_requests(&mut requests);
 }
 
 #[tokio::test]
 async fn grouped_reentry_still_requires_presence_for_an_existing_binding() {
     let (delegate, mut requests) = grouped_session().await;
-    let party = delegate.shared.party_for_player(100).unwrap();
+    let party = delegate.shared.domain.party.party_for_player(100).unwrap();
     let running = delegate.clone();
     let task = tokio::spawn(async move { running.handle_enter_scene(enter_request(11)).await });
     let (query, message) = next_request_to_town_instance(&mut requests, 7).await;
@@ -135,8 +159,14 @@ async fn grouped_reentry_still_requires_presence_for_an_existing_binding() {
         presence(None, 10, 0).into(),
     );
     assert_failed_entry(task, 409).await;
-    assert_eq!(delegate.shared.town_instance_for_session(42), Some(7));
-    assert_eq!(delegate.shared.party_for_player(100), Some(party));
+    assert_eq!(
+        delegate.shared.domain.town.town_instance_for_session(42),
+        Some(7)
+    );
+    assert_eq!(
+        delegate.shared.domain.party.party_for_player(100),
+        Some(party)
+    );
     assert_no_more_requests(&mut requests);
 }
 
@@ -148,7 +178,7 @@ async fn grouped_reentry_lost_rollback_reply_requires_confirmed_absence() {
         (presence(None, 11, 11), Some(7)),
     ] {
         let (delegate, mut requests) = grouped_session().await;
-        let party = delegate.shared.party_for_player(100).unwrap();
+        let party = delegate.shared.domain.party.party_for_player(100).unwrap();
         let (task, bind) = enter_until_bind(&delegate, &mut requests, 11, 7, 1001).await;
         delegate.shared.session.handle_control_frame(reply_frame(
             bind,
@@ -172,10 +202,13 @@ async fn grouped_reentry_lost_rollback_reply_requires_confirmed_absence() {
         reply_from_town(&delegate.shared.session, query.serial, snapshot.into());
         assert_failed_entry(task, -1).await;
         assert_eq!(
-            delegate.shared.town_instance_for_session(42),
+            delegate.shared.domain.town.town_instance_for_session(42),
             expected_binding
         );
-        assert_eq!(delegate.shared.party_for_player(100), Some(party));
+        assert_eq!(
+            delegate.shared.domain.party.party_for_player(100),
+            Some(party)
+        );
         assert_no_more_requests(&mut requests);
         assert_no_more_requests(&mut reconciled);
     }
@@ -185,13 +218,19 @@ async fn grouped_reentry_lost_rollback_reply_requires_confirmed_absence() {
 async fn grouped_reentry_late_bind_cannot_overwrite_or_roll_back_a_new_instance() {
     for code in [0, 403] {
         let (delegate, mut requests) = grouped_session().await;
-        let party = delegate.shared.party_for_player(100).unwrap();
+        let party = delegate.shared.domain.party.party_for_player(100).unwrap();
         let (task, bind) = enter_until_bind(&delegate, &mut requests, 11, 7, 1001).await;
-        delegate.shared.bind_town_session(42, 8);
+        delegate.shared.domain.town.bind_town_session(42, 8);
         reply_bind(&delegate, bind, code);
         assert_failed_entry(task, 409).await;
-        assert_eq!(delegate.shared.town_instance_for_session(42), Some(8));
-        assert_eq!(delegate.shared.party_for_player(100), Some(party));
+        assert_eq!(
+            delegate.shared.domain.town.town_instance_for_session(42),
+            Some(8)
+        );
+        assert_eq!(
+            delegate.shared.domain.party.party_for_player(100),
+            Some(party)
+        );
         assert_no_more_requests(&mut requests);
     }
 }
@@ -200,19 +239,25 @@ async fn grouped_reentry_late_bind_cannot_overwrite_or_roll_back_a_new_instance(
 async fn grouped_reentry_late_rollback_cannot_clear_a_new_binding() {
     for instance in [7, 8] {
         let (delegate, mut requests) = grouped_session().await;
-        let party = delegate.shared.party_for_player(100).unwrap();
+        let party = delegate.shared.domain.party.party_for_player(100).unwrap();
         let (task, bind) = enter_until_bind(&delegate, &mut requests, 11, 7, 1001).await;
         reply_bind(&delegate, bind, 403);
         let leave = pending_rollback(&mut requests).await;
-        delegate.shared.bind_town_session(42, instance);
+        delegate.shared.domain.town.bind_town_session(42, instance);
         reply_from_town(
             &delegate.shared.session,
             leave,
             TownLeaveSceneResp::default().into(),
         );
         assert_failed_entry(task, 403).await;
-        assert_eq!(delegate.shared.town_instance_for_session(42), Some(instance));
-        assert_eq!(delegate.shared.party_for_player(100), Some(party));
+        assert_eq!(
+            delegate.shared.domain.town.town_instance_for_session(42),
+            Some(instance)
+        );
+        assert_eq!(
+            delegate.shared.domain.party.party_for_player(100),
+            Some(party)
+        );
         assert_no_more_requests(&mut requests);
     }
 }
@@ -221,7 +266,7 @@ async fn grouped_reentry_late_rollback_cannot_clear_a_new_binding() {
 async fn grouped_reentry_changed_scene_stays_ungrouped_after_gateway_error() {
     let (delegate, mut requests) = grouped_session().await;
     let (task, bind) = enter_until_bind(&delegate, &mut requests, 11, 7, 2002).await;
-    assert_eq!(delegate.shared.party_for_player(100), None);
+    assert_eq!(delegate.shared.domain.party.party_for_player(100), None);
     delegate.shared.session.handle_control_frame(reply_frame(
         bind,
         MessageType::GatewayClientGatewayErrorResp(GatewayErrorResp::default()),
@@ -233,7 +278,10 @@ async fn grouped_reentry_changed_scene_stays_ungrouped_after_gateway_error() {
         TownLeaveSceneResp::default().into(),
     );
     assert_failed_entry(task, -1).await;
-    assert_eq!(delegate.shared.town_instance_for_session(42), None);
-    assert_eq!(delegate.shared.party_for_player(100), None);
+    assert_eq!(
+        delegate.shared.domain.town.town_instance_for_session(42),
+        None
+    );
+    assert_eq!(delegate.shared.domain.party.party_for_player(100), None);
     assert_no_more_requests(&mut requests);
 }

@@ -12,10 +12,11 @@ use protocol::types::CharacterInfo;
 use sqlx::postgres::PgPoolOptions;
 
 use super::PlayerSessionDelegate;
-use crate::game_shared::{
-    ActivePlayerBattle, GameShared, PartyDungeonMemberReturn, PartyDungeonRecord, PartyMember,
-    PartyPresence, PartySnapshot,
+use crate::domain::battle::ActivePlayerBattle;
+use crate::domain::party::{
+    PartyDungeonMemberReturn, PartyDungeonRecord, PartyMember, PartyPresence, PartySnapshot,
 };
+use crate::game_shared::GameShared;
 
 const SESSION: u32 = 42;
 const OTHER_SESSION: u32 = 99;
@@ -52,10 +53,16 @@ fn character(character_id: i64) -> CharacterInfo {
     }
 }
 
-fn occupy(delegate: &PlayerSessionDelegate, account_id: i64, session_id: u32, selected: &CharacterInfo) {
+fn occupy(
+    delegate: &PlayerSessionDelegate,
+    account_id: i64,
+    session_id: u32,
+    selected: &CharacterInfo,
+) {
     *delegate.account_id.lock().unwrap() = Some(account_id);
     delegate
         .shared
+        .account
         .account_sessions
         .lock()
         .unwrap()
@@ -63,6 +70,7 @@ fn occupy(delegate: &PlayerSessionDelegate, account_id: i64, session_id: u32, se
     *delegate.selected_character.lock().unwrap() = Some(selected.clone());
     delegate
         .shared
+        .account
         .set_selected_character_for_session(session_id, selected.clone());
 }
 
@@ -84,7 +92,10 @@ fn captain_party(shared: &Arc<GameShared>) -> (Arc<PlayerSessionDelegate>, Party
         town_instance_id: 3,
     };
     for &(_, sid) in &presence.participants {
-        shared.bind_town_session(sid, presence.town_instance_id);
+        shared
+            .domain
+            .town
+            .bind_town_session(sid, presence.town_instance_id);
     }
     let member = |delegate: &PlayerSessionDelegate| {
         let selected = delegate.selected_character().unwrap();
@@ -127,10 +138,19 @@ fn assert_captain_handoff(shared: &GameShared, initial: &PartySnapshot) {
     expected.members[0].online = false;
     expected.leader_player_id = OTHER_ACCOUNT;
     expected.revision += 1;
-    assert_eq!(shared.party_for_player(ACCOUNT), Some(expected));
-    assert_eq!(shared.session_for_player(ACCOUNT), None);
-    assert_eq!(shared.session_for_player(OTHER_ACCOUNT), Some(OTHER_SESSION));
-    assert_eq!(shared.session_in_town(OTHER_SESSION), !initial.in_dungeon);
+    assert_eq!(
+        shared.domain.party.party_for_player(ACCOUNT),
+        Some(expected)
+    );
+    assert_eq!(shared.account.session_for_player(ACCOUNT), None);
+    assert_eq!(
+        shared.account.session_for_player(OTHER_ACCOUNT),
+        Some(OTHER_SESSION)
+    );
+    assert_eq!(
+        shared.domain.town.session_in_town(OTHER_SESSION),
+        !initial.in_dungeon
+    );
 }
 
 fn handled_requests() -> Vec<MessageType> {
@@ -227,21 +247,25 @@ async fn queued_all_handled_non_login_register_requests_cannot_dispatch_while_pe
     let shared = closed_pool_shared().await;
     let delegate = Arc::new(player(SESSION, shared.clone()));
     occupy(&delegate, ACCOUNT, SESSION, &character(11));
-    let permit = shared.account_gate.acquire(ACCOUNT).await;
+    let permit = shared.account.account_gate.acquire(ACCOUNT).await;
     let mut joins = Vec::new();
     for req in requests.clone() {
         let d = delegate.clone();
         joins.push(tokio::spawn(async move { d.on_client_request(req).await }));
     }
-    shared.account_gate.wait_until_waiting(ACCOUNT, 27).await;
+    shared
+        .account
+        .account_gate
+        .wait_until_waiting(ACCOUNT, 27)
+        .await;
     assert_eq!(delegate.handler_entries(), 0);
     for join in joins {
         abort_join(join).await;
     }
-    assert_eq!(shared.account_gate.waiting_count(ACCOUNT), 0);
+    assert_eq!(shared.account.account_gate.waiting_count(ACCOUNT), 0);
     assert_eq!(delegate.handler_entries(), 0);
     drop(permit);
-    assert!(!shared.account_gate.has_slot(ACCOUNT));
+    assert!(!shared.account.account_gate.has_slot(ACCOUNT));
 
     // Each branch uses its own fixture so a later request cannot inherit a
     // mutated captured character. Requests are aborted at the gate so town/SQL
@@ -251,19 +275,16 @@ async fn queued_all_handled_non_login_register_requests_cannot_dispatch_while_pe
         let acc = ACCOUNT + 1 + i as i64;
         let d = Arc::new(player(sid, shared.clone()));
         occupy(&d, acc, sid, &character(11));
-        let permit = shared.account_gate.acquire(acc).await;
+        let permit = shared.account.account_gate.acquire(acc).await;
         let queued = d.clone();
         let join = tokio::spawn(async move { queued.on_client_request(req).await });
-        shared.account_gate.wait_until_waiting(acc, 1).await;
+        shared.account.account_gate.wait_until_waiting(acc, 1).await;
         assert_eq!(d.handler_entries(), 0);
-        assert_eq!(
-            d.selected_character().map(|c| c.character_id),
-            Some(11)
-        );
+        assert_eq!(d.selected_character().map(|c| c.character_id), Some(11));
         abort_join(join).await;
-        assert_eq!(shared.account_gate.waiting_count(acc), 0);
+        assert_eq!(shared.account.account_gate.waiting_count(acc), 0);
         drop(permit);
-        assert!(!shared.account_gate.has_slot(acc));
+        assert!(!shared.account.account_gate.has_slot(acc));
     }
 }
 
@@ -274,14 +295,19 @@ async fn queued_nine_writes_list_select_return_replaced_401_without_sql_on_close
     let shared = closed_pool_shared().await;
     let delegate = Arc::new(player(SESSION, shared.clone()));
     occupy(&delegate, ACCOUNT, SESSION, &character(11));
-    let permit = shared.account_gate.acquire(ACCOUNT).await;
+    let permit = shared.account.account_gate.acquire(ACCOUNT).await;
     let mut joins = Vec::new();
     for req in requests {
         let d = delegate.clone();
         joins.push(tokio::spawn(async move { d.on_client_request(req).await }));
     }
-    shared.account_gate.wait_until_waiting(ACCOUNT, 9).await;
     shared
+        .account
+        .account_gate
+        .wait_until_waiting(ACCOUNT, 9)
+        .await;
+    shared
+        .account
         .account_sessions
         .lock()
         .unwrap()
@@ -289,7 +315,11 @@ async fn queued_nine_writes_list_select_return_replaced_401_without_sql_on_close
     drop(permit);
     for join in joins {
         let resp = join.await.unwrap().unwrap();
-        assert_eq!(resp_code(&resp), 401, "replaced queued write must not hit PoolClosed");
+        assert_eq!(
+            resp_code(&resp),
+            401,
+            "replaced queued write must not hit PoolClosed"
+        );
     }
     assert_eq!(delegate.handler_entries(), 0);
 }
@@ -318,7 +348,7 @@ async fn accepted_write_then_replacement_then_read_preserve_storage_order() {
     // defect assertion, not wait_until_waiting's diagnostic timeout.
     tokio::select! {
         biased;
-        _ = shared.account_gate.wait_until_n_waiting(ACCOUNT, 1) => {}
+        _ = shared.account.account_gate.wait_until_n_waiting(ACCOUNT, 1) => {}
         login_resp = &mut login => {
             panic!(
                 "replacement login bound before accepted write finished: code={}",
@@ -327,7 +357,7 @@ async fn accepted_write_then_replacement_then_read_preserve_storage_order() {
         }
     }
     assert!(
-        shared.account_gate.waiting_count(ACCOUNT) >= 1,
+        shared.account.account_gate.waiting_count(ACCOUNT) >= 1,
         "replacement must still be waiting the gate when the accepted write resumes"
     );
     seam.go.send(()).unwrap();
@@ -336,7 +366,10 @@ async fn accepted_write_then_replacement_then_read_preserve_storage_order() {
     assert_eq!(resp_code(&write_resp), -1);
     let login_resp = login.await.unwrap();
     assert_eq!(login_resp.code, 0);
-    assert_eq!(shared.session_for_player(ACCOUNT), Some(OTHER_SESSION));
+    assert_eq!(
+        shared.account.session_for_player(ACCOUNT),
+        Some(OTHER_SESSION)
+    );
     let reader = player(OTHER_SESSION, shared.clone());
     *reader.account_id.lock().unwrap() = Some(ACCOUNT);
     let list = reader
@@ -363,7 +396,7 @@ async fn accepted_disconnect_completes_storage_and_purges_original_cache() {
     original.revoke_identity();
     original.on_stop().await;
     assert_eq!(
-        shared.session_for_player(ACCOUNT),
+        shared.account.session_for_player(ACCOUNT),
         Some(SESSION),
         "on_stop must not wait the gate or steal the accepted mapping"
     );
@@ -374,7 +407,7 @@ async fn accepted_disconnect_completes_storage_and_purges_original_cache() {
     assert_captain_handoff(&shared, &initial);
     shared.on_session_offline(SESSION);
     assert_captain_handoff(&shared, &initial);
-    assert!(shared.character_for_session(SESSION).is_none());
+    assert!(shared.account.character_for_session(SESSION).is_none());
     assert!(original.selected_character().is_none());
 }
 
@@ -383,14 +416,18 @@ async fn revoked_captain_dispatch_and_offline_callback_hand_off_once_in_either_o
     for callback_first in [false, true] {
         let shared = closed_pool_shared().await;
         let (captain, initial) = captain_party(&shared);
-        let permit = shared.account_gate.acquire(ACCOUNT).await;
+        let permit = shared.account.account_gate.acquire(ACCOUNT).await;
         let queued = captain.clone();
         let request = tokio::spawn(async move {
             queued
                 .on_client_request(MessageType::GameFashionWearReq(FashionWearReq::default()))
                 .await
         });
-        shared.account_gate.wait_until_waiting(ACCOUNT, 1).await;
+        shared
+            .account
+            .account_gate
+            .wait_until_waiting(ACCOUNT, 1)
+            .await;
         captain.revoke_identity();
         if callback_first {
             shared.on_session_offline(SESSION);
@@ -400,8 +437,8 @@ async fn revoked_captain_dispatch_and_offline_callback_hand_off_once_in_either_o
         assert_eq!(resp_code(&request.await.unwrap().unwrap()), 401);
         assert_eq!(captain.handler_entries(), 0);
         assert_captain_handoff(&shared, &initial);
-        assert!(!shared.session_in_town(SESSION));
-        assert!(shared.character_for_session(SESSION).is_none());
+        assert!(!shared.domain.town.session_in_town(SESSION));
+        assert!(shared.account.character_for_session(SESSION).is_none());
         assert!(captain.selected_character().is_none());
         if !callback_first {
             shared.on_session_offline(SESSION);
@@ -420,10 +457,10 @@ async fn captain_stop_before_offline_retains_slot_and_late_callback_spares_retur
         .unwrap();
     let mut members = Vec::new();
     for member in &initial.members {
-        let sid = shared.session_for_player(member.player_id).unwrap();
-        shared.clear_town_session(sid);
-        shared.bind_battle_session(sid, 71, 4);
-        shared.bind_player_battle(
+        let sid = shared.account.session_for_player(member.player_id).unwrap();
+        shared.domain.town.clear_town_session(sid);
+        shared.domain.battle.bind_battle_session(sid, 71, 4);
+        shared.domain.battle.bind_player_battle(
             member.player_id,
             ActivePlayerBattle {
                 battle_id: 71,
@@ -444,6 +481,8 @@ async fn captain_stop_before_offline_retains_slot_and_late_callback_spares_retur
         });
     }
     shared
+        .domain
+        .party
         .register_party_dungeon(PartyDungeonRecord {
             party_id: initial.party_id,
             battle_id: 71,
@@ -457,19 +496,40 @@ async fn captain_stop_before_offline_retains_slot_and_late_callback_spares_retur
     captain.revoke_identity();
     captain.on_stop().await;
     assert_captain_handoff(&shared, &initial);
-    assert!(!shared.session_in_battle(SESSION));
-    assert!(shared.active_battle_for_player(ACCOUNT).is_none());
-    assert!(shared.session_battle_matches(OTHER_SESSION, 71, 4));
+    assert!(!shared.domain.battle.session_in_battle(SESSION));
+    assert!(
+        shared
+            .domain
+            .battle
+            .active_battle_for_player(ACCOUNT)
+            .is_none()
+    );
+    assert!(
+        shared
+            .domain
+            .battle
+            .session_battle_matches(OTHER_SESSION, 71, 4)
+    );
     assert_eq!(
-        shared.active_battle_for_player(OTHER_ACCOUNT).unwrap().battle_id,
+        shared
+            .domain
+            .battle
+            .active_battle_for_player(OTHER_ACCOUNT)
+            .unwrap()
+            .battle_id,
         71
     );
-    assert_eq!(shared.party_dungeon(71).unwrap().members.len(), 2);
-    assert!(shared.character_for_session(SESSION).is_none());
+    assert_eq!(
+        shared.domain.party.party_dungeon(71).unwrap().members.len(),
+        2
+    );
+    assert!(shared.account.character_for_session(SESSION).is_none());
 
     shared.bind_account(REPLACEMENT_SESSION, ACCOUNT).await;
-    shared.set_selected_character_for_session(REPLACEMENT_SESSION, character(11));
-    shared.bind_town_session(REPLACEMENT_SESSION, 3);
+    shared
+        .account
+        .set_selected_character_for_session(REPLACEMENT_SESSION, character(11));
+    shared.domain.town.bind_town_session(REPLACEMENT_SESSION, 3);
     let returned = shared
         .confirm_party_member_session(ACCOUNT, REPLACEMENT_SESSION, 11)
         .unwrap()
@@ -478,11 +538,17 @@ async fn captain_stop_before_offline_retains_slot_and_late_callback_spares_retur
     assert_eq!(returned.leader_player_id, OTHER_ACCOUNT);
     shared.on_session_offline(SESSION);
     captain.on_stop().await;
-    assert_eq!(shared.session_for_player(ACCOUNT), Some(REPLACEMENT_SESSION));
-    assert_eq!(shared.party_for_player(ACCOUNT), Some(returned));
-    assert!(shared.session_in_town(REPLACEMENT_SESSION));
     assert_eq!(
-        shared.character_for_session(REPLACEMENT_SESSION),
+        shared.account.session_for_player(ACCOUNT),
+        Some(REPLACEMENT_SESSION)
+    );
+    assert_eq!(
+        shared.domain.party.party_for_player(ACCOUNT),
+        Some(returned)
+    );
+    assert!(shared.domain.town.session_in_town(REPLACEMENT_SESSION));
+    assert_eq!(
+        shared.account.character_for_session(REPLACEMENT_SESSION),
         Some(character(11))
     );
 }
@@ -496,15 +562,21 @@ async fn direct_replacement_keeps_online_captain_despite_late_old_session_cleanu
         .complete_authenticated_login(verified(ACCOUNT), MAX_CHARACTERS)
         .await;
     assert_eq!(login.code, 0);
-    assert_eq!(shared.party_for_player(ACCOUNT).as_ref(), Some(&initial));
-    assert!(!shared.session_in_town(SESSION));
-    assert!(shared.character_for_session(SESSION).is_none());
+    assert_eq!(
+        shared.domain.party.party_for_player(ACCOUNT).as_ref(),
+        Some(&initial)
+    );
+    assert!(!shared.domain.town.session_in_town(SESSION));
+    assert!(shared.account.character_for_session(SESSION).is_none());
 
     captain.revoke_identity();
     shared.on_session_offline(SESSION);
     captain.on_stop().await;
-    assert_eq!(shared.session_for_player(ACCOUNT), Some(REPLACEMENT_SESSION));
-    assert_eq!(shared.party_for_player(ACCOUNT), Some(initial));
+    assert_eq!(
+        shared.account.session_for_player(ACCOUNT),
+        Some(REPLACEMENT_SESSION)
+    );
+    assert_eq!(shared.domain.party.party_for_player(ACCOUNT), Some(initial));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -512,17 +584,22 @@ async fn captured_account_and_character_are_not_switched_during_wait() {
     let shared = closed_pool_shared().await;
     let delegate = Arc::new(player(SESSION, shared.clone()));
     occupy(&delegate, ACCOUNT, SESSION, &character(11));
-    let permit = shared.account_gate.acquire(ACCOUNT).await;
+    let permit = shared.account.account_gate.acquire(ACCOUNT).await;
     let queued = delegate.clone();
     let join = tokio::spawn(async move {
         queued
             .on_client_request(MessageType::GameFashionWearReq(FashionWearReq::default()))
             .await
     });
-    shared.account_gate.wait_until_waiting(ACCOUNT, 1).await;
+    shared
+        .account
+        .account_gate
+        .wait_until_waiting(ACCOUNT, 1)
+        .await;
     *delegate.selected_character.lock().unwrap() = Some(character(22));
     delegate
         .shared
+        .account
         .set_selected_character_for_session(SESSION, character(22));
     drop(permit);
     let resp = join.await.unwrap().unwrap();
@@ -541,7 +618,7 @@ async fn blocked_account_waits_while_other_account_progresses_and_error_releases
     occupy(&blocked, ACCOUNT, SESSION, &character(11));
     let other = Arc::new(player(OTHER_SESSION, shared.clone()));
     occupy(&other, OTHER_ACCOUNT, OTHER_SESSION, &character(22));
-    let permit = shared.account_gate.acquire(ACCOUNT).await;
+    let permit = shared.account.account_gate.acquire(ACCOUNT).await;
     let waiting = blocked.clone();
     let blocked_join = tokio::spawn(async move {
         waiting
@@ -550,7 +627,11 @@ async fn blocked_account_waits_while_other_account_progresses_and_error_releases
             ))
             .await
     });
-    shared.account_gate.wait_until_waiting(ACCOUNT, 1).await;
+    shared
+        .account
+        .account_gate
+        .wait_until_waiting(ACCOUNT, 1)
+        .await;
     let other_resp = other
         .on_client_request(MessageType::GameFetchCharacterListReq(
             FetchCharacterListReq::default(),
@@ -560,6 +641,7 @@ async fn blocked_account_waits_while_other_account_progresses_and_error_releases
     assert_eq!(resp_code(&other_resp), -1);
     assert_eq!(blocked.handler_entries(), 0);
     shared
+        .account
         .account_sessions
         .lock()
         .unwrap()
@@ -567,9 +649,9 @@ async fn blocked_account_waits_while_other_account_progresses_and_error_releases
     drop(permit);
     let blocked_resp = blocked_join.await.unwrap().unwrap();
     assert_eq!(resp_code(&blocked_resp), 401);
-    assert_eq!(shared.account_gate.waiting_count(ACCOUNT), 0);
-    assert!(!shared.account_gate.has_slot(ACCOUNT));
-    let released = shared.account_gate.acquire(ACCOUNT).await;
+    assert_eq!(shared.account.account_gate.waiting_count(ACCOUNT), 0);
+    assert!(!shared.account.account_gate.has_slot(ACCOUNT));
+    let released = shared.account.account_gate.acquire(ACCOUNT).await;
     drop(released);
-    assert!(!shared.account_gate.has_slot(ACCOUNT));
+    assert!(!shared.account.account_gate.has_slot(ACCOUNT));
 }

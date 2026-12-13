@@ -6,7 +6,9 @@ use protocol::types::FashionInfo;
 use tracing::warn;
 
 use super::PlayerSessionDelegate;
-use crate::tables::ProfessionId;
+use crate::repository::progress;
+use crate::repository::skills::{self, SkillSlotsReplaceError};
+use crate::tables::{CharacterClassId, ProfessionId};
 
 mod validation;
 
@@ -15,7 +17,7 @@ impl PlayerSessionDelegate {
         // 本地仍有账号与选角时，共享映射里已被替换的会话不能继续写库。
         if self
             .account_id()
-            .filter(|&id| self.shared.session_for_player(id) == Some(self.session_id))
+            .filter(|&id| self.shared.account.session_for_player(id) == Some(self.session_id))
             .is_none()
         {
             return Err((401, "please log in first".to_string()));
@@ -37,63 +39,14 @@ impl PlayerSessionDelegate {
             return FashionWearResp { code, message };
         }
 
-        // 整表替换：删除与插入在同一事务里，失败时保留原有装扮而不是清空。
-        let mut tx = match self.shared.pool.begin().await {
-            Ok(tx) => tx,
-            Err(e) => {
-                warn!("fashion wear begin failed: {}", e);
-                return FashionWearResp {
-                    code: -1,
-                    message: "internal server error".to_string(),
-                };
-            }
+        let Ok(confirmed_fashions) =
+            progress::replace_fashions(&self.shared.pool, character_id, &req.fashions).await
+        else {
+            return FashionWearResp {
+                code: -1,
+                message: "internal server error".to_string(),
+            };
         };
-
-        if let Err(e) = sqlx::query("DELETE FROM character_fashions WHERE character_id = $1")
-            .bind(character_id)
-            .execute(&mut *tx)
-            .await
-        {
-            warn!("fashion wear delete failed: {}", e);
-            return FashionWearResp {
-                code: -1,
-                message: "internal server error".to_string(),
-            };
-        }
-
-        let mut confirmed_fashions = Vec::with_capacity(req.fashions.len());
-        for f in &req.fashions {
-            let id = match sqlx::query_scalar::<_, i64>(
-                "INSERT INTO character_fashions (character_id, config_id, position, worn) \
-                 VALUES ($1, $2, $3, $4) RETURNING id",
-            )
-            .bind(character_id)
-            .bind(f.config_id)
-            .bind(f.position)
-            .bind(f.worn)
-            .fetch_one(&mut *tx)
-            .await
-            {
-                Ok(id) => id,
-                Err(e) => {
-                    warn!("fashion wear insert failed: {}", e);
-                    return FashionWearResp {
-                        code: -1,
-                        message: "internal server error".to_string(),
-                    };
-                }
-            };
-            // 整表替换会生成新的实例标识，确认缓存必须使用已持久化的标识。
-            confirmed_fashions.push(FashionInfo { id, ..f.clone() });
-        }
-
-        if let Err(e) = tx.commit().await {
-            warn!("fashion wear commit failed: {}", e);
-            return FashionWearResp {
-                code: -1,
-                message: "internal server error".to_string(),
-            };
-        }
 
         self.refresh_selected_character_fashions(character_id, &confirmed_fashions)
             .await;
@@ -111,7 +64,7 @@ impl PlayerSessionDelegate {
     ) {
         if self
             .account_id()
-            .filter(|&id| self.shared.session_for_player(id) == Some(self.session_id))
+            .filter(|&id| self.shared.account.session_for_player(id) == Some(self.session_id))
             .is_none()
         {
             return;
@@ -124,6 +77,7 @@ impl PlayerSessionDelegate {
         }
         if let Some(c) = guard.clone() {
             self.shared
+                .account
                 .set_selected_character_for_session(self.session_id, c);
         }
     }
@@ -140,7 +94,6 @@ impl PlayerSessionDelegate {
         {
             return ArmamentSyncResp { code, message };
         }
-        // require_selected_character_id 已确认当前会话账号仍在线。
         let account_id = self.account_id().unwrap();
 
         let mut tx = match self.shared.pool.begin().await {
@@ -155,14 +108,7 @@ impl PlayerSessionDelegate {
         };
 
         // 角色行是存档锁点，与槽位保存同一所有权行锁与顺序；槽位引用必须在 DELETE 前读权威表。
-        let owned = match sqlx::query_scalar::<_, i64>(
-            "SELECT id FROM characters WHERE id = $1 AND player_id = $2 FOR UPDATE",
-        )
-        .bind(character_id)
-        .bind(account_id)
-        .fetch_optional(&mut *tx)
-        .await
-        {
+        let owned = match progress::lock_armament_owner(&mut tx, character_id, account_id).await {
             Ok(owned) => owned,
             Err(e) => {
                 warn!("armament sync lock failed: {}", e);
@@ -179,13 +125,7 @@ impl PlayerSessionDelegate {
             };
         }
 
-        let referenced = match sqlx::query_scalar::<_, i32>(
-            "SELECT armament_id FROM character_artifact_slots WHERE character_id = $1",
-        )
-        .bind(character_id)
-        .fetch_all(&mut *tx)
-        .await
-        {
+        let referenced = match progress::armament_references(&mut tx, character_id).await {
             Ok(ids) => ids,
             Err(e) => {
                 warn!("armament sync slot refs failed: {}", e);
@@ -201,51 +141,10 @@ impl PlayerSessionDelegate {
             return ArmamentSyncResp { code, message };
         }
 
-        if let Err(e) = sqlx::query("DELETE FROM character_armaments WHERE character_id = $1")
-            .bind(character_id)
-            .execute(&mut *tx)
+        if progress::replace_armaments(&mut tx, character_id, &req.armaments, req.appearance_id)
             .await
+            .is_err()
         {
-            warn!("armament sync delete failed: {}", e);
-            return ArmamentSyncResp {
-                code: -1,
-                message: "internal server error".to_string(),
-            };
-        }
-
-        for a in &req.armaments {
-            if let Err(e) = sqlx::query(
-                "INSERT INTO character_armaments \
-                 (character_id, config_id, level, star, grade, skin_id, skill_id) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7)",
-            )
-            .bind(character_id)
-            .bind(a.config_id)
-            .bind(a.level)
-            .bind(a.star)
-            .bind(a.grade)
-            .bind(a.skin_id)
-            .bind(a.skill_id)
-            .execute(&mut *tx)
-            .await
-            {
-                warn!("armament sync insert failed: {}", e);
-                return ArmamentSyncResp {
-                    code: -1,
-                    message: "internal server error".to_string(),
-                };
-            }
-        }
-
-        if let Err(e) = sqlx::query(
-            "UPDATE characters SET armament_appearance_id = $2, updated_at = NOW() WHERE id = $1",
-        )
-        .bind(character_id)
-        .bind(req.appearance_id)
-        .execute(&mut *tx)
-        .await
-        {
-            warn!("armament appearance update failed: {}", e);
             return ArmamentSyncResp {
                 code: -1,
                 message: "internal server error".to_string(),
@@ -262,7 +161,7 @@ impl PlayerSessionDelegate {
 
         if self
             .account_id()
-            .filter(|&id| self.shared.session_for_player(id) == Some(self.session_id))
+            .filter(|&id| self.shared.account.session_for_player(id) == Some(self.session_id))
             .is_some()
         {
             let mut guard = self.selected_character.lock().unwrap();
@@ -272,6 +171,7 @@ impl PlayerSessionDelegate {
             }
             if let Some(c) = guard.clone() {
                 self.shared
+                    .account
                     .set_selected_character_for_session(self.session_id, c);
             }
         }
@@ -301,14 +201,19 @@ impl PlayerSessionDelegate {
                 message: "please log in first".to_string(),
             };
         };
-        let Some(_transition) = self.shared.try_begin_transition(&[self.session_id]) else {
+        let Some(_transition) = self.shared.account.try_begin_transition(&[self.session_id]) else {
             return SkillSlotsSyncResp {
                 code: 409,
                 message: "scene transition in progress".to_string(),
             };
         };
-        if self.shared.session_in_battle(self.session_id)
-            || self.shared.active_battle_for_player(account_id).is_some()
+        if self.shared.domain.battle.session_in_battle(self.session_id)
+            || self
+                .shared
+                .domain
+                .battle
+                .active_battle_for_player(account_id)
+                .is_some()
         {
             return SkillSlotsSyncResp {
                 code: 405,
@@ -335,30 +240,29 @@ impl PlayerSessionDelegate {
             }
         };
 
-        let current = match sqlx::query_as::<_, (i32, i32)>(
-            "SELECT class_id, profession_id FROM characters WHERE id = $1 AND player_id = $2 FOR UPDATE",
-        )
-        .bind(character_id)
-        .bind(account_id)
-        .fetch_optional(&mut *tx)
-        .await
-        {
+        let current = match skills::lock_profession(&mut tx, character_id, account_id).await {
             Ok(Some(row)) => row,
             Ok(None) => {
-                return SkillSlotsSyncResp { code: 2, message: "character not found or not owned by this account".to_string() };
+                return SkillSlotsSyncResp {
+                    code: 2,
+                    message: "character not found or not owned by this account".to_string(),
+                };
             }
             Err(e) => {
                 warn!("skill slots profession query failed: {}", e);
-                return SkillSlotsSyncResp { code: -1, message: "internal server error".to_string() };
+                return SkillSlotsSyncResp {
+                    code: -1,
+                    message: "internal server error".to_string(),
+                };
             }
         };
-        if current.1 != req.profession_id
+        if current.profession_id != req.profession_id
             || self
                 .shared
                 .tables
                 .validate_profession(
-                    crate::tables::CharacterClassId(current.0),
-                    ProfessionId(current.1),
+                    CharacterClassId(current.class_id),
+                    ProfessionId(current.profession_id),
                 )
                 .is_err()
         {
@@ -368,34 +272,19 @@ impl PlayerSessionDelegate {
             };
         }
 
-        if let Err(e) = sqlx::query("DELETE FROM character_skill_slots WHERE character_id = $1")
-            .bind(character_id)
-            .execute(&mut *tx)
-            .await
-        {
-            warn!("skill slots delete failed: {}", e);
+        if let Err(error) = skills::replace_skill_slots(&mut tx, character_id, &req.slots).await {
+            match error {
+                SkillSlotsReplaceError::Delete(e) => {
+                    warn!("skill slots delete failed: {}", e);
+                }
+                SkillSlotsReplaceError::Insert(e) => {
+                    warn!("skill slots insert failed: {}", e);
+                }
+            }
             return SkillSlotsSyncResp {
                 code: -1,
                 message: "internal server error".to_string(),
             };
-        }
-
-        for s in &req.slots {
-            if let Err(e) = sqlx::query(
-                "INSERT INTO character_skill_slots (character_id, slot, leaf_id) VALUES ($1, $2, $3)",
-            )
-            .bind(character_id)
-            .bind(s.slot)
-            .bind(s.leaf_id)
-            .execute(&mut *tx)
-            .await
-            {
-                warn!("skill slots insert failed: {}", e);
-                return SkillSlotsSyncResp {
-                    code: -1,
-                    message: "internal server error".to_string(),
-                };
-            }
         }
 
         if let Err(e) = tx.commit().await {
@@ -406,13 +295,14 @@ impl PlayerSessionDelegate {
             };
         }
 
-        if self.shared.session_for_player(account_id) == Some(self.session_id) {
+        if self.shared.account.session_for_player(account_id) == Some(self.session_id) {
             let mut guard = self.selected_character.lock().unwrap();
             if let Some(c) = guard.as_mut() {
                 c.skill_slots = req.slots.clone();
             }
             if let Some(c) = guard.clone() {
                 self.shared
+                    .account
                     .set_selected_character_for_session(self.session_id, c);
             }
         }
@@ -434,65 +324,15 @@ impl PlayerSessionDelegate {
             return PetSyncResp { code, message };
         }
 
-        let mut tx = match self.shared.pool.begin().await {
-            Ok(tx) => tx,
-            Err(e) => {
-                warn!("pet sync begin failed: {}", e);
-                return PetSyncResp {
-                    code: -1,
-                    message: "internal server error".to_string(),
-                };
-            }
-        };
-
-        if let Err(e) = sqlx::query("DELETE FROM character_pets WHERE character_id = $1")
-            .bind(character_id)
-            .execute(&mut *tx)
-            .await
-        {
-            warn!("pet sync delete failed: {}", e);
-            return PetSyncResp {
-                code: -1,
-                message: "internal server error".to_string(),
-            };
-        }
-
-        for p in &req.pets {
-            if let Err(e) = sqlx::query(
-                "INSERT INTO character_pets (character_id, config_id, level, star) VALUES ($1, $2, $3, $4)",
-            )
-            .bind(character_id)
-            .bind(p.config_id)
-            .bind(p.level)
-            .bind(p.star)
-            .execute(&mut *tx)
-            .await
-            {
-                warn!("pet sync insert failed: {}", e);
-                return PetSyncResp {
-                    code: -1,
-                    message: "internal server error".to_string(),
-                };
-            }
-        }
-
-        if let Err(e) = sqlx::query(
-            "UPDATE characters SET active_pet_id = $2, updated_at = NOW() WHERE id = $1",
+        if progress::replace_pets(
+            &self.shared.pool,
+            character_id,
+            &req.pets,
+            req.active_pet_id,
         )
-        .bind(character_id)
-        .bind(req.active_pet_id)
-        .execute(&mut *tx)
         .await
+        .is_err()
         {
-            warn!("active pet update failed: {}", e);
-            return PetSyncResp {
-                code: -1,
-                message: "internal server error".to_string(),
-            };
-        }
-
-        if let Err(e) = tx.commit().await {
-            warn!("pet sync commit failed: {}", e);
             return PetSyncResp {
                 code: -1,
                 message: "internal server error".to_string(),
@@ -501,7 +341,7 @@ impl PlayerSessionDelegate {
 
         if self
             .account_id()
-            .filter(|&id| self.shared.session_for_player(id) == Some(self.session_id))
+            .filter(|&id| self.shared.account.session_for_player(id) == Some(self.session_id))
             .is_some()
         {
             let mut guard = self.selected_character.lock().unwrap();
@@ -511,6 +351,7 @@ impl PlayerSessionDelegate {
             }
             if let Some(c) = guard.clone() {
                 self.shared
+                    .account
                     .set_selected_character_for_session(self.session_id, c);
             }
         }
@@ -554,6 +395,7 @@ mod tests {
         *player.account_id.lock().unwrap() = Some(100);
         player
             .shared
+            .account
             .account_sessions
             .lock()
             .unwrap()
@@ -616,6 +458,7 @@ mod tests {
         let player = delegate().await;
         player
             .shared
+            .account
             .account_sessions
             .lock()
             .unwrap()
@@ -625,7 +468,10 @@ mod tests {
         assert_eq!(player.handle_armament_sync(armament_req()).await.code, 401);
         assert_eq!(player.handle_pet_sync(pet_req()).await.code, 401);
         assert_eq!(
-            player.handle_skill_slots_sync(slots_req(covered_slots())).await.code,
+            player
+                .handle_skill_slots_sync(slots_req(covered_slots()))
+                .await
+                .code,
             401
         );
     }
@@ -641,7 +487,10 @@ mod tests {
         assert_eq!(player.handle_armament_sync(armament_req()).await.code, 2);
         assert_eq!(player.handle_pet_sync(pet_req()).await.code, 2);
         assert_eq!(
-            player.handle_skill_slots_sync(slots_req(Vec::new())).await.code,
+            player
+                .handle_skill_slots_sync(slots_req(Vec::new()))
+                .await
+                .code,
             2
         );
 
@@ -668,8 +517,13 @@ mod tests {
             (-1, "internal server error")
         );
         let pet = player.handle_pet_sync(pet_req()).await;
-        assert_eq!((pet.code, pet.message.as_str()), (-1, "internal server error"));
-        let slots = player.handle_skill_slots_sync(slots_req(covered_slots())).await;
+        assert_eq!(
+            (pet.code, pet.message.as_str()),
+            (-1, "internal server error")
+        );
+        let slots = player
+            .handle_skill_slots_sync(slots_req(covered_slots()))
+            .await;
         assert_eq!(
             (slots.code, slots.message.as_str()),
             (-1, "internal server error")
@@ -691,9 +545,11 @@ mod tests {
         }
         player
             .shared
+            .account
             .set_selected_character_for_session(42, player.selected_character().unwrap());
         player
             .shared
+            .account
             .account_sessions
             .lock()
             .unwrap()
@@ -713,12 +569,18 @@ mod tests {
             vec![original.clone()]
         );
         assert_eq!(
-            player.shared.character_for_session(42).unwrap().fashions,
+            player
+                .shared
+                .account
+                .character_for_session(42)
+                .unwrap()
+                .fashions,
             vec![original]
         );
 
         player
             .shared
+            .account
             .account_sessions
             .lock()
             .unwrap()
@@ -726,11 +588,15 @@ mod tests {
         player
             .refresh_selected_character_fashions(11, &[incoming.clone()])
             .await;
-        assert_eq!(player.selected_character().unwrap().fashions, vec![incoming]);
+        assert_eq!(
+            player.selected_character().unwrap().fashions,
+            vec![incoming]
+        );
     }
 
     #[tokio::test]
-    async fn progress_sync_rejects_invalid_input_before_database_without_cache_or_town_side_effects() {
+    async fn progress_sync_rejects_invalid_input_before_database_without_cache_or_town_side_effects()
+     {
         let player = delegate().await;
         let original_fashion = FashionInfo {
             config_id: 1,
@@ -762,8 +628,9 @@ mod tests {
         }
         player
             .shared
+            .account
             .set_selected_character_for_session(42, player.selected_character().unwrap());
-        player.shared.bind_town_session(42, 7);
+        player.shared.domain.town.bind_town_session(42, 7);
         let (sender, mut gateway_rx) = tokio::sync::mpsc::unbounded_channel();
         player.shared.session.set_gateway_tx(sender);
 
@@ -819,7 +686,7 @@ mod tests {
         assert_eq!(cached.armament_appearance_id, 7);
         assert_eq!(cached.pets, vec![original_pet.clone()]);
         assert_eq!(cached.active_pet_id, 3);
-        let shared = player.shared.character_for_session(42).unwrap();
+        let shared = player.shared.account.character_for_session(42).unwrap();
         assert_eq!(shared.fashions, vec![original_fashion]);
         assert_eq!(shared.armaments, vec![original_armament]);
         assert_eq!(shared.armament_appearance_id, 7);

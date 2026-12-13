@@ -9,11 +9,11 @@ impl PlayerSessionDelegate {
     pub(crate) async fn handle_skill_upgrade(&self, req: SkillUpgradeReq) -> SkillUpgradeResp {
         let Some(account_id) = self
             .account_id()
-            .filter(|&id| self.shared.session_for_player(id) == Some(self.session_id))
+            .filter(|&id| self.shared.account.session_for_player(id) == Some(self.session_id))
         else {
             return response(&req, 0, 0, 0, 401, "please log in first");
         };
-        let Some(_transition) = self.shared.try_begin_transition(&[self.session_id]) else {
+        let Some(_transition) = self.shared.account.try_begin_transition(&[self.session_id]) else {
             return response(&req, 0, 0, 0, 409, "scene transition in progress");
         };
         // 在取得互斥权后读取角色，不能保留等待切换前的角色快照。
@@ -21,8 +21,13 @@ impl PlayerSessionDelegate {
             return response(&req, 0, 0, 0, 2, "please select character first");
         };
         let character_id = character.character_id;
-        if self.shared.session_in_battle(self.session_id)
-            || self.shared.active_battle_for_player(account_id).is_some()
+        if self.shared.domain.battle.session_in_battle(self.session_id)
+            || self
+                .shared
+                .domain
+                .battle
+                .active_battle_for_player(account_id)
+                .is_some()
         {
             return response(
                 &req,
@@ -57,7 +62,7 @@ impl PlayerSessionDelegate {
     }
 
     fn update_skill_level_cache(&self, account_id: i64, resp: &SkillUpgradeResp) {
-        if self.shared.session_for_player(account_id) != Some(self.session_id) {
+        if self.shared.account.session_for_player(account_id) != Some(self.session_id) {
             return;
         }
         let mut guard = self.selected_character.lock().unwrap();
@@ -80,6 +85,7 @@ impl PlayerSessionDelegate {
                 character.skill_levels.sort_by_key(|s| s.leaf_id);
             }
             self.shared
+                .account
                 .set_selected_character_for_session(self.session_id, character.clone());
         }
     }
@@ -203,6 +209,7 @@ mod tests {
         *player.account_id.lock().unwrap() = Some(100);
         player
             .shared
+            .account
             .account_sessions
             .lock()
             .unwrap()
@@ -236,6 +243,7 @@ mod tests {
         *player.account_id.lock().unwrap() = Some(100);
         player
             .shared
+            .account
             .account_sessions
             .lock()
             .unwrap()
@@ -243,6 +251,7 @@ mod tests {
         assert_eq!(player.handle_skill_upgrade(request(100, 1)).await.code, 401);
         player
             .shared
+            .account
             .account_sessions
             .lock()
             .unwrap()
@@ -254,10 +263,10 @@ mod tests {
     #[tokio::test]
     async fn skill_upgrade_rejects_scene_transition_and_battle_before_database() {
         let player = delegate();
-        let transition = player.shared.try_begin_transition(&[42]).unwrap();
+        let transition = player.shared.account.try_begin_transition(&[42]).unwrap();
         assert_eq!(player.handle_skill_upgrade(request(100, 1)).await.code, 409);
         drop(transition);
-        player.shared.bind_battle_session(42, 5, 1);
+        player.shared.domain.battle.bind_battle_session(42, 5, 1);
         let resp = player.handle_skill_upgrade(request(100, 1)).await;
         assert_eq!(resp.code, 405);
         assert_eq!(resp.character_id, 11);
@@ -282,6 +291,7 @@ mod tests {
         resp.profession_id = 12;
         player
             .shared
+            .account
             .account_sessions
             .lock()
             .unwrap()
@@ -293,6 +303,7 @@ mod tests {
         );
         player
             .shared
+            .account
             .account_sessions
             .lock()
             .unwrap()
@@ -301,6 +312,7 @@ mod tests {
         assert_eq!(
             player
                 .shared
+                .account
                 .character_for_session(42)
                 .unwrap()
                 .skill_levels[0]

@@ -1,4 +1,15 @@
-use super::*;
+use super::GameShared;
+use crate::domain::battle::{ActivePlayerBattle, BattleRecord, BattleSessionState};
+use crate::domain::party::{
+    PartyDungeonMemberReturn, PartyDungeonMemberStatus, PartyDungeonRecord, PartySnapshot,
+};
+use backend_framework::service_id::SERVICE_ID_BATTLE;
+use protocol::gateway_internal::UnbindServiceReq;
+use protocol::message_map::MessageType;
+use std::collections::HashMap;
+use std::future::{Future, poll_fn};
+use std::time::Duration;
+use tracing::warn;
 
 impl PartyDungeonRecord {
     // Return attempts may advance during recovery. The run and its ordered seats are frozen.
@@ -37,9 +48,10 @@ impl GameShared {
     pub(crate) fn party_entry_active(&self, record: &PartyDungeonRecord) -> bool {
         // A result claims the active record before scheduling recovery. Its task may
         // even have finished by the time a pending Cancel response arrives.
-        let active = self.active_battles.lock().unwrap();
-        let runs = self.party_dungeons.lock().unwrap();
-        record.owns_entry(&active, &runs) && !self.party_recovery_pending(record.battle_id)
+        let active = self.domain.battle.active_battles.lock().unwrap();
+        let runs = self.domain.party.party_dungeons.lock().unwrap();
+        record.owns_entry(&active, &runs)
+            && !self.domain.party.party_recovery_pending(record.battle_id)
     }
 
     pub(crate) fn commit_party_entry_players(
@@ -69,14 +81,14 @@ impl GameShared {
     ) -> bool {
         let id = record.battle_id;
         let instance = record.battle_instance_id;
-        let lifecycle = self.battle_service_lifecycle.lock().unwrap();
-        let sessions = self.account_sessions.lock().unwrap();
-        let authority = self.party_authority.lock().unwrap();
-        let active = self.active_battles.lock().unwrap();
-        let runs = self.party_dungeons.lock().unwrap();
+        let lifecycle = self.domain.battle.battle_service_lifecycle.lock().unwrap();
+        let sessions = self.account.account_sessions.lock().unwrap();
+        let authority = self.domain.party.party_authority.lock().unwrap();
+        let active = self.domain.battle.active_battles.lock().unwrap();
+        let runs = self.domain.party.party_dungeons.lock().unwrap();
         if lifecycle.instances.get(&instance) == Some(&false)
             || !record.owns_entry(&active, &runs)
-            || self.party_recovery_pending(id)
+            || self.domain.party.party_recovery_pending(id)
             || !party.in_dungeon
             || party.party_id != record.party_id
             || authority.inspect(party.party_id).as_ref() != Some(party)
@@ -84,10 +96,15 @@ impl GameShared {
         {
             return false;
         }
-        let statuses = self.party_dungeon_member_status.lock().unwrap();
-        let characters = self.selected_characters.lock().unwrap();
-        let mut players = self.player_battles.lock().unwrap();
-        let mut routes = self.battle_sessions.lock().unwrap();
+        let statuses = self
+            .domain
+            .party
+            .party_dungeon_member_status
+            .lock()
+            .unwrap();
+        let characters = self.account.selected_characters.lock().unwrap();
+        let mut players = self.domain.battle.player_battles.lock().unwrap();
+        let mut routes = self.domain.battle.battle_sessions.lock().unwrap();
         let class_ids: Vec<_> = party.members.iter().map(|m| m.class_id).collect();
         for (slot, (member, seat)) in party.members.iter().zip(&record.members).enumerate() {
             let sid = seat.session_id;
@@ -129,11 +146,11 @@ impl GameShared {
                 return false;
             };
             let sid = seat.session_id;
-            let attempts = self.party_battle_route_attempts.lock().unwrap();
-            if attempts.get(&(id, sid)) != Some(&instance) {
+            let attempts = self.domain.party.lock_route_attempts();
+            if attempts.instance_for(id, sid) != Some(&instance) {
                 return false;
             }
-            let mut by_instance = self.battle_instance_sessions.lock().unwrap();
+            let mut by_instance = self.domain.battle.battle_instance_sessions.lock().unwrap();
             routes.insert(
                 sid,
                 BattleSessionState {
@@ -184,15 +201,15 @@ impl GameShared {
                 if sent {
                     return request.as_mut().poll(cx).map(Some);
                 }
-                let sessions = self.account_sessions.lock().unwrap();
-                let active = self.active_battles.lock().unwrap();
-                let runs = self.party_dungeons.lock().unwrap();
-                let routes = self.battle_sessions.lock().unwrap();
-                let attempts = self.party_battle_route_attempts.lock().unwrap();
+                let sessions = self.account.account_sessions.lock().unwrap();
+                let active = self.domain.battle.active_battles.lock().unwrap();
+                let runs = self.domain.party.party_dungeons.lock().unwrap();
+                let routes = self.domain.battle.battle_sessions.lock().unwrap();
+                let attempts = self.domain.party.lock_route_attempts();
                 if sessions.get(&member.player_id) != Some(&sid)
                     || !record.owns_entry(&active, &runs)
-                    || self.party_recovery_pending(id)
-                    || attempts.get(&(id, sid)) != Some(&instance)
+                    || self.domain.party.party_recovery_pending(id)
+                    || attempts.instance_for(id, sid) != Some(&instance)
                     || routes.get(&sid).is_some_and(|route| {
                         route.battle_id != id || route.battle_instance_id != instance
                     })
@@ -209,7 +226,9 @@ impl GameShared {
             if matches!(response, Ok(MessageType::GatewayInternalUnbindServiceResp(resp))
                 if resp.code == 0 && resp.session_id == sid && resp.service_id == SERVICE_ID_BATTLE)
             {
-                self.clear_battle_session_for_run(sid, id, instance);
+                self.domain
+                    .battle
+                    .clear_battle_session_for_run(sid, id, instance);
                 // Retain the intent until the run is cleared so a result taking over
                 // during Town restoration still waits for this session's transition.
                 return;
@@ -233,7 +252,8 @@ impl GameShared {
             if !self.party_entry_active(record) {
                 return;
             }
-            self.unbind_cancelled_party_entry(record, member, timeout).await;
+            self.unbind_cancelled_party_entry(record, member, timeout)
+                .await;
         }
         if restore_town {
             self.restore_cancelled_party_entry(record).await;
@@ -241,18 +261,20 @@ impl GameShared {
 
         // Claim this exact run before clearing its reservation. A result may have
         // won the claim while an Unbind or Town RPC was outstanding.
-        let _lifecycle = self.battle_service_lifecycle.lock().unwrap();
-        let sessions = self.account_sessions.lock().unwrap();
-        let mut authority = self.party_authority.lock().unwrap();
-        let mut active = self.active_battles.lock().unwrap();
-        let runs = self.party_dungeons.lock().unwrap();
-        if !record.owns_entry(&active, &runs) || self.party_recovery_pending(record.battle_id) {
+        let _lifecycle = self.domain.battle.battle_service_lifecycle.lock().unwrap();
+        let sessions = self.account.account_sessions.lock().unwrap();
+        let mut authority = self.domain.party.party_authority.lock().unwrap();
+        let mut active = self.domain.battle.active_battles.lock().unwrap();
+        let runs = self.domain.party.party_dungeons.lock().unwrap();
+        if !record.owns_entry(&active, &runs)
+            || self.domain.party.party_recovery_pending(record.battle_id)
+        {
             return;
         }
         active.remove(&record.battle_id);
         drop(runs);
-        self.clear_player_battles_of(record.battle_id);
-        self.clear_party_dungeon(record.battle_id);
+        self.domain.battle.clear_player_battles_of(record.battle_id);
+        self.domain.party.clear_party_dungeon(record.battle_id);
         if !restore_town
             && let Some(party) = authority.inspect(record.party_id)
             && party.in_dungeon

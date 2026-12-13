@@ -1,4 +1,14 @@
-use super::*;
+use super::GameShared;
+use crate::domain::party::{
+    PartyDungeonMemberReturn, PartyDungeonMemberStatus, PartyDungeonRecord,
+};
+use crate::domain::town::TownSessionState;
+use backend_framework::server_source::ServerSource;
+use backend_framework::service_id::SERVICE_ID_TOWN;
+use protocol::message_map::MessageType;
+use std::collections::HashMap;
+use std::time::Duration;
+
 use protocol::town_internal::{TownEnterSceneReq, TownScenePlayersResp, TownUpdateAppearanceReq};
 use protocol::types::TownAppearance;
 
@@ -36,26 +46,36 @@ impl GameShared {
     ) {
         let mut bindings = HashMap::new();
         let mut appearances = HashMap::new();
-        let mut epoch = self.town_service_epoch();
+        let mut epoch = self.domain.town.town_service_epoch();
         loop {
             if entry.is_some_and(|run| !self.party_entry_active(run)) {
                 return;
             }
-            let current = self.town_service_epoch();
+            let current = self.domain.town.town_service_epoch();
             if epoch != current {
                 bindings.clear();
                 epoch = current;
             }
             let battle_id = record.battle_id;
             record.members.retain(|m| {
-                self.session_for_player(m.player_id) == Some(m.session_id)
-                    && self.party_dungeon_member_status(battle_id, m.session_id)
+                self.account.session_for_player(m.player_id) == Some(m.session_id)
+                    && self
+                        .domain
+                        .party
+                        .party_dungeon_member_status(battle_id, m.session_id)
                         != PartyDungeonMemberStatus::Returned
             });
             let mut ready = true;
             for member in &mut record.members {
                 let sid = member.session_id;
-                let original = self.town_sessions.lock().unwrap().get(&sid).copied();
+                let original = self
+                    .domain
+                    .town
+                    .town_sessions
+                    .lock()
+                    .unwrap()
+                    .get(&sid)
+                    .copied();
                 if original.is_some() && bindings.get(&sid).copied() == original {
                     continue;
                 }
@@ -80,10 +100,11 @@ impl GameShared {
             let mut snapshots = HashMap::new();
             if ready {
                 for member in &mut record.members {
-                    if self.session_for_player(member.player_id) != Some(member.session_id) {
+                    if self.account.session_for_player(member.player_id) != Some(member.session_id)
+                    {
                         continue;
                     }
-                    if self.town_service_epoch() != epoch {
+                    if self.domain.town.town_service_epoch() != epoch {
                         ready = false;
                         break;
                     }
@@ -155,7 +176,7 @@ impl GameShared {
         if latest >= member.return_enter_id {
             let next = latest.checked_add(1)?;
             member.return_enter_id = next;
-            let mut records = self.party_dungeons.lock().unwrap();
+            let mut records = self.domain.party.party_dungeons.lock().unwrap();
             if let Some(stored) = records.get_mut(&battle_id)
                 && let Some(entry) = stored
                     .members
@@ -182,11 +203,19 @@ impl GameShared {
         let instance = member.town_instance_id;
         let player_id = member.player_id;
         let current = || {
-            let lifecycle = self.town_service_lifecycle.lock().unwrap();
+            let lifecycle = self.domain.town.town_service_lifecycle.lock().unwrap();
             lifecycle.epoch == epoch
                 && lifecycle.instances.get(&instance) != Some(&false)
-                && self.session_for_player(player_id) == Some(sid)
-                && self.town_sessions.lock().unwrap().get(&sid).copied() == original
+                && self.account.session_for_player(player_id) == Some(sid)
+                && self
+                    .domain
+                    .town
+                    .town_sessions
+                    .lock()
+                    .unwrap()
+                    .get(&sid)
+                    .copied()
+                    == original
         };
         if !current() {
             return None;
@@ -196,8 +225,8 @@ impl GameShared {
             if !current() {
                 return None;
             }
-            let character = self.character_for_session(sid)?;
-            *sent = Some(crate::player::town_appearance_from_character(&character));
+            let character = self.account.character_for_session(sid)?;
+            *sent = Some(crate::mapping::town_appearance_from_character(&character));
             let enter = MessageType::TownInternalTownEnterSceneReq(TownEnterSceneReq {
                 session_id: sid,
                 player_id,
@@ -239,22 +268,22 @@ impl GameShared {
         {
             return None;
         }
-        let lifecycle = self.town_service_lifecycle.lock().unwrap();
-        let sessions = self.account_sessions.lock().unwrap();
-        let mut towns = self.town_sessions.lock().unwrap();
+        let lifecycle = self.domain.town.town_service_lifecycle.lock().unwrap();
+        let sessions = self.account.account_sessions.lock().unwrap();
+        let mut towns = self.domain.town.town_sessions.lock().unwrap();
         if lifecycle.epoch != epoch
             || sessions.get(&player_id) != Some(&sid)
             || towns.get(&sid).copied() != original
         {
             return None;
         }
-        self.bind_town_locked(&mut towns, sid, instance);
+        self.domain.town.bind_town_locked(&mut towns, sid, instance);
         // Appearance writers commit their cache before looking up the Town route.
         // Serialize the latest read and enqueue with both operations, including
         // when a lost Enter ACK was recovered via the accepted entry ID.
-        let characters = self.selected_characters.lock().unwrap();
+        let characters = self.account.selected_characters.lock().unwrap();
         if let Some(previous) = sent.as_ref() {
-            let latest = crate::player::town_appearance_from_character(characters.get(&sid)?);
+            let latest = crate::mapping::town_appearance_from_character(characters.get(&sid)?);
             if previous != &latest {
                 let update =
                     MessageType::TownInternalTownUpdateAppearanceReq(TownUpdateAppearanceReq {
@@ -283,11 +312,16 @@ impl GameShared {
         mut snapshots: HashMap<u32, TownScenePlayersResp>,
         finish_party: bool,
     ) -> bool {
-        let lifecycle = self.town_service_lifecycle.lock().unwrap();
-        let sessions = self.account_sessions.lock().unwrap();
-        let towns = self.town_sessions.lock().unwrap();
-        let mut authority = self.party_authority.lock().unwrap();
-        let mut statuses = self.party_dungeon_member_status.lock().unwrap();
+        let lifecycle = self.domain.town.town_service_lifecycle.lock().unwrap();
+        let sessions = self.account.account_sessions.lock().unwrap();
+        let towns = self.domain.town.town_sessions.lock().unwrap();
+        let mut authority = self.domain.party.party_authority.lock().unwrap();
+        let mut statuses = self
+            .domain
+            .party
+            .party_dungeon_member_status
+            .lock()
+            .unwrap();
         let live: Vec<_> = record
             .members
             .iter()

@@ -1,5 +1,6 @@
 mod config;
 mod delegate;
+mod rules;
 mod scene;
 mod spatial_grid;
 mod tables;

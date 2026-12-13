@@ -3,9 +3,8 @@ use protocol::types::*;
 use tracing::warn;
 
 use super::PlayerSessionDelegate;
-use super::battle::{resolve_select_character, select_rejoin_payload};
 use super::fashion_defaults;
-use crate::game_shared::GameShared;
+use crate::domain::rejoin::{resolve_select_character, select_rejoin_payload};
 use crate::tables::{CharacterClassId, ProfessionId};
 
 impl PlayerSessionDelegate {
@@ -15,7 +14,7 @@ impl PlayerSessionDelegate {
     ) -> FetchCharacterListResp {
         let Some(account_id) = self
             .account_id()
-            .filter(|&id| self.shared.session_for_player(id) == Some(self.session_id))
+            .filter(|&id| self.shared.account.session_for_player(id) == Some(self.session_id))
         else {
             return FetchCharacterListResp {
                 code: 401,
@@ -47,7 +46,7 @@ impl PlayerSessionDelegate {
     ) -> CreateCharacterResp {
         let Some(account_id) = self
             .account_id()
-            .filter(|&id| self.shared.session_for_player(id) == Some(self.session_id))
+            .filter(|&id| self.shared.account.session_for_player(id) == Some(self.session_id))
         else {
             return CreateCharacterResp {
                 code: 401,
@@ -170,7 +169,7 @@ impl PlayerSessionDelegate {
         tx.commit().await?;
 
         let (fashions, equipments) = self.shared.load_character_lists(id).await?;
-        Ok(CreateOutcome::Created(GameShared::character_to_proto(
+        Ok(CreateOutcome::Created(crate::mapping::character_to_proto(
             id,
             name,
             class_id,
@@ -184,7 +183,7 @@ impl PlayerSessionDelegate {
             skin_id,
             fashions,
             equipments,
-            crate::game_shared::CharacterProgress {
+            crate::values::CharacterProgress {
                 skill_levels: self.shared.tables.confirmed_skill_levels(profession, &[]),
                 ..Default::default()
             },
@@ -215,7 +214,7 @@ impl PlayerSessionDelegate {
         };
 
         // 选角与职业、装配及场景切换互斥，避免旧角色加载覆盖新缓存。
-        let Some(_transition) = self.shared.try_begin_transition(&[self.session_id]) else {
+        let Some(_transition) = self.shared.account.try_begin_transition(&[self.session_id]) else {
             return SelectCharacterResp {
                 code: 409,
                 message: "scene transition in progress".to_string(),
@@ -271,8 +270,13 @@ impl PlayerSessionDelegate {
         };
 
         // 仍在 Duel 中的账号强制选回参战角色并重连，不进城镇。
-        let (character_id, active_battle) =
-            resolve_select_character(owned_id, self.shared.active_battle_for_player(account_id));
+        let (character_id, active_battle) = resolve_select_character(
+            owned_id,
+            self.shared
+                .domain
+                .battle
+                .active_battle_for_player(account_id),
+        );
 
         let character_result = self.shared.load_character_by_id(character_id).await;
         if let Err((code, message)) =
@@ -333,12 +337,12 @@ impl PlayerSessionDelegate {
         };
 
         let rejoin = match active_battle {
-            Some(active) => match select_rejoin_payload(
-                self.rejoin_active_battle(account_id, active).await,
-            ) {
-                Ok(rejoin) => rejoin,
-                Err((code, message)) => return Self::select_character_error(code, message),
-            },
+            Some(active) => {
+                match select_rejoin_payload(self.rejoin_active_battle(account_id, active).await) {
+                    Ok(rejoin) => rejoin,
+                    Err((code, message)) => return Self::select_character_error(code, message),
+                }
+            }
             None => None,
         };
         if let Err((code, message)) =
@@ -372,7 +376,7 @@ impl PlayerSessionDelegate {
             character.character_id,
         ) {
             Ok(party) => party.map(|party| party.to_info()),
-            Err(crate::game_shared::PartyError::InactiveSession) => {
+            Err(crate::domain::party::PartyError::InactiveSession) => {
                 return Self::select_character_error(401, "session is no longer active");
             }
             Err(_) => return Self::select_character_error(409, "party changed during selection"),
@@ -394,22 +398,37 @@ impl PlayerSessionDelegate {
         character_id: i64,
     ) -> Result<(), (i32, &'static str)> {
         if self.account_id() != Some(account_id)
-            || self.shared.session_for_player(account_id) != Some(self.session_id)
+            || self.shared.account.session_for_player(account_id) != Some(self.session_id)
         {
             return Err((401, "session is no longer active"));
         }
-        if self.shared.party_for_player(account_id).is_some() {
+        if self
+            .shared
+            .domain
+            .party
+            .party_for_player(account_id)
+            .is_some()
+        {
             let current_character_id = self
                 .selected_character()
                 .map(|character| character.character_id)
-                .or_else(|| self.shared.party_member_character_id(account_id));
+                .or_else(|| {
+                    self.shared
+                        .domain
+                        .party
+                        .party_member_character_id(account_id)
+                });
             if current_character_id != Some(character_id) {
                 return Err((409, "leave the party before switching character"));
             }
         }
         // 离线回来的队员仍可能保留队籍，只有当前战斗索引指向副本时才拒绝选角。
-        if let Some(active) = self.shared.active_battle_for_player(account_id)
-            && self.shared.is_party_dungeon_battle(&active)
+        if let Some(active) = self
+            .shared
+            .domain
+            .battle
+            .active_battle_for_player(account_id)
+            && self.shared.domain.party.is_party_dungeon_battle(&active)
         {
             return Err((405, "player is in battle"));
         }
@@ -422,7 +441,7 @@ impl PlayerSessionDelegate {
         character: &CharacterInfo,
     ) -> Result<(), (i32, &'static str)> {
         // 登录替换与缓存确认共用账号锁，旧加载结果不能在清理后重新写入缓存。
-        let sessions = self.shared.account_sessions.lock().unwrap();
+        let sessions = self.shared.account.account_sessions.lock().unwrap();
         if self.account_id() != Some(account_id)
             || sessions.get(&account_id) != Some(&self.session_id)
         {
@@ -430,6 +449,7 @@ impl PlayerSessionDelegate {
         }
         *self.selected_character.lock().unwrap() = Some(character.clone());
         self.shared
+            .account
             .set_selected_character_for_session(self.session_id, character.clone());
         Ok(())
     }
@@ -459,8 +479,8 @@ enum CreateOutcome {
 mod tests {
     use std::sync::Arc;
 
-    use backend_framework::connection_identity::ConnectionIdentity;
     use backend_framework::codec::{BackendFrame, encode_frame, try_extract_frame};
+    use backend_framework::connection_identity::ConnectionIdentity;
     use backend_framework::delegate::BackendDelegate;
     use backend_framework::service_id::{SERVICE_ID_BATTLE, SERVICE_ID_GAME};
     use backend_framework::session::BackendSession;
@@ -472,8 +492,10 @@ mod tests {
     use sqlx::postgres::PgPoolOptions;
 
     use super::*;
-    use super::super::battle::{RejoinOutcome, select_rejoin_payload};
-    use crate::game_shared::{ActivePlayerBattle, BattleRecord, PartyMember, PartyPresence};
+    use crate::domain::battle::{ActivePlayerBattle, BattleRecord};
+    use crate::domain::party::{PartyMember, PartyPresence};
+    use crate::domain::rejoin::RejoinOutcome;
+    use crate::game_shared::GameShared;
 
     async fn delegate() -> Arc<PlayerSessionDelegate> {
         let pool = PgPoolOptions::new()
@@ -493,6 +515,7 @@ mod tests {
         *delegate.account_id.lock().unwrap() = Some(100);
         delegate
             .shared
+            .account
             .account_sessions
             .lock()
             .unwrap()
@@ -512,8 +535,8 @@ mod tests {
         }
     }
 
-    fn group(delegate: &PlayerSessionDelegate) -> crate::game_shared::PartySnapshot {
-        delegate.shared.bind_town_session(42, 7);
+    fn group(delegate: &PlayerSessionDelegate) -> crate::domain::party::PartySnapshot {
+        delegate.shared.domain.town.bind_town_session(42, 7);
         delegate
             .shared
             .create_party(
@@ -543,9 +566,16 @@ mod tests {
         let delegate = delegate().await;
         let party = group(&delegate);
         let shared = &delegate.shared;
-        shared.account_sessions.lock().unwrap().insert(200, 43);
-        shared.bind_town_session(43, 7);
-        shared.set_selected_character_for_session(43, character(22));
+        shared
+            .account
+            .account_sessions
+            .lock()
+            .unwrap()
+            .insert(200, 43);
+        shared.domain.town.bind_town_session(43, 7);
+        shared
+            .account
+            .set_selected_character_for_session(43, character(22));
         let presence = PartyPresence {
             participants: vec![(100, 42), (200, 43)],
             town_instance_id: 7,
@@ -590,50 +620,62 @@ mod tests {
     #[tokio::test]
     async fn retained_selection_returns_online_snapshot_without_reclaiming_captaincy() {
         let delegate = retained_captain().await;
-        let offline = delegate.shared.party_for_player(100).unwrap();
+        let offline = delegate.shared.domain.party.party_for_player(100).unwrap();
         assert!(!offline.members[0].online);
         assert_eq!(offline.leader_player_id, 200);
-        let response = delegate.finish_select_character(
-            100,
-            character(11),
-            InventoryInfo::default(),
-            None,
-        );
+        let response =
+            delegate.finish_select_character(100, character(11), InventoryInfo::default(), None);
         assert_eq!(response.code, 0);
-        let current = delegate.shared.party_for_player(100).unwrap();
+        let current = delegate.shared.domain.party.party_for_player(100).unwrap();
         assert!(current.members[0].online);
         assert!(current.revision > offline.revision);
         assert_eq!(current.leader_player_id, 200);
         assert_eq!(response.party, Some(current.to_info()));
         assert_eq!(response.character, Some(character(11)));
-        assert_eq!(delegate.shared.character_for_session(42), Some(character(11)));
+        assert_eq!(
+            delegate.shared.account.character_for_session(42),
+            Some(character(11))
+        );
     }
 
     #[tokio::test]
     async fn retained_selection_commit_rejects_wrong_character_and_replaced_session() {
         let delegate = retained_captain().await;
-        let offline = delegate.shared.party_for_player(100).unwrap();
-        let response = delegate.finish_select_character(
-            100, character(22), InventoryInfo::default(), None,
-        );
+        let offline = delegate.shared.domain.party.party_for_player(100).unwrap();
+        let response =
+            delegate.finish_select_character(100, character(22), InventoryInfo::default(), None);
         assert_eq!(response.code, 409);
         assert!(response.party.is_none());
-        delegate.shared.account_sessions.lock().unwrap().insert(100, 99);
-        let response = delegate.finish_select_character(
-            100, character(11), InventoryInfo::default(), None,
-        );
+        delegate
+            .shared
+            .account
+            .account_sessions
+            .lock()
+            .unwrap()
+            .insert(100, 99);
+        let response =
+            delegate.finish_select_character(100, character(11), InventoryInfo::default(), None);
         assert_eq!(response.code, 401);
         assert!(response.party.is_none());
-        assert_eq!(delegate.shared.party_for_player(100), Some(offline));
+        assert_eq!(
+            delegate.shared.domain.party.party_for_player(100),
+            Some(offline)
+        );
         assert!(delegate.selected_character().is_none());
     }
 
     #[tokio::test]
     async fn ungrouped_selection_commit_preserves_rejoin_without_party_snapshot() {
         let delegate = delegate().await;
-        let rejoin = BattleRejoinInfo { battle_id: 5, ..Default::default() };
+        let rejoin = BattleRejoinInfo {
+            battle_id: 5,
+            ..Default::default()
+        };
         let response = delegate.finish_select_character(
-            100, character(22), InventoryInfo::default(), Some(rejoin.clone()),
+            100,
+            character(22),
+            InventoryInfo::default(),
+            Some(rejoin.clone()),
         );
         assert_eq!(response.code, 0);
         assert!(response.party.is_none());
@@ -657,10 +699,13 @@ mod tests {
         );
         assert_eq!(delegate.selected_character(), Some(character(11)));
         assert_eq!(
-            delegate.shared.character_for_session(42),
+            delegate.shared.account.character_for_session(42),
             Some(character(11))
         );
-        assert_eq!(delegate.shared.party_for_player(100), Some(party));
+        assert_eq!(
+            delegate.shared.domain.party.party_for_player(100),
+            Some(party)
+        );
     }
 
     #[tokio::test]
@@ -689,7 +734,10 @@ mod tests {
             (409, "leave the party before switching character")
         );
         assert!(delegate.selected_character().is_none());
-        assert_eq!(delegate.shared.party_for_player(100), Some(party));
+        assert_eq!(
+            delegate.shared.domain.party.party_for_player(100),
+            Some(party)
+        );
     }
 
     #[tokio::test]
@@ -704,10 +752,13 @@ mod tests {
         );
         assert_eq!(delegate.selected_character(), Some(character(11)));
         assert_eq!(
-            delegate.shared.character_for_session(42),
+            delegate.shared.account.character_for_session(42),
             Some(character(11))
         );
-        assert_eq!(delegate.shared.party_for_player(100), Some(party));
+        assert_eq!(
+            delegate.shared.domain.party.party_for_player(100),
+            Some(party)
+        );
     }
 
     #[tokio::test]
@@ -716,12 +767,14 @@ mod tests {
         let party = group(&delegate);
         delegate
             .shared
+            .account
             .account_sessions
             .lock()
             .unwrap()
             .insert(100, 99);
         delegate
             .shared
+            .account
             .set_selected_character_for_session(99, character(33));
         assert_eq!(
             delegate.handle_select_character(request(11)).await.code,
@@ -733,10 +786,13 @@ mod tests {
             Err((401, "session is no longer active"))
         );
         assert_eq!(
-            delegate.shared.character_for_session(99),
+            delegate.shared.account.character_for_session(99),
             Some(character(33))
         );
-        assert_eq!(delegate.shared.party_for_player(100), Some(party.clone()));
+        assert_eq!(
+            delegate.shared.domain.party.party_for_player(100),
+            Some(party.clone())
+        );
 
         *delegate.account_id.lock().unwrap() = None;
         assert_eq!(
@@ -746,6 +802,7 @@ mod tests {
         *delegate.account_id.lock().unwrap() = Some(200);
         delegate
             .shared
+            .account
             .account_sessions
             .lock()
             .unwrap()
@@ -754,13 +811,16 @@ mod tests {
             delegate.validate_party_character_selection(100, 11),
             Err((401, "session is no longer active"))
         );
-        assert_eq!(delegate.shared.party_for_player(100), Some(party));
+        assert_eq!(
+            delegate.shared.domain.party.party_for_player(100),
+            Some(party)
+        );
     }
 
     #[tokio::test]
     async fn selection_transition_contention_is_rejected_before_database_access() {
         let delegate = delegate().await;
-        let guard = delegate.shared.try_begin_transition(&[42]).unwrap();
+        let guard = delegate.shared.account.try_begin_transition(&[42]).unwrap();
         let response = delegate.handle_select_character(request(22)).await;
         assert_eq!(
             (response.code, response.message.as_str()),
@@ -768,7 +828,13 @@ mod tests {
         );
         assert_eq!(delegate.selected_character(), Some(character(11)));
         drop(guard);
-        assert!(delegate.shared.try_begin_transition(&[42]).is_some());
+        assert!(
+            delegate
+                .shared
+                .account
+                .try_begin_transition(&[42])
+                .is_some()
+        );
     }
 
     #[tokio::test]
@@ -777,6 +843,7 @@ mod tests {
         assert_eq!(delegate.validate_party_character_selection(100, 22), Ok(()));
         delegate
             .shared
+            .account
             .account_sessions
             .lock()
             .unwrap()
@@ -784,6 +851,7 @@ mod tests {
         delegate.shared.clear_session_runtime_state(42);
         delegate
             .shared
+            .account
             .set_selected_character_for_session(99, character(33));
 
         assert_eq!(
@@ -791,14 +859,15 @@ mod tests {
             Err((401, "session is no longer active"))
         );
         assert_eq!(delegate.selected_character(), Some(character(11)));
-        assert_eq!(delegate.shared.character_for_session(42), None);
+        assert_eq!(delegate.shared.account.character_for_session(42), None);
         assert_eq!(
-            delegate.shared.character_for_session(99),
+            delegate.shared.account.character_for_session(99),
             Some(character(33))
         );
 
         delegate
             .shared
+            .account
             .account_sessions
             .lock()
             .unwrap()
@@ -808,7 +877,7 @@ mod tests {
             delegate.confirm_selected_character(100, &character(22)),
             Err((401, "session is no longer active"))
         );
-        assert_eq!(delegate.shared.character_for_session(42), None);
+        assert_eq!(delegate.shared.account.character_for_session(42), None);
 
         *delegate.account_id.lock().unwrap() = Some(100);
         assert_eq!(
@@ -817,7 +886,7 @@ mod tests {
         );
         assert_eq!(delegate.selected_character(), Some(character(22)));
         assert_eq!(
-            delegate.shared.character_for_session(42),
+            delegate.shared.account.character_for_session(42),
             Some(character(22))
         );
     }
@@ -843,8 +912,12 @@ mod tests {
             character_id: 22,
             class_ids: vec![1, 2],
         };
-        delegate.shared.bind_player_battle(100, active.clone());
-        delegate.shared.register_battle(
+        delegate
+            .shared
+            .domain
+            .battle
+            .bind_player_battle(100, active.clone());
+        delegate.shared.domain.battle.register_battle(
             5,
             BattleRecord {
                 battle_instance_id: 3,
@@ -853,8 +926,10 @@ mod tests {
         );
         delegate.shared.on_server_online(SERVICE_ID_BATTLE, 3);
         assert_eq!(delegate.validate_party_character_selection(100, 77), Ok(()));
-        let (character_id, resolved) =
-            resolve_select_character(77, delegate.shared.active_battle_for_player(100));
+        let (character_id, resolved) = resolve_select_character(
+            77,
+            delegate.shared.domain.battle.active_battle_for_player(100),
+        );
         assert_eq!(character_id, 22);
         assert_eq!(resolved, Some(active.clone()));
         delegate
@@ -947,7 +1022,7 @@ mod tests {
             (5, 30002, active.class_ids)
         );
         assert_eq!(delegate.selected_character(), Some(character(22)));
-        assert!(delegate.shared.session_in_battle(42));
+        assert!(delegate.shared.domain.battle.session_in_battle(42));
         assert!(receiver.try_recv().is_err());
     }
 
@@ -983,6 +1058,7 @@ mod tests {
         let delegate = delegate().await;
         delegate
             .shared
+            .account
             .account_sessions
             .lock()
             .unwrap()

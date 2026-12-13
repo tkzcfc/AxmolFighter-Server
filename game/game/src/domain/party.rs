@@ -1,8 +1,11 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use protocol::game::PartyMemberInfo;
 use protocol::types::{SceneInfo, TownMovement};
+
+use super::battle::ActivePlayerBattle;
 
 pub(crate) const PARTY_INVITE_TTL: Duration = Duration::from_secs(30);
 pub(crate) const PARTY_MEMBER_LIMIT: usize = 4;
@@ -57,21 +60,6 @@ pub(crate) struct PartyMember {
     pub online: bool,
 }
 
-impl From<&PartyMember> for PartyMemberInfo {
-    fn from(member: &PartyMember) -> Self {
-        Self {
-            player_id: member.player_id,
-            name: member.name.clone(),
-            class_id: member.class_id,
-            level: member.level,
-            slot: 0,
-            captain: false,
-            profession_id: member.profession_id,
-            online: member.online,
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PartySnapshot {
     pub party_id: u64,
@@ -80,54 +68,6 @@ pub(crate) struct PartySnapshot {
     pub members: Vec<PartyMember>,
     pub revision: u64,
     pub in_dungeon: bool,
-}
-
-impl PartySnapshot {
-    pub fn to_info(&self) -> protocol::game::PartyInfo {
-        protocol::game::PartyInfo {
-            party_id: self.party_id,
-            name: self.name.clone(),
-            leader_player_id: self.leader_player_id,
-            members: self.member_info(),
-            revision: self.revision,
-            in_dungeon: self.in_dungeon,
-        }
-    }
-
-    pub fn summary(&self) -> protocol::game::PartySummary {
-        protocol::game::PartySummary {
-            party_id: self.party_id,
-            name: self.name.clone(),
-            leader_player_id: self.leader_player_id,
-            leader_name: self
-                .members
-                .iter()
-                .find(|member| member.player_id == self.leader_player_id)
-                .map_or_else(String::new, |member| member.name.clone()),
-            member_count: self.members.len() as i32,
-            revision: self.revision,
-            in_dungeon: self.in_dungeon,
-        }
-    }
-}
-
-impl PartySnapshot {
-    pub fn member_info(&self) -> Vec<PartyMemberInfo> {
-        self.members
-            .iter()
-            .enumerate()
-            .map(|(slot, member)| PartyMemberInfo {
-                player_id: member.player_id,
-                name: member.name.clone(),
-                class_id: member.class_id,
-                level: member.level,
-                slot: slot as i32,
-                captain: member.player_id == self.leader_player_id,
-                profession_id: member.profession_id,
-                online: member.online,
-            })
-            .collect()
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -630,8 +570,8 @@ impl PartyAuthority {
 
     /// Preserve the member slot on a disconnect. A leader handoff is based on
     /// stable roster order, never on a later reconnect or a new session id.
-    /// If no member remains online, the party authority is dissolved while any
-    /// already-running dungeon record remains owned by GameShared.
+    /// When everyone goes offline, the party dissolves. PartyState keeps the
+    /// active dungeon record so the original run can still be settled.
     pub fn mark_offline(&mut self, player_id: i64) -> Option<PartySnapshot> {
         self.set_online(player_id, false)
     }
@@ -746,6 +686,300 @@ pub(crate) fn validate_name(name: &str) -> Result<(), PartyError> {
         return Err(PartyError::InvalidName);
     }
     Ok(())
+}
+
+pub(crate) struct PartyState {
+    pub(crate) party_authority: Mutex<PartyAuthority>,
+    pub(crate) party_dungeons: Mutex<HashMap<u32, PartyDungeonRecord>>,
+    pub(crate) party_dungeon_member_status: Mutex<HashMap<(u32, u32), PartyDungeonMemberStatus>>,
+    party_battle_route_attempts: Mutex<HashMap<(u32, u32), u32>>,
+    party_recovery_tasks: Mutex<HashSet<u32>>,
+    party_dungeon_counter: AtomicU64,
+}
+
+pub(crate) struct PartyRouteAttemptsGuard<'a> {
+    attempts: MutexGuard<'a, HashMap<(u32, u32), u32>>,
+}
+
+impl PartyRouteAttemptsGuard<'_> {
+    pub(crate) fn instance_for(&self, battle_id: u32, session_id: u32) -> Option<&u32> {
+        self.attempts.get(&(battle_id, session_id))
+    }
+
+    pub(crate) fn record_initial_bindings(
+        &mut self,
+        record: &PartyDungeonRecord,
+        sessions: &[u32],
+    ) {
+        for session_id in sessions {
+            self.attempts
+                .insert((record.battle_id, *session_id), record.battle_instance_id);
+        }
+    }
+}
+
+impl PartyState {
+    pub(super) fn new(seed_init: u64) -> Self {
+        Self {
+            party_authority: Mutex::new(PartyAuthority::default()),
+            party_dungeons: Mutex::new(HashMap::new()),
+            party_dungeon_member_status: Mutex::new(HashMap::new()),
+            party_battle_route_attempts: Mutex::new(HashMap::new()),
+            party_recovery_tasks: Mutex::new(HashSet::new()),
+            party_dungeon_counter: AtomicU64::new(seed_init.rotate_left(17).max(1)),
+        }
+    }
+
+    pub(crate) fn next_party_dungeon_id(&self) -> u64 {
+        loop {
+            let id = self.party_dungeon_counter.fetch_add(1, Ordering::Relaxed);
+            if id != 0 {
+                return id;
+            }
+        }
+    }
+
+    pub(crate) fn party_invitation_for(
+        &self,
+        target_player_id: i64,
+        from_player_id: i64,
+        now: Instant,
+    ) -> Option<PendingPartyInvite> {
+        self.party_authority
+            .lock()
+            .unwrap()
+            .invitation_for(target_player_id, from_player_id, now)
+    }
+
+    pub(crate) fn party_for_player(&self, player_id: i64) -> Option<PartySnapshot> {
+        self.party_authority.lock().unwrap().party_for(player_id)
+    }
+
+    pub(crate) fn party_has_offline_member(&self, party_id: u64) -> bool {
+        self.party_authority
+            .lock()
+            .unwrap()
+            .has_offline_member(party_id)
+    }
+
+    pub(crate) fn party_member_character_id(&self, player_id: i64) -> Option<i64> {
+        self.party_authority
+            .lock()
+            .unwrap()
+            .party_for(player_id)?
+            .members
+            .into_iter()
+            .find(|member| member.player_id == player_id)
+            .map(|member| member.character_id)
+    }
+
+    pub(crate) fn browse_parties(&self) -> Vec<PartySnapshot> {
+        self.party_authority.lock().unwrap().browse()
+    }
+
+    pub(crate) fn inspect_party(&self, party_id: u64) -> Option<PartySnapshot> {
+        self.party_authority.lock().unwrap().inspect(party_id)
+    }
+
+    pub(crate) fn party_for_member(&self, player_id: i64) -> Option<PartySnapshot> {
+        self.party_authority.lock().unwrap().party_for(player_id)
+    }
+
+    pub(crate) fn register_party_dungeon(
+        &self,
+        record: PartyDungeonRecord,
+    ) -> Result<(), PartyError> {
+        for member in &record.members {
+            let attempt = member
+                .enter_id
+                .checked_add(1)
+                .ok_or(PartyError::IdExhausted)?;
+            if member.enter_id == 0 || member.return_enter_id != attempt {
+                return Err(PartyError::InvalidMember);
+            }
+        }
+        let battle_id = record.battle_id;
+        let sessions: Vec<_> = record
+            .members
+            .iter()
+            .map(|member| member.session_id)
+            .collect();
+        self.party_dungeons
+            .lock()
+            .unwrap()
+            .insert(battle_id, record);
+        let mut status = self.party_dungeon_member_status.lock().unwrap();
+        for session_id in sessions {
+            status.insert((battle_id, session_id), PartyDungeonMemberStatus::Active);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn lock_route_attempts(&self) -> PartyRouteAttemptsGuard<'_> {
+        PartyRouteAttemptsGuard {
+            attempts: self.party_battle_route_attempts.lock().unwrap(),
+        }
+    }
+
+    pub(crate) fn clear_party_battle_route_attempts(&self) {
+        self.party_battle_route_attempts.lock().unwrap().clear();
+    }
+
+    pub(crate) fn mark_party_battle_route_attempt(
+        &self,
+        battle_id: u32,
+        session_id: u32,
+        battle_instance_id: u32,
+    ) -> bool {
+        let records = self.party_dungeons.lock().unwrap();
+        let Some(record) = records.get(&battle_id) else {
+            return false;
+        };
+        if record.battle_instance_id != battle_instance_id
+            || !record
+                .members
+                .iter()
+                .any(|member| member.session_id == session_id)
+        {
+            return false;
+        }
+        self.party_battle_route_attempts
+            .lock()
+            .unwrap()
+            .insert((battle_id, session_id), battle_instance_id);
+        true
+    }
+
+    pub(crate) fn clear_party_battle_route_attempt(
+        &self,
+        battle_id: u32,
+        session_id: u32,
+        battle_instance_id: u32,
+    ) {
+        let mut attempts = self.party_battle_route_attempts.lock().unwrap();
+        if attempts.get(&(battle_id, session_id)) == Some(&battle_instance_id) {
+            attempts.remove(&(battle_id, session_id));
+        }
+    }
+
+    pub(crate) fn party_dungeon_for_party(&self, party_id: u64) -> Option<PartyDungeonRecord> {
+        self.party_dungeons
+            .lock()
+            .unwrap()
+            .values()
+            .find(|record| record.party_id == party_id)
+            .cloned()
+    }
+
+    pub(crate) fn finish_party_dungeon_member_removal(
+        &self,
+        battle_id: u32,
+        party_dungeon_id: u64,
+        player_id: i64,
+        session_id: u32,
+        accepted: bool,
+    ) -> bool {
+        let records = self.party_dungeons.lock().unwrap();
+        let matches = records.get(&battle_id).is_some_and(|record| {
+            record.party_dungeon_id == party_dungeon_id
+                && record
+                    .members
+                    .iter()
+                    .any(|member| member.player_id == player_id && member.session_id == session_id)
+        });
+        if !matches {
+            return false;
+        }
+        let mut statuses = self.party_dungeon_member_status.lock().unwrap();
+        let state = statuses.entry((battle_id, session_id)).or_default();
+        if *state != PartyDungeonMemberStatus::Removing {
+            return false;
+        }
+        *state = if accepted {
+            PartyDungeonMemberStatus::Returning
+        } else {
+            PartyDungeonMemberStatus::Active
+        };
+        true
+    }
+
+    pub(crate) fn party_dungeon_member_status(
+        &self,
+        battle_id: u32,
+        session_id: u32,
+    ) -> PartyDungeonMemberStatus {
+        self.party_dungeon_member_status
+            .lock()
+            .unwrap()
+            .get(&(battle_id, session_id))
+            .copied()
+            .unwrap_or(PartyDungeonMemberStatus::Active)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn take_party_dungeon(&self, battle_id: u32) -> Option<PartyDungeonRecord> {
+        self.party_dungeons.lock().unwrap().remove(&battle_id)
+    }
+
+    pub(crate) fn clear_party_dungeon(&self, battle_id: u32) {
+        self.party_dungeons.lock().unwrap().remove(&battle_id);
+        self.party_dungeon_member_status
+            .lock()
+            .unwrap()
+            .retain(|(current_battle_id, _), _| *current_battle_id != battle_id);
+        self.party_battle_route_attempts
+            .lock()
+            .unwrap()
+            .retain(|(current_battle_id, _), _| *current_battle_id != battle_id);
+    }
+
+    pub(crate) fn party_dungeon(&self, battle_id: u32) -> Option<PartyDungeonRecord> {
+        self.party_dungeons.lock().unwrap().get(&battle_id).cloned()
+    }
+
+    pub(crate) fn party_join_request_for(
+        &self,
+        party_id: u64,
+        requester_player_id: i64,
+        now: Instant,
+    ) -> Option<PendingPartyJoin> {
+        self.party_authority
+            .lock()
+            .unwrap()
+            .join_request_for(party_id, requester_player_id, now)
+    }
+
+    pub(crate) fn try_schedule_party_recovery(&self, battle_id: u32) -> bool {
+        self.party_recovery_tasks.lock().unwrap().insert(battle_id)
+    }
+
+    pub(crate) fn finish_party_recovery(&self, battle_id: u32) {
+        self.party_recovery_tasks.lock().unwrap().remove(&battle_id);
+    }
+
+    pub(crate) fn clear_party_recovery_tasks(&self) {
+        self.party_recovery_tasks.lock().unwrap().clear();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn party_recovery_count(&self) -> usize {
+        self.party_recovery_tasks.lock().unwrap().len()
+    }
+
+    pub(crate) fn party_recovery_pending(&self, battle_id: u32) -> bool {
+        self.party_recovery_tasks
+            .lock()
+            .unwrap()
+            .contains(&battle_id)
+    }
+
+    pub(crate) fn is_party_dungeon_battle(&self, active: &ActivePlayerBattle) -> bool {
+        self.party_dungeons
+            .lock()
+            .unwrap()
+            .get(&active.battle_id)
+            .is_some_and(|record| record.battle_instance_id == active.battle_instance_id)
+    }
 }
 
 #[cfg(test)]

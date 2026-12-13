@@ -10,7 +10,8 @@ use backend_framework::session_delegate::SessionDelegate;
 use protocol::message_map::MessageType;
 use tracing::{debug, info, warn};
 
-use crate::scene::{SyncConfig, TownShared};
+use crate::rules::SyncConfig;
+use crate::scene::TownShared;
 use crate::tables::TownTables;
 
 pub struct TownDelegate {
@@ -231,6 +232,118 @@ mod tests {
             panic!("expected town scene players response");
         };
         response
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn queued_enter_recreates_presence_and_high_water_after_inline_game_offline() {
+        use backend_framework::codec::{BackendFrame, encode_frame, try_extract_frame};
+        use backend_framework::wire::{BACKEND_CMD_BUSINESS, BACKEND_CMD_CONTROL};
+        use protocol::gateway_internal::{ForwardToServerReq, ServerOfflinePush};
+        use protocol::message_map::{decode_message, encode_message};
+        use tokio_util::sync::CancellationToken;
+
+        let session = BackendSession::new(SERVICE_ID_TOWN, 7);
+        let delegate = Arc::new(TownDelegate::new(
+            session.clone(),
+            7,
+            SyncConfig::default(),
+            Arc::new(TownTables::from_ids([TownMapId(1001)]).unwrap()),
+        ));
+        session.set_delegate(delegate.clone());
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        session.set_gateway_tx(tx);
+        let shutdown = CancellationToken::new();
+        let dispatcher = session.start_server_dispatcher(shutdown.clone());
+        let control = |msg: MessageType| {
+            let (id, payload) = encode_message(&msg).unwrap();
+            session.handle_control_frame(BackendFrame {
+                cmd: BACKEND_CMD_CONTROL,
+                msg_id: id as u16,
+                serial: 0,
+                session_id: 0,
+                payload: payload.into(),
+            });
+        };
+        let snapshot = || {
+            delegate.shared.scene_players(
+                1,
+                TownScenePlayersReq {
+                    session_id: 10,
+                    player_id: 100,
+                    subscribed_only: false,
+                },
+            )
+        };
+        let (source, initial) = enter_request(1, 10, 100, 5);
+        delegate.on_server_request(source, initial).await.unwrap();
+        let before = snapshot();
+        assert_eq!(before.code, 0);
+        assert!(before.scene.is_some());
+        assert_eq!(before.enter_ids, [5]);
+        assert_eq!(before.accepted_enter_ids, [5]);
+
+        // No yield on this runtime until after both control frames and the cleanup snapshot.
+        let (_, queued) = enter_request(1, 10, 100, 6);
+        let (id, payload) = encode_message(&queued).unwrap();
+        control(MessageType::GatewayInternalForwardToServerReq(
+            ForwardToServerReq {
+                source_service_id: SERVICE_ID_GAME,
+                source_instance_id: 1,
+                target_service_id: SERVICE_ID_TOWN,
+                target_instance_id: 7,
+                payload: encode_frame(BACKEND_CMD_BUSINESS, id as u16, -42, 0, &payload).to_vec(),
+            },
+        ));
+        assert_eq!(snapshot().enter_ids, [5]);
+        control(MessageType::GatewayInternalServerOfflinePush(
+            ServerOfflinePush {
+                service_id: SERVICE_ID_GAME,
+                instance_id: 1,
+            },
+        ));
+        let absent = snapshot();
+        assert_eq!(absent.code, 0);
+        assert!(absent.scene.is_none() && absent.players.is_empty());
+        assert_eq!(absent.enter_ids, [0]);
+        assert_eq!(absent.accepted_enter_ids, [0]);
+        assert!(rx.try_recv().is_err());
+
+        // Characterize the risk: game offline does not invalidate the gateway queue.
+        let data = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+            .await
+            .expect("missing queued Enter reply")
+            .unwrap();
+        let outer = try_extract_frame(&mut data.as_ref().into())
+            .unwrap()
+            .unwrap();
+        let MessageType::GatewayInternalForwardToServerReq(reply) =
+            decode_message(outer.msg_id.into(), &outer.payload).unwrap()
+        else {
+            panic!("expected forwarded reply");
+        };
+        assert_eq!(
+            (reply.target_service_id, reply.target_instance_id),
+            (SERVICE_ID_GAME, 1)
+        );
+        let inner = try_extract_frame(&mut reply.payload.as_slice().into())
+            .unwrap()
+            .unwrap();
+        assert_eq!(inner.serial, 42);
+        let MessageType::TownInternalTownEnterSceneResp(entered) =
+            decode_message(inner.msg_id.into(), &inner.payload).unwrap()
+        else {
+            panic!("expected Enter reply");
+        };
+        assert_eq!((entered.code, entered.enter_id), (0, 6));
+        let after = snapshot();
+        assert_eq!(after.code, 0);
+        assert!(after.scene.is_some());
+        assert_eq!(after.scene, entered.scene);
+        assert_eq!(after.player_ids, [100]);
+        assert_eq!(after.enter_ids, [6]);
+        assert_eq!(after.accepted_enter_ids, [6]);
+        shutdown.cancel();
+        dispatcher.await.unwrap();
     }
 
     #[tokio::test]
