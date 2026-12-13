@@ -335,7 +335,7 @@ public:
         std::uint32_t catchUp      = 0;
         bool advanced              = false;
         while (m_sync->session().currentFrame() < target && catchUp < kMaxCatchUpFrames &&
-               m_sync->session().canAdvance())
+               m_sync->session().admitAdvance())
         {
             std::optional<mugen::sim::PlayerInput> input;
             if (m_sync->inputReady(localNowMs(now), m_sync->session().currentFrame() + 1))

@@ -10,6 +10,7 @@
 #include "mugen/sim/room/RoomRules.h"
 #include "mugen/sim/role/RoleSpawn.h"
 #include "mugen/sim/skill/LoadoutRules.h"
+#include "mugen/sim/view/HudView.h"
 
 #include <spdlog/spdlog.h>
 
@@ -489,8 +490,7 @@ void BattleRoom::handleRevive(std::uint32_t sessionId, const PB::Battle::BattleR
     if (!slot || !slot->connected || !slot->ready || !slot->startSent)
         return;
     const auto& world = m_authority->world();
-    const auto& room = world.ecs().singleton<mugen::sim::RoomState>();
-    if (!room.reviving || !mugen::sim::room::rules::canRevive(world))
+    if (!mugen::sim::view::readBattleRoom(world, {}).reviving || !mugen::sim::room::rules::canRevive(world))
         return;
     // 同帧多名队员的请求由房间导演合并为一次共用预算消耗。
     m_authority->submitSystem(m_authority->currentFrame() + 1,

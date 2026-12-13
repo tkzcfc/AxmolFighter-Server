@@ -64,6 +64,11 @@ void commandAndRollback(const WorldSetup& config)
 {
     LockstepAuthority authority(config);
     rollback::RollbackSession predicted(1, 2);
+    const auto initialHash = authority.world().hash();
+    expect(!authority.submitSystem(1, PauseCommand{}), "reject reserved pause before authority enqueue");
+    expect(!authority.submitSystem(1, SlowMotionCommand{}), "reject reserved slow motion before authority enqueue");
+    expect(authority.world().hash() == initialHash, "reserved admissions preserve authority world");
+    expect(authority.submitSystem(1, StoryResumeCommand{}), "supported command remains admissible");
     predicted.setWorld(worldFor(config));
     Replay replay;
     replay.configSchemaHash = 123;
@@ -71,6 +76,11 @@ void commandAndRollback(const WorldSetup& config)
     for (uint64_t frame = 1; frame <= 5; ++frame)
     {
         replay.frames.push_back(authority.step());
+        FrameInput decoded;
+        expect(decodeFrameInput(encodeFrameInput(replay.frames.back()), decoded), "confirmed frame decodes after rejection");
+        expect(decoded.systemCommands.size() == (frame == 1 ? 1u : 0u), "reserved commands never enter authority frames");
+        for (const auto& command : decoded.systemCommands)
+            predicted.addConfirmedSystem(frame, command);
         for (const auto& player : replay.frames.back().players)
             predicted.addConfirmedInput(frame, player.slot, player);
     }

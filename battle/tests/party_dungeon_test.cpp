@@ -10,6 +10,7 @@
 #include "mugen/sim/view/WorldView.h"
 #include "mugen/sim/net/NetCodec.h"
 #include "mugen/sim/room/RoomRules.h"
+#include "mugen/sim/room/RoomSpawnRules.h"
 
 #include <algorithm>
 
