@@ -1,4 +1,5 @@
 use dashmap::DashMap;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::config::GatewayConfig;
@@ -77,24 +78,25 @@ impl Router {
             .map(|(_, instance_id)| instance_id)
     }
 
-    pub fn unbind_all_by_instance(&self, service_id: u8, instance_id: u32) -> Vec<u32> {
-        let affected_sessions = self.sessions_bound_to_instance(service_id, instance_id);
+    pub fn unbind_all_by_instance(&self, service_id: u8, instance_id: u32) {
         self.bindings
             .retain(|(_, bound_service_id), bound_instance_id| {
                 !(*bound_service_id == service_id && *bound_instance_id == instance_id)
             });
-        affected_sessions
     }
 
     pub fn cleanup_session(&self, session_id: u32) {
         self.bindings.retain(|(sid, _), _| *sid != session_id);
     }
 
-    pub fn binding_count(&self, service_id: u8, instance_id: u32) -> usize {
-        self.bindings
-            .iter()
-            .filter(|entry| entry.key().1 == service_id && *entry.value() == instance_id)
-            .count()
+    pub fn binding_counts(&self, service_id: u8) -> HashMap<u32, usize> {
+        let mut counts = HashMap::new();
+        for entry in self.bindings.iter() {
+            if entry.key().1 == service_id {
+                *counts.entry(*entry.value()).or_default() += 1;
+            }
+        }
+        counts
     }
 
     pub fn service_has_unbound_route(&self, service_id: u8) -> bool {
@@ -107,13 +109,5 @@ impl Router {
         self.bindings
             .get(&(session_id, service_id))
             .map(|instance_id| *instance_id)
-    }
-
-    pub fn sessions_bound_to_instance(&self, service_id: u8, instance_id: u32) -> Vec<u32> {
-        self.bindings
-            .iter()
-            .filter(|entry| entry.key().1 == service_id && *entry.value() == instance_id)
-            .map(|entry| entry.key().0)
-            .collect()
     }
 }

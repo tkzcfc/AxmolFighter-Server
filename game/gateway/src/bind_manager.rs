@@ -84,9 +84,7 @@ impl BindManager {
                 .map(|tx| BindCandidate { instance_id, tx })
         } else {
             ctx.registry
-                .select_lowest_load_instance(service_id, |service_id, instance_id| {
-                    ctx.router.binding_count(service_id, instance_id)
-                })
+                .select_lowest_load_instance(service_id, |id| ctx.router.binding_counts(id))
         }
     }
 
@@ -384,6 +382,34 @@ mod tests {
 
         assert_eq!(frame_serial(recv_send(&mut requester_rx)), 100);
         assert_eq!(ctx.router.bound_instance(9001, 1), None);
+    }
+
+    #[test]
+    fn load_ties_use_service_binding_counts_then_instance_id() {
+        let ctx = test_context();
+        for id in [7, 3, 0] {
+            let (tx, _rx) = mpsc::unbounded_channel();
+            ctx.registry.register(100 + id, 1, id, tx);
+            ctx.registry.update_load(
+                100 + id,
+                1,
+                id,
+                if id == 0 { 30 } else { 20 },
+                true,
+                String::new(),
+            );
+        }
+        let choose = || BindManager::select(&ctx, 1, -1).unwrap().instance_id;
+        ctx.router.bind_service(1, 2, 3);
+        assert_eq!(choose(), 3);
+        ctx.router.bind_service(2, 1, 3);
+        assert_eq!(choose(), 7);
+        ctx.router.bind_service(3, 1, 7);
+        assert_eq!(choose(), 3);
+        ctx.router.unbind_all_by_instance(1, 7);
+        assert_eq!(choose(), 7);
+        assert_eq!(ctx.router.bound_instance(2, 1), Some(3));
+        assert_eq!(ctx.router.bound_instance(1, 2), Some(3));
     }
 
     #[test]

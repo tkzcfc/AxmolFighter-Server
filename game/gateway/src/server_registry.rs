@@ -1,6 +1,7 @@
 use bytes::Bytes;
 use dashmap::DashMap;
 use dashmap::mapref::entry::Entry;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::mpsc;
 
@@ -159,42 +160,41 @@ impl ServerRegistry {
             .map(|entry| entry.value().tx.clone())
     }
 
-    pub fn select_lowest_load_instance<F>(
+    pub fn select_lowest_load_instance(
         &self,
         service_id: u8,
-        binding_count: F,
-    ) -> Option<BindCandidate>
-    where
-        F: Fn(u8, u32) -> usize,
-    {
-        let mut candidates: Vec<_> = self
-            .conns
-            .iter()
-            .filter(|entry| entry.value().service_id == service_id)
-            .filter(|entry| {
-                let load = &entry.value().load;
-                load.accepting_bindings && load.load_score < 100
-            })
-            .map(|entry| {
-                let conn = entry.value();
-                (
-                    conn.load.load_score,
-                    binding_count(conn.service_id, conn.instance_id),
-                    conn.instance_id,
-                    conn.tx.clone(),
-                )
-            })
-            .collect();
-
-        // 同分时优先绑定少、实例号小的服务。
-        candidates.sort_by_key(|(load_score, binding_count, instance_id, _)| {
-            (*load_score, *binding_count, *instance_id)
-        });
-
-        candidates
-            .into_iter()
-            .map(|(_, _, instance_id, tx)| BindCandidate { instance_id, tx })
-            .next()
+        binding_counts: impl FnOnce(u8) -> HashMap<u32, usize>,
+    ) -> Option<BindCandidate> {
+        let mut candidates = Vec::new();
+        let mut lowest = 100;
+        for entry in self.conns.iter() {
+            let conn = entry.value();
+            let score = conn.load.load_score;
+            if conn.service_id != service_id
+                || !conn.load.accepting_bindings
+                || score >= 100
+                || score > lowest
+            {
+                continue;
+            }
+            if score < lowest {
+                lowest = score;
+                candidates.clear();
+            }
+            candidates.push(BindCandidate {
+                instance_id: conn.instance_id,
+                tx: conn.tx.clone(),
+            });
+        }
+        // Release registry shard guards before scanning bindings, and only scan for a tie.
+        if candidates.len() <= 1 {
+            return candidates.pop();
+        }
+        let counts = binding_counts(service_id);
+        candidates.into_iter().min_by_key(|candidate| {
+            let id = candidate.instance_id;
+            (counts.get(&id).copied().unwrap_or(0), id)
+        })
     }
 
     pub fn update_load(
@@ -301,7 +301,7 @@ mod tests {
         registry.update_load(101, 1, 1, 80, true, String::new());
         registry.update_load(102, 1, 2, 20, true, String::new());
 
-        let candidate = registry.select_lowest_load_instance(1, |_, _| 0);
+        let candidate = registry.select_lowest_load_instance(1, |_| panic!("unique minimum"));
 
         assert_eq!(candidate.map(|candidate| candidate.instance_id), Some(2));
     }
@@ -314,7 +314,7 @@ mod tests {
         registry.update_load(101, 1, 1, 1, false, String::new());
         registry.update_load(102, 1, 2, 90, true, String::new());
 
-        let candidate = registry.select_lowest_load_instance(1, |_, _| 0);
+        let candidate = registry.select_lowest_load_instance(1, |_| panic!("unique minimum"));
 
         assert_eq!(candidate.map(|candidate| candidate.instance_id), Some(2));
     }
@@ -327,7 +327,7 @@ mod tests {
         registry.update_load(101, 1, 1, 100, true, String::new());
         registry.update_load(102, 1, 2, 99, true, String::new());
 
-        let candidate = registry.select_lowest_load_instance(1, |_, _| 0);
+        let candidate = registry.select_lowest_load_instance(1, |_| panic!("unique minimum"));
 
         assert_eq!(candidate.map(|candidate| candidate.instance_id), Some(2));
     }
@@ -339,7 +339,7 @@ mod tests {
         register(&registry, 102, 2);
         registry.update_load(102, 1, 2, 50, true, String::new());
 
-        let candidate = registry.select_lowest_load_instance(1, |_, _| 0);
+        let candidate = registry.select_lowest_load_instance(1, |_| panic!("no candidates"));
 
         assert_eq!(candidate.map(|candidate| candidate.instance_id), Some(2));
     }

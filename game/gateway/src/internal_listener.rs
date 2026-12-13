@@ -151,6 +151,11 @@ impl InternalDelegate {
             return;
         }
 
+        let data = Self::service_status_frame(service_id, instance_id, online);
+        self.ctx.sessions.send_to_client(session_id, data);
+    }
+
+    fn service_status_frame(service_id: u8, instance_id: u32, online: bool) -> Bytes {
         let push = ServerStatusPush {
             services: vec![GatewayServiceStatus {
                 service_id: service_id as u32,
@@ -160,14 +165,19 @@ impl InternalDelegate {
         };
         let (msg_id, payload) =
             encode_message(&MessageType::GatewayClientServerStatusPush(push)).unwrap();
-        let client_data = encode_client_frame(CMD_GATEWAY_MESSAGE, msg_id as u16, 0, &payload);
-        self.ctx.sessions.send_to_client(session_id, client_data);
+        encode_client_frame(CMD_GATEWAY_MESSAGE, msg_id as u16, 0, &payload)
     }
 
     fn push_service_status(&self, service_id: u8, instance_id: u32, online: bool) {
+        let mut frame = None;
         for session_id in self.ctx.sessions.authenticated_sessions() {
-            if self.service_visible_to_session(session_id, service_id, instance_id) {
-                self.send_service_status_to_session(session_id, service_id, instance_id, online);
+            if self.service_visible_to_session(session_id, service_id, instance_id)
+                && self.ctx.sessions.is_authenticated(session_id)
+            {
+                let data = frame.get_or_insert_with(|| {
+                    Self::service_status_frame(service_id, instance_id, online)
+                });
+                self.ctx.sessions.send_to_client(session_id, data.clone());
             }
         }
     }
@@ -787,8 +797,8 @@ impl InternalDelegate {
         } else {
             self.ctx
                 .registry
-                .select_lowest_load_instance(target_service_id, |service_id, instance_id| {
-                    self.ctx.router.binding_count(service_id, instance_id)
+                .select_lowest_load_instance(target_service_id, |id| {
+                    self.ctx.router.binding_counts(id)
                 })
                 .map(|candidate| (candidate.instance_id, candidate.tx))
                 .ok_or((1, "no available service"))
@@ -895,6 +905,40 @@ mod tests {
             },
             route: vec![],
         })
+    }
+
+    #[test]
+    fn broadcast_shares_ordered_status_frames_only_with_visible_authenticated_sessions() {
+        let ctx = test_context();
+        let delegate = InternalDelegate::new(ctx.clone());
+        let client = |sid, authenticated, instance| {
+            let (tx, rx) = mpsc::unbounded_channel();
+            ctx.sessions.add(sid, tx);
+            if authenticated {
+                assert!(ctx.sessions.authenticate(sid));
+            }
+            ctx.router.bind_service(sid, 1, instance);
+            rx
+        };
+        let mut first = client(10, true, 7);
+        let mut second = client(11, true, 7);
+        let hidden = client(12, true, 8);
+        let unauthenticated = client(13, false, 7);
+        delegate.push_service_status(1, 7, true);
+        delegate.push_service_status(1, 7, false);
+        for online in [true, false] {
+            let WriterMessage::Send(a, true) = first.try_recv().unwrap() else {
+                panic!("missing first status")
+            };
+            let WriterMessage::Send(b, true) = second.try_recv().unwrap() else {
+                panic!("missing second status")
+            };
+            assert_eq!(a, InternalDelegate::service_status_frame(1, 7, online));
+            assert_eq!(a, b);
+            assert_eq!(a.as_ptr(), b.as_ptr());
+        }
+        assert!(first.is_empty() && second.is_empty());
+        assert!(hidden.is_empty() && unauthenticated.is_empty());
     }
 
     fn inbound_backend_frame(cmd: u8, msg_id: u16, serial: i32, session_id: u32) -> Bytes {
@@ -1293,7 +1337,7 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(ctx.router.binding_count(1, 7), 0);
+        assert_eq!(ctx.router.bound_instance(42, 1), None);
 
         let WriterMessage::Send(data, _) = rx.recv().await.unwrap() else {
             panic!("expected response frame");
