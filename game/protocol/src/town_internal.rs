@@ -425,6 +425,9 @@ pub struct TownScenePlayersReq {
     pub session_id: u32,
     #[prost(int64, tag = "2")]
     pub player_id: i64,
+    /// false 查询同场景全员（含远处队友），true 只查本人和当前 AOI 订阅的玩家。关闭 AOI 时均返回全员。
+    #[prost(bool, tag = "3")]
+    pub subscribed_only: bool,
 }
 /// Nested message and enum types in `TownScenePlayersReq`.
 pub mod town_scene_players_req {
@@ -477,6 +480,7 @@ pub struct TownScenePlayersResp {
     pub code: i32,
     #[prost(string, tag = "2")]
     pub message: ::prost::alloc::string::String,
+    /// 在场时按玩家 id 升序排列，players、enter_ids 和 accepted_enter_ids 按相同下标对应。
     #[prost(int64, repeated, tag = "3")]
     pub player_ids: ::prost::alloc::vec::Vec<i64>,
     #[prost(message, optional, tag = "4")]

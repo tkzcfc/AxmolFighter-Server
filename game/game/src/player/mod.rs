@@ -1,6 +1,10 @@
 mod account;
+mod account_gate;
 
 pub(crate) use account::{argon2_semaphore, generate_dummy_password_hash};
+#[cfg(test)]
+pub(crate) use account::VerifiedLogin;
+pub(crate) use account_gate::AccountGate;
 mod artifact_slot;
 mod battle;
 mod character;
@@ -13,29 +17,80 @@ mod story;
 mod town;
 pub(crate) use town::town_appearance_from_character;
 
+#[cfg(test)]
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use protocol::message_map::MessageType;
-use tracing::{debug, info, warn};
+use tracing::{debug, warn};
 
+use backend_framework::connection_identity::ConnectionIdentity;
+#[cfg(test)]
+use backend_framework::connection_identity::ConnectionIdentityOwner;
 use backend_framework::session_delegate::SessionDelegate;
 
 use crate::game_shared::GameShared;
+
+use self::account_gate::{AccountPermit, replaced_401};
+
+#[cfg(test)]
+mod account_dispatch_tests;
+#[cfg(test)]
+mod account_pg_tests;
 
 pub(crate) struct PlayerSessionDelegate {
     pub(crate) session_id: u32,
     pub(crate) account_id: Mutex<Option<i64>>,
     pub(crate) selected_character: Mutex<Option<protocol::types::CharacterInfo>>,
     pub(crate) shared: Arc<GameShared>,
+    pub(crate) identity: ConnectionIdentity,
+    #[cfg(test)]
+    identity_owner: Mutex<Option<ConnectionIdentityOwner>>,
+    #[cfg(test)]
+    handler_entries: AtomicU64,
+    #[cfg(test)]
+    storage_seam: Mutex<Option<StorageSeam>>,
+}
+
+struct CapturedDispatch {
+    account: i64,
+    session: u32,
+    character_id: Option<i64>,
+}
+
+#[cfg(test)]
+struct StorageSeam {
+    accepted: Option<tokio::sync::oneshot::Sender<()>>,
+    go: Option<tokio::sync::oneshot::Receiver<()>>,
+    done: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
+#[cfg(test)]
+pub(crate) struct StorageSeamHandles {
+    pub accepted: tokio::sync::oneshot::Receiver<()>,
+    pub go: tokio::sync::oneshot::Sender<()>,
+    pub done: tokio::sync::oneshot::Receiver<()>,
 }
 
 impl PlayerSessionDelegate {
-    pub(crate) fn new(session_id: u32, shared: Arc<GameShared>) -> Self {
+    pub(crate) fn new(
+        session_id: u32,
+        shared: Arc<GameShared>,
+        identity: ConnectionIdentity,
+    ) -> Self {
+        debug_assert_eq!(identity.session_id(), session_id);
         Self {
             session_id,
             account_id: Mutex::new(None),
             selected_character: Mutex::new(None),
             shared,
+            identity,
+            #[cfg(test)]
+            identity_owner: Mutex::new(None),
+            #[cfg(test)]
+            handler_entries: AtomicU64::new(0),
+            #[cfg(test)]
+            storage_seam: Mutex::new(None),
         }
     }
 
@@ -46,11 +101,129 @@ impl PlayerSessionDelegate {
     pub(crate) fn selected_character(&self) -> Option<protocol::types::CharacterInfo> {
         self.selected_character.lock().unwrap().clone()
     }
-}
 
-#[async_trait::async_trait]
-impl SessionDelegate for PlayerSessionDelegate {
-    async fn on_client_request(&self, msg: MessageType) -> anyhow::Result<MessageType> {
+    #[cfg(test)]
+    pub(crate) fn bind_fixture_identity(&self, owner: ConnectionIdentityOwner) {
+        *self.identity_owner.lock().unwrap() = Some(owner);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn revoke_identity(&self) {
+        if let Some(owner) = self.identity_owner.lock().unwrap().as_ref() {
+            owner.revoke();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn handler_entries(&self) -> u64 {
+        self.handler_entries.load(Ordering::SeqCst)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn install_storage_seam(&self) -> StorageSeamHandles {
+        let (accepted_tx, accepted_rx) = tokio::sync::oneshot::channel();
+        let (go_tx, go_rx) = tokio::sync::oneshot::channel();
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+        *self.storage_seam.lock().unwrap() = Some(StorageSeam {
+            accepted: Some(accepted_tx),
+            go: Some(go_rx),
+            done: Some(done_tx),
+        });
+        StorageSeamHandles {
+            accepted: accepted_rx,
+            go: go_tx,
+            done: done_rx,
+        }
+    }
+
+    #[cfg(test)]
+    async fn run_storage_seam(&self) {
+        let seam = self.storage_seam.lock().unwrap().take();
+        let Some(mut seam) = seam else {
+            return;
+        };
+        if let Some(accepted) = seam.accepted.take() {
+            let _ = accepted.send(());
+        }
+        if let Some(go) = seam.go.take() {
+            let _ = go.await;
+        }
+        *self.storage_seam.lock().unwrap() = Some(StorageSeam {
+            accepted: None,
+            go: None,
+            done: seam.done.take(),
+        });
+    }
+
+    #[cfg(test)]
+    fn finish_storage_seam(&self) {
+        if let Some(mut seam) = self.storage_seam.lock().unwrap().take() {
+            if let Some(done) = seam.done.take() {
+                let _ = done.send(());
+            }
+        }
+    }
+
+    fn captured_character_id(&self) -> Option<i64> {
+        self.selected_character()
+            .map(|character| character.character_id)
+    }
+
+    fn live_on_this_session(&self, account: i64) -> bool {
+        self.identity.is_active()
+            && self.shared.session_for_player(account) == Some(self.session_id)
+    }
+
+    fn dispatch_still_matches(&self, captured: &CapturedDispatch) -> bool {
+        self.live_on_this_session(captured.account)
+            && self.account_id() == Some(captured.account)
+            && self.captured_character_id() == captured.character_id
+    }
+
+    fn cleanup_original_if_invalid(&self, captured: &CapturedDispatch) {
+        if self.live_on_this_session(captured.account)
+            && self.account_id() == Some(captured.account)
+        {
+            return;
+        }
+        self.shared
+            .cleanup_account_session(captured.account, captured.session);
+        if captured.session == self.session_id {
+            *self.selected_character.lock().unwrap() = None;
+        }
+    }
+
+    async fn dispatch_serial(&self, msg: MessageType) -> anyhow::Result<MessageType> {
+        let Some(account) = self.account_id() else {
+            return self.dispatch_handler(msg, &mut None).await;
+        };
+        if !self.live_on_this_session(account) {
+            return Ok(replaced_401(&msg));
+        }
+        let captured = CapturedDispatch {
+            account,
+            session: self.session_id,
+            character_id: self.captured_character_id(),
+        };
+        let mut permit = Some(self.shared.account_gate.acquire(account).await);
+        if !self.dispatch_still_matches(&captured) {
+            self.cleanup_original_if_invalid(&captured);
+            return Ok(replaced_401(&msg));
+        }
+        let resp = self.dispatch_handler(msg, &mut permit).await;
+        self.cleanup_original_if_invalid(&captured);
+        resp
+    }
+
+    async fn dispatch_handler(
+        &self,
+        msg: MessageType,
+        permit: &mut Option<AccountPermit>,
+    ) -> anyhow::Result<MessageType> {
+        #[cfg(test)]
+        self.handler_entries.fetch_add(1, Ordering::SeqCst);
+        #[cfg(test)]
+        self.run_storage_seam().await;
         let resp = match msg {
             MessageType::GameLoginReq(req) => self.handle_login(req).await.into(),
             MessageType::GameRegisterReq(req) => self.handle_register(req).await.into(),
@@ -68,7 +241,9 @@ impl SessionDelegate for PlayerSessionDelegate {
             MessageType::GamePartyCreateReq(req) => self.handle_party_create(req).await.into(),
             MessageType::GamePartyInviteReq(req) => self.handle_party_invite(req).await.into(),
             MessageType::GamePartyRespondReq(req) => self.handle_party_respond(req).await.into(),
-            MessageType::GamePartyLeaveReq(req) => self.handle_party_leave(req).await.into(),
+            MessageType::GamePartyLeaveReq(req) => {
+                self.handle_party_leave(req, permit).await.into()
+            }
             MessageType::GamePartyKickReq(req) => self.handle_party_kick(req).await.into(),
             MessageType::GamePartyBrowseReq(req) => self.handle_party_browse(req).await.into(),
             MessageType::GamePartyInspectReq(req) => self.handle_party_inspect(req).await.into(),
@@ -81,7 +256,7 @@ impl SessionDelegate for PlayerSessionDelegate {
                 self.handle_party_transfer(req).await.into()
             }
             MessageType::GamePartyEnterDungeonReq(req) => {
-                self.handle_party_enter_dungeon(req).await.into()
+                self.handle_party_enter_dungeon(req, permit).await.into()
             }
             MessageType::GameEnterSceneReq(req) => self.handle_enter_scene(req).await.into(),
             MessageType::GameLeaveSceneReq(req) => self.handle_leave_scene(req).await.into(),
@@ -102,10 +277,26 @@ impl SessionDelegate for PlayerSessionDelegate {
             other => {
                 warn!("no request handler for session={}", self.session_id);
                 drop(other);
+                #[cfg(test)]
+                self.finish_storage_seam();
                 return Err(anyhow::anyhow!("unhandled message type"));
             }
         };
+        #[cfg(test)]
+        self.finish_storage_seam();
         Ok(resp)
+    }
+}
+
+#[async_trait::async_trait]
+impl SessionDelegate for PlayerSessionDelegate {
+    async fn on_client_request(&self, msg: MessageType) -> anyhow::Result<MessageType> {
+        match &msg {
+            MessageType::GameLoginReq(_) | MessageType::GameRegisterReq(_) => {
+                self.dispatch_handler(msg, &mut None).await
+            }
+            _ => self.dispatch_serial(msg).await,
+        }
     }
 
     async fn on_client_push(&self, msg: MessageType) -> anyhow::Result<()> {
@@ -120,19 +311,13 @@ impl SessionDelegate for PlayerSessionDelegate {
 
     async fn on_stop(&self) {
         debug!("session {} stopped", self.session_id);
-        // Session-offline is the authoritative disconnect event and preserves the
-        // member's party slot. on_stop is later cleanup, never voluntary departure.
-        self.shared.clear_session_runtime_state(self.session_id);
-        if let Some(account_id) = self.account_id() {
-            info!(
-                "session {} disconnected, clearing account_id {} from session map",
-                self.session_id, account_id
-            );
-            let mut account_sessions = self.shared.account_sessions.lock().unwrap();
-            // 确保只有当前 session 还能持有这个 account_id 时才移除，防止被已登录的新 session 覆盖
-            if account_sessions.get(&account_id).copied() == Some(self.session_id) {
-                account_sessions.remove(&account_id);
-            }
+        // Never await the account gate: an accepted write may still hold the permit.
+        if let Some(account_id) = self.account_id()
+            && let Some(_permit) = self.shared.account_gate.try_acquire(account_id)
+        {
+            self.shared.cleanup_account_session(account_id, self.session_id);
+        } else {
+            self.shared.clear_session_runtime_state(self.session_id);
         }
     }
 }

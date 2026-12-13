@@ -18,6 +18,7 @@ use tokio::task::JoinHandle;
 use subtle::ConstantTimeEq;
 use tracing::{debug, info, warn};
 
+use backend_framework::server_source::validate_instance_id;
 use base::net::{WriterMessage, session_delegate::SessionDelegate};
 
 use crate::bind_manager::BindRequester;
@@ -388,6 +389,15 @@ impl InternalDelegate {
                     "received register request service_id={} instance_id={} from internal session {}",
                     req.service_id, req.instance_id, self.session_id
                 );
+                // 注册是请求/响应握手。unbind/kick/bind 对非法 serial 仍执行副作用、只跳过回复；
+                // 注册成功却发不出合法 +id 回复，会让对端停在等待 ServerRegResp，同时网关已登记，形成幽灵注册。
+                let Some(reply_serial) = response_serial(serial) else {
+                    warn!(
+                        "internal session {} sent register with non-request serial {}, ignoring",
+                        self.session_id, serial
+                    );
+                    return Ok(());
+                };
                 let Some(tx) = self.tx.clone() else {
                     // 这种情况理论上不应该发生，因为注册请求来自连接的服务实例，而连接成功的前提是 writer 已经准备好。
                     warn!(
@@ -408,7 +418,7 @@ impl InternalDelegate {
                     };
                     let data = self.encode_control_frame(
                         MessageType::GatewayInternalServerRegResp(resp),
-                        serial,
+                        reply_serial,
                         0,
                     );
                     let _ = tx.send(WriterMessage::Send(data, true));
@@ -427,13 +437,23 @@ impl InternalDelegate {
                     };
                     let data = self.encode_control_frame(
                         MessageType::GatewayInternalServerRegResp(resp),
-                        serial,
+                        reply_serial,
                         0,
                     );
                     let _ = tx.send(WriterMessage::Send(data, true));
                     let _ = tx.send(WriterMessage::Close);
                     return Ok(());
                 };
+
+                if let Err(err) = validate_instance_id(req.instance_id) {
+                    // ServerRegResp 没有实例 ID 越界的错误码，直接断开并跳过登记和上线通知。
+                    warn!(
+                        "rejected register from internal session {}: {}",
+                        self.session_id, err
+                    );
+                    self.close();
+                    return Ok(());
+                }
 
                 let register_result = self.ctx.registry.register(
                     self.session_id,
@@ -519,7 +539,7 @@ impl InternalDelegate {
                 };
                 let data = self.encode_control_frame(
                     MessageType::GatewayInternalServerRegResp(resp),
-                    serial,
+                    reply_serial,
                     0,
                 );
                 let _ = tx.send(WriterMessage::Send(data, true));
@@ -948,6 +968,7 @@ mod tests {
         };
         let mut buf = BytesMut::from(data.as_ref());
         let frame = try_extract_backend_frame(&mut buf).unwrap().unwrap();
+        assert_eq!(frame.serial, 1);
         assert!(matches!(
             decode_message(frame.msg_id as u32, &frame.payload).unwrap(),
             MessageType::GatewayInternalServerRegResp(resp)
@@ -993,12 +1014,148 @@ mod tests {
         };
         let mut buf = BytesMut::from(data.as_ref());
         let frame = try_extract_backend_frame(&mut buf).unwrap().unwrap();
+        assert_eq!(frame.serial, 1);
         assert!(matches!(
             decode_message(frame.msg_id as u32, &frame.payload).unwrap(),
             MessageType::GatewayInternalServerRegResp(resp)
                 if resp.code == SERVER_REG_ERR_AUTH
         ));
         assert!(matches!(rx.try_recv(), Ok(WriterMessage::Close)));
+    }
+
+    fn register_req(
+        service_id: u32,
+        instance_id: u32,
+        auth_token: &str,
+    ) -> (u16, Bytes) {
+        let (msg_id, payload) = encode_message(&MessageType::GatewayInternalServerRegReq(
+            ::protocol::gateway_internal::ServerRegReq {
+                service_id,
+                instance_id,
+                load_score: 0,
+                accepting_bindings: true,
+                load_message: String::new(),
+                auth_token: auth_token.to_string(),
+            },
+        ))
+        .unwrap();
+        (msg_id as u16, Bytes::from(payload))
+    }
+
+    fn recv_register_resp(
+        rx: &mut mpsc::UnboundedReceiver<WriterMessage>,
+    ) -> (i32, ::protocol::gateway_internal::ServerRegResp) {
+        let WriterMessage::Send(data, _) = rx.try_recv().expect("expected register response") else {
+            panic!("expected register send");
+        };
+        let mut buf = BytesMut::from(data.as_ref());
+        let frame = try_extract_backend_frame(&mut buf).unwrap().unwrap();
+        match decode_message(frame.msg_id as u32, &frame.payload).unwrap() {
+            MessageType::GatewayInternalServerRegResp(resp) => (frame.serial, resp),
+            _ => panic!("expected ServerRegResp"),
+        }
+    }
+
+    #[tokio::test]
+    async fn register_success_replies_with_response_serial() {
+        for id in [0, 1, i32::MAX as u32] {
+            let ctx = test_context();
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            let mut delegate = InternalDelegate::new(ctx.clone());
+            delegate.session_id = 9001;
+            delegate.tx = Some(tx);
+
+            let (msg_id, payload) = register_req(0, id, "test-token");
+            delegate
+                .handle_internal(BACKEND_CMD_CONTROL, msg_id, -7, 0, payload)
+                .await
+                .unwrap();
+
+            assert_eq!(delegate.registered, Some((0, id)));
+            assert_eq!(ctx.registry.list_all(), vec![(0, id)]);
+            let (serial, resp) = recv_register_resp(&mut rx);
+            assert_eq!(serial, 7);
+            assert_eq!(resp.code, SERVER_REG_OK);
+            assert!(rx.try_recv().is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn out_of_range_instance_closes_without_registration_or_online_push() {
+        for id in [i32::MAX as u32 + 1, u32::MAX] {
+            let ctx = test_context();
+            let (peer_tx, mut peer_rx) = mpsc::unbounded_channel();
+            assert_eq!(
+                ctx.registry.register(9000, 2, 1, peer_tx),
+                RegisterResult::Registered
+            );
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            let mut delegate = InternalDelegate::new(ctx.clone());
+            delegate.session_id = 9001;
+            delegate.tx = Some(tx);
+
+            let (msg_id, payload) = register_req(0, id, "test-token");
+            delegate
+                .handle_internal(BACKEND_CMD_CONTROL, msg_id, -7, 0, payload)
+                .await
+                .unwrap();
+
+            assert!(matches!(rx.try_recv(), Ok(WriterMessage::Close)));
+            assert!(rx.try_recv().is_err());
+            assert!(delegate.registered.is_none());
+            assert_eq!(ctx.registry.list_all(), vec![(2, 1)]);
+            assert!(ctx.registry.find_by_instance(0, id).is_none());
+            assert!(peer_rx.try_recv().is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn register_auth_failure_replies_with_response_serial() {
+        let ctx = test_context();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let mut delegate = InternalDelegate::new(ctx.clone());
+        delegate.session_id = 9001;
+        delegate.tx = Some(tx);
+
+        // 认证失败优先于实例 ID 校验，仍按原请求序号返回认证错误。
+        let (msg_id, payload) = register_req(0, u32::MAX, "wrong-token");
+        delegate
+            .handle_internal(BACKEND_CMD_CONTROL, msg_id, -11, 0, payload)
+            .await
+            .unwrap();
+
+        assert!(delegate.registered.is_none());
+        assert!(ctx.registry.list_all().is_empty());
+        let (serial, resp) = recv_register_resp(&mut rx);
+        assert_eq!(serial, 11);
+        assert_eq!(resp.code, SERVER_REG_ERR_AUTH);
+        assert!(matches!(rx.try_recv(), Ok(WriterMessage::Close)));
+    }
+
+    #[tokio::test]
+    async fn register_invalid_serial_is_rejected_without_reply() {
+        let ctx = test_context();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let mut delegate = InternalDelegate::new(ctx.clone());
+        delegate.session_id = 9001;
+        delegate.tx = Some(tx);
+
+        let (msg_id, payload) = register_req(0, 1, "test-token");
+        for serial in [0, 5, i32::MIN] {
+            delegate
+                .handle_internal(
+                    BACKEND_CMD_CONTROL,
+                    msg_id,
+                    serial,
+                    0,
+                    payload.clone(),
+                )
+                .await
+                .unwrap();
+            assert!(delegate.registered.is_none());
+            assert!(ctx.registry.list_all().is_empty());
+            assert!(rx.try_recv().is_err());
+        }
     }
 
     #[tokio::test]

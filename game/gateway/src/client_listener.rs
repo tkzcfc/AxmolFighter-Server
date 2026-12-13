@@ -24,6 +24,10 @@ use crate::router::RouteTarget;
 
 const SERVER_STATUS_REQ_MSG_ID: u16 =
     ::protocol::gateway_client::server_status_req::MsgId::Id as u16;
+const SERVER_STATUS_PUSH_MSG_ID: u16 =
+    ::protocol::gateway_client::server_status_push::MsgId::Id as u16;
+const GATEWAY_ERROR_RESP_MSG_ID: u16 =
+    ::protocol::gateway_client::gateway_error_resp::MsgId::Id as u16;
 
 // 网关内部控制协议(gateway_internal.proto)的 msg_id 段，落在 game 路由范围内，
 // 客户端发送会被路由到 game 服当作内部控制消息处理，必须拦截。
@@ -35,8 +39,11 @@ const GATEWAY_INTERNAL_MSG_ID_LAST: u16 =
 const SERVICE_INTERNAL_MSG_ID_FIRST: u16 = 60000;
 
 /// 客户端永远不能发送的 msg_id。
+/// ServerStatusPush / GatewayErrorResp 是网关仅出站，落在 game 路由段内，不拦截会被当业务转发。
 fn is_client_forbidden_msg_id(msg_id: u16) -> bool {
-    (GATEWAY_INTERNAL_MSG_ID_FIRST..=GATEWAY_INTERNAL_MSG_ID_LAST).contains(&msg_id)
+    msg_id == SERVER_STATUS_PUSH_MSG_ID
+        || msg_id == GATEWAY_ERROR_RESP_MSG_ID
+        || (GATEWAY_INTERNAL_MSG_ID_FIRST..=GATEWAY_INTERNAL_MSG_ID_LAST).contains(&msg_id)
         || msg_id >= SERVICE_INTERNAL_MSG_ID_FIRST
 }
 
@@ -672,6 +679,8 @@ mod tests {
         let (mut delegate, mut backend_rx, mut client_rx) = authenticated_delegate(&ctx).await;
 
         for msg_id in [
+            SERVER_STATUS_PUSH_MSG_ID,
+            GATEWAY_ERROR_RESP_MSG_ID,
             GATEWAY_INTERNAL_MSG_ID_FIRST,
             GATEWAY_INTERNAL_MSG_ID_LAST,
             SERVICE_INTERNAL_MSG_ID_FIRST,

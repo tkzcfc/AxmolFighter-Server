@@ -290,7 +290,7 @@ battle::SerializedMessagePtr BattleServer::onBattleRejoin(battle::ServerSource s
     PB::BattleInternal::BattleRejoinReq req;
     if (!battle::parsePayload(req, frame.payload))
     {
-        resp.set_code(static_cast<std::int32_t>(battle::RejoinResult::NoBattle));
+        resp.set_code(5);
         resp.set_message("invalid BattleRejoinReq");
         return battle::makeSerializedMessage(resp);
     }

@@ -3,7 +3,7 @@ use protocol::types::*;
 use tracing::warn;
 
 use super::PlayerSessionDelegate;
-use super::battle::{RejoinOutcome, resolve_select_character};
+use super::battle::{resolve_select_character, select_rejoin_payload};
 use super::fashion_defaults;
 use crate::game_shared::GameShared;
 use crate::tables::{CharacterClassId, ProfessionId};
@@ -13,7 +13,10 @@ impl PlayerSessionDelegate {
         &self,
         _req: FetchCharacterListReq,
     ) -> FetchCharacterListResp {
-        let Some(account_id) = self.account_id() else {
+        let Some(account_id) = self
+            .account_id()
+            .filter(|&id| self.shared.session_for_player(id) == Some(self.session_id))
+        else {
             return FetchCharacterListResp {
                 code: 401,
                 message: "please log in first".to_string(),
@@ -42,7 +45,10 @@ impl PlayerSessionDelegate {
         &self,
         req: CreateCharacterReq,
     ) -> CreateCharacterResp {
-        let Some(account_id) = self.account_id() else {
+        let Some(account_id) = self
+            .account_id()
+            .filter(|&id| self.shared.session_for_player(id) == Some(self.session_id))
+        else {
             return CreateCharacterResp {
                 code: 401,
                 message: "please log in first".to_string(),
@@ -264,7 +270,7 @@ impl PlayerSessionDelegate {
             }
         };
 
-        // 账号仍在进行中的战斗里：强制选回参战角色并重连，不进城镇。
+        // 仍在 Duel 中的账号强制选回参战角色并重连，不进城镇。
         let (character_id, active_battle) =
             resolve_select_character(owned_id, self.shared.active_battle_for_player(account_id));
 
@@ -327,9 +333,11 @@ impl PlayerSessionDelegate {
         };
 
         let rejoin = match active_battle {
-            Some(active) => match self.rejoin_active_battle(account_id, active).await {
-                RejoinOutcome::Rejoined(info) => Some(info),
-                RejoinOutcome::Stale | RejoinOutcome::Unavailable => None,
+            Some(active) => match select_rejoin_payload(
+                self.rejoin_active_battle(account_id, active).await,
+            ) {
+                Ok(rejoin) => rejoin,
+                Err((code, message)) => return Self::select_character_error(code, message),
             },
             None => None,
         };
@@ -399,6 +407,12 @@ impl PlayerSessionDelegate {
                 return Err((409, "leave the party before switching character"));
             }
         }
+        // 离线回来的队员仍可能保留队籍，只有当前战斗索引指向副本时才拒绝选角。
+        if let Some(active) = self.shared.active_battle_for_player(account_id)
+            && self.shared.is_party_dungeon_battle(&active)
+        {
+            return Err((405, "player is in battle"));
+        }
         Ok(())
     }
 
@@ -445,6 +459,7 @@ enum CreateOutcome {
 mod tests {
     use std::sync::Arc;
 
+    use backend_framework::connection_identity::ConnectionIdentity;
     use backend_framework::codec::{BackendFrame, encode_frame, try_extract_frame};
     use backend_framework::delegate::BackendDelegate;
     use backend_framework::service_id::{SERVICE_ID_BATTLE, SERVICE_ID_GAME};
@@ -457,7 +472,8 @@ mod tests {
     use sqlx::postgres::PgPoolOptions;
 
     use super::*;
-    use crate::game_shared::{ActivePlayerBattle, PartyMember, PartyPresence};
+    use super::super::battle::{RejoinOutcome, select_rejoin_payload};
+    use crate::game_shared::{ActivePlayerBattle, BattleRecord, PartyMember, PartyPresence};
 
     async fn delegate() -> Arc<PlayerSessionDelegate> {
         let pool = PgPoolOptions::new()
@@ -470,7 +486,10 @@ mod tests {
             Arc::new(crate::tables::tests::sample_tables()),
             BackendSession::new(SERVICE_ID_GAME, 1),
         );
-        let delegate = Arc::new(PlayerSessionDelegate::new(42, shared));
+        let (identity, owner) = ConnectionIdentity::issue_owned(42);
+        let delegate = PlayerSessionDelegate::new(42, shared, identity);
+        delegate.bind_fixture_identity(owner);
+        let delegate = Arc::new(delegate);
         *delegate.account_id.lock().unwrap() = Some(100);
         delegate
             .shared
@@ -825,6 +844,14 @@ mod tests {
             class_ids: vec![1, 2],
         };
         delegate.shared.bind_player_battle(100, active.clone());
+        delegate.shared.register_battle(
+            5,
+            BattleRecord {
+                battle_instance_id: 3,
+                player_ids: vec![100, 200],
+            },
+        );
+        delegate.shared.on_server_online(SERVICE_ID_BATTLE, 3);
         assert_eq!(delegate.validate_party_character_selection(100, 77), Ok(()));
         let (character_id, resolved) =
             resolve_select_character(77, delegate.shared.active_battle_for_player(100));
@@ -922,5 +949,112 @@ mod tests {
         assert_eq!(delegate.selected_character(), Some(character(22)));
         assert!(delegate.shared.session_in_battle(42));
         assert!(receiver.try_recv().is_err());
+    }
+
+    #[test]
+    fn unavailable_rejoin_is_retryable_battle_error_not_successful_empty_rejoin() {
+        assert_eq!(
+            select_rejoin_payload(RejoinOutcome::Unavailable),
+            Err((405, "player is in battle"))
+        );
+        assert_eq!(select_rejoin_payload(RejoinOutcome::Stale), Ok(None));
+        let info = BattleRejoinInfo {
+            battle_id: 5,
+            ..Default::default()
+        };
+        assert_eq!(
+            select_rejoin_payload(RejoinOutcome::Rejoined(info.clone())).unwrap(),
+            Some(info)
+        );
+    }
+
+    fn create_req(class_id: i32, hair_id: i32, clothes_id: i32) -> CreateCharacterReq {
+        CreateCharacterReq {
+            name: "Hero".to_string(),
+            class_id,
+            gender: 0,
+            hair_id,
+            clothes_id,
+        }
+    }
+
+    #[tokio::test]
+    async fn create_and_list_reject_replaced_session_before_database() {
+        let delegate = delegate().await;
+        delegate
+            .shared
+            .account_sessions
+            .lock()
+            .unwrap()
+            .insert(100, 99);
+
+        let list = delegate
+            .handle_fetch_character_list(FetchCharacterListReq {})
+            .await;
+        assert_eq!(list.code, 401);
+        assert!(list.characters.is_empty());
+
+        let created = delegate
+            .handle_create_character(create_req(1, 101004, 101002))
+            .await;
+        assert_eq!(created.code, 401);
+        assert!(created.character.is_none());
+        assert_eq!(
+            delegate
+                .handle_create_character(create_req(3, 0, 0))
+                .await
+                .code,
+            401
+        );
+    }
+
+    #[tokio::test]
+    async fn create_character_keeps_class_and_look_errors_on_live_session() {
+        let delegate = delegate().await;
+        assert_eq!(
+            delegate
+                .handle_create_character(create_req(3, 101004, 101002))
+                .await
+                .code,
+            4
+        );
+        assert_eq!(
+            delegate
+                .handle_create_character(create_req(1, 1, 1))
+                .await
+                .code,
+            3
+        );
+
+        let list = delegate
+            .handle_fetch_character_list(FetchCharacterListReq {})
+            .await;
+        assert_eq!(
+            (list.code, list.message.as_str()),
+            (-1, "internal server error")
+        );
+        let created = delegate
+            .handle_create_character(create_req(1, 101004, 101002))
+            .await;
+        assert_eq!(
+            (created.code, created.message.as_str()),
+            (-1, "internal server error")
+        );
+
+        *delegate.account_id.lock().unwrap() = None;
+        assert_eq!(
+            delegate
+                .handle_fetch_character_list(FetchCharacterListReq {})
+                .await
+                .code,
+            401
+        );
+        assert_eq!(
+            delegate
+                .handle_create_character(create_req(1, 101004, 101002))
+                .await
+                .code,
+            401
+        );
     }
 }

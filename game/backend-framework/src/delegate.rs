@@ -3,6 +3,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use protocol::message_map::MessageType;
 
+use crate::connection_identity::ConnectionIdentity;
 use crate::server_source::ServerSource;
 use crate::session::BackendSession;
 use crate::session_delegate::SessionDelegate;
@@ -37,6 +38,7 @@ pub trait BackendDelegate: Send + Sync {
         &self,
         session_id: u32,
         session: Arc<BackendSession>,
+        identity: ConnectionIdentity,
     ) -> Box<dyn SessionDelegate>;
 
     /// 收到其他服务的 RPC 请求(msg 已由框架解码)。

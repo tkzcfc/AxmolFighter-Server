@@ -110,6 +110,8 @@ message TownScenePlayersReq {
 
     uint32 session_id = 1;
     int64 player_id = 2;
+    // false 查询同场景全员（含远处队友），true 只查本人和当前 AOI 订阅的玩家。关闭 AOI 时均返回全员。
+    bool subscribed_only = 3;
 }
 
 message TownScenePlayersResp {
@@ -117,6 +119,7 @@ message TownScenePlayersResp {
 
     int32 code = 1;
     string message = 2;
+    // 在场时按玩家 id 升序排列，players、enter_ids 和 accepted_enter_ids 按相同下标对应。
     repeated int64 player_ids = 3;
     PB.Types.SceneInfo scene = 4;
     repeated PB.Types.TownPlayerInfo players = 5;

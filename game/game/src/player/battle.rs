@@ -1,11 +1,13 @@
-use protocol::battle_internal::{BattleCancelReq, BattleCreateReq, BattleMode, BattleRejoinReq};
+use protocol::battle_internal::{
+    BattleCreateReq, BattleCreateResp, BattleMode, BattleRejoinReq,
+};
 use protocol::game::*;
 use protocol::gateway_internal::{BindServiceReq, UnbindServiceReq};
 use protocol::message_map::MessageType;
 use protocol::types::{BattlePlayerSpec, CharacterInfo, SkillSlotInfo};
 use tracing::warn;
 
-use crate::game_shared::{ActivePlayerBattle, BattleRecord, PendingDuel};
+use crate::game_shared::{ActivePlayerBattle, DuelRejoinDecision, PendingDuel};
 use crate::player::PlayerSessionDelegate;
 use crate::player::town::town_appearance_from_character;
 use crate::tables::{CharacterClassId, GameTables, ProfessionId};
@@ -22,10 +24,39 @@ const MAX_HERO_LEVEL: i32 = 150;
 pub(crate) enum RejoinOutcome {
     /// 已接回战斗，客户端应直接进入战斗界面而不是城镇。
     Rejoined(BattleRejoinInfo),
-    /// 战斗记录已过期（已结束 / 不存在），已丢弃，按普通选角进城镇。
+    /// 权威终局（战斗不存在 / 已结束 / 本玩家不可恢复）：已清本玩家该场次，可正常选角进城镇。
     Stale,
-    /// 基础设施暂时不可用（gateway / battle 服无响应），记录保留，本次按普通选角进城镇。
+    /// 非终局（通信失败 / 非法调用 / 解析错误 / 过期回复）：战斗保留，选角必须失败以便重试。
     Unavailable,
+}
+
+#[cfg(test)]
+impl RejoinOutcome {
+    pub(crate) fn rejoined(self) -> Option<BattleRejoinInfo> {
+        match self {
+            Self::Rejoined(info) => Some(info),
+            Self::Stale | Self::Unavailable => None,
+        }
+    }
+
+    pub(crate) fn is_stale(&self) -> bool {
+        matches!(self, Self::Stale)
+    }
+
+    pub(crate) fn is_unavailable(&self) -> bool {
+        matches!(self, Self::Unavailable)
+    }
+}
+
+/// 选角只在权威终局后才能成功进城；暂不可用必须带着可重试的战斗错误返回。
+pub(crate) fn select_rejoin_payload(
+    outcome: RejoinOutcome,
+) -> Result<Option<BattleRejoinInfo>, (i32, &'static str)> {
+    match outcome {
+        RejoinOutcome::Rejoined(info) => Ok(Some(info)),
+        RejoinOutcome::Stale => Ok(None),
+        RejoinOutcome::Unavailable => Err((405, "player is in battle")),
+    }
 }
 
 /// 选角时的重连决定：账号有进行中的战斗则必须选回参战角色并重连（忽略请求的角色），
@@ -63,8 +94,14 @@ impl PlayerSessionDelegate {
             return Self::duel_invite_error(404, "target player not online");
         };
 
+        // 进行中的战斗按 player_id 保留：开战绑定窗口内尚无 session 路由，但已不可再邀。
         if self.shared.session_in_battle(self.session_id)
             || self.shared.session_in_battle(target_session)
+            || self.shared.active_battle_for_player(account_id).is_some()
+            || self
+                .shared
+                .active_battle_for_player(req.target_player_id)
+                .is_some()
         {
             return Self::duel_invite_error(405, "player already in battle");
         }
@@ -229,6 +266,7 @@ impl PlayerSessionDelegate {
             party_dungeon_id: 0,
         });
 
+        let epoch = self.shared.battle_enrollment_epoch();
         let create_resp = match self
             .shared
             .request_server(ServerSource::any_instance(SERVICE_ID_BATTLE), create_req)
@@ -246,54 +284,69 @@ impl PlayerSessionDelegate {
                 create_resp.message
             });
         }
+
+        self.continue_duel_battle_after_create(
+            pending,
+            &challenger_char,
+            &target_char,
+            class_ids,
+            battle_id,
+            epoch,
+            create_resp,
+        )
+        .await
+    }
+
+    /// Create 已成功之后的编排：登记战斗与参战玩家、gateway 绑定、离城、推送开战。
+    async fn continue_duel_battle_after_create(
+        &self,
+        pending: &PendingDuel,
+        challenger_char: &CharacterInfo,
+        target_char: &CharacterInfo,
+        class_ids: Vec<i32>,
+        battle_id: u32,
+        epoch: u128,
+        create_resp: BattleCreateResp,
+    ) -> Result<(), String> {
         let battle_instance_id = create_resp.battle_instance_id;
 
-        // 先登记战斗与参战玩家，结果推送据此校验；后续任何一步失败都整体回滚。
-        self.shared.register_battle(
-            battle_id,
-            BattleRecord {
-                battle_instance_id,
-                player_ids: vec![pending.challenger_player_id, pending.target_player_id],
-            },
-        );
-        // 按 player_id 记录进行中的战斗：session 掉线后仍可据此重连。
-        for (player_id, character) in [
-            (pending.challenger_player_id, &challenger_char),
-            (pending.target_player_id, &target_char),
-        ] {
-            self.shared.bind_player_battle(
-                player_id,
-                ActivePlayerBattle {
-                    battle_id,
-                    battle_instance_id,
-                    room_id: PVP_DUEL_ROOM_ID,
-                    character_id: character.character_id,
-                    class_ids: class_ids.clone(),
-                },
-            );
+        if create_resp.battle_id != battle_id || i32::try_from(battle_instance_id).is_err() {
+            return Err("invalid duel create identity".into());
         }
+        let players = [challenger_char, target_char].map(|character| ActivePlayerBattle {
+            battle_id,
+            battle_instance_id,
+            room_id: PVP_DUEL_ROOM_ID,
+            character_id: character.character_id,
+            class_ids: class_ids.clone(),
+        });
+        let Some(start) = self.shared.prepare_duel(epoch, pending, players) else {
+            self.shared
+                .cancel_created_duel(battle_id, battle_instance_id, epoch, None)
+                .await;
+            return Err("duel participants or instance changed during create".into());
+        };
 
         // 失败时先撤销同一实例上的房间，避免留下会话路由阻止下一次决斗。
-        let mut bound_sessions = Vec::with_capacity(2);
-        for session_id in [pending.challenger_session, pending.target_session] {
+        let sessions = [pending.challenger_session, pending.target_session];
+        for (slot, session_id) in sessions.into_iter().enumerate() {
             if let Err(err) = self
                 .bind_battle_service(session_id, battle_instance_id)
                 .await
             {
-                self.rollback_duel_battle(battle_id, battle_instance_id, &bound_sessions)
-                    .await;
+                start.rollback(Some(slot)).await;
                 return Err(err);
             }
-            self.shared
-                .bind_battle_session(session_id, battle_id, battle_instance_id);
-            bound_sessions.push(session_id);
+            if !start.commit_bind(slot) {
+                start.rollback(Some(slot)).await;
+                return Err("duel ownership changed during bind".into());
+            }
         }
 
         // 双方离开城镇
-        for session_id in [pending.challenger_session, pending.target_session] {
+        for session_id in sessions {
             if !self.leave_town_for_session(session_id).await {
-                self.rollback_duel_battle(battle_id, battle_instance_id, &bound_sessions)
-                    .await;
+                start.rollback(None).await;
                 return Err(format!(
                     "session {} failed to leave town scene for duel",
                     session_id
@@ -302,68 +355,25 @@ impl PlayerSessionDelegate {
         }
 
         // 按 session 下发 DuelStartPush（各自对手信息）
-        for (session_id, opponent_player_id, opponent_name) in [
-            (
-                pending.challenger_session,
-                pending.target_player_id,
-                target_char.name.clone(),
-            ),
-            (
-                pending.target_session,
-                pending.challenger_player_id,
-                challenger_char.name.clone(),
-            ),
-        ] {
-            let push = MessageType::GameDuelStartPush(DuelStartPush {
+        let pushes = [
+            (pending.target_player_id, target_char.name.clone()),
+            (pending.challenger_player_id, challenger_char.name.clone()),
+        ]
+        .map(|(opponent_player_id, opponent_name)| {
+            MessageType::GameDuelStartPush(DuelStartPush {
                 battle_id,
                 room_id: PVP_DUEL_ROOM_ID,
                 opponent_player_id,
                 opponent_name,
                 class_ids: class_ids.clone(),
-            });
-            self.shared.send_msg(&push, 0, session_id);
+            })
+        });
+        if !start.publish(pushes) {
+            start.rollback(None).await;
+            return Err("duel ownership changed before start".into());
         }
 
         Ok(())
-    }
-
-    async fn rollback_duel_battle(
-        &self,
-        battle_id: u32,
-        battle_instance_id: u32,
-        bound_sessions: &[u32],
-    ) {
-        let cancel = MessageType::BattleInternalBattleCancelReq(BattleCancelReq { battle_id });
-        match self
-            .shared
-            .request_server(
-                ServerSource::new(SERVICE_ID_BATTLE, battle_instance_id as i32),
-                cancel,
-            )
-            .await
-        {
-            // 房间可能已因等待超时清理；不存在与撤销成功有相同的回滚后置条件。
-            Ok(MessageType::BattleInternalBattleCancelResp(resp)) if matches!(resp.code, 0 | 1) => {
-            }
-            Ok(MessageType::BattleInternalBattleCancelResp(resp)) => warn!(
-                "cancel duel battle failed battle={} instance={} code={}",
-                battle_id, battle_instance_id, resp.code
-            ),
-            Ok(_) => warn!(
-                "invalid battle cancel response battle={} instance={}",
-                battle_id, battle_instance_id
-            ),
-            Err(err) => warn!(
-                "cancel duel battle failed battle={} instance={}: {}",
-                battle_id, battle_instance_id, err
-            ),
-        }
-
-        for &session_id in bound_sessions {
-            self.unbind_battle_service(session_id).await;
-            self.shared.clear_battle_session(session_id);
-        }
-        self.shared.unregister_battle(battle_id);
     }
 
     /// 请求 gateway 把会话绑定到指定 battle 实例（后续 20000–29999 的客户端消息据此路由）。
@@ -382,14 +392,22 @@ impl PlayerSessionDelegate {
             .await
             .map_err(|e| format!("bind battle service failed: {}", e))?;
 
-        let code = match bind_resp {
-            MessageType::GatewayInternalBindServiceResp(resp) => resp.code,
-            _ => return Err("invalid bind service response".to_string()),
-        };
-        if code != 0 {
-            return Err(format!("bind battle service rejected: code={}", code));
+        match bind_resp {
+            MessageType::GatewayInternalBindServiceResp(resp) if resp.code != 0 => {
+                Err(format!("bind battle service rejected: code={}", resp.code))
+            }
+            MessageType::GatewayInternalBindServiceResp(resp)
+                if resp.session_id == session_id
+                    && resp.service_id == SERVICE_ID_BATTLE
+                    && resp.instance_id == battle_instance_id =>
+            {
+                Ok(())
+            }
+            MessageType::GatewayInternalBindServiceResp(_) => {
+                Err("bind battle service echo mismatch".to_string())
+            }
+            _ => Err("invalid bind service response".to_string()),
         }
-        Ok(())
     }
 
     async fn unbind_battle_service(&self, session_id: u32) {
@@ -405,9 +423,20 @@ impl PlayerSessionDelegate {
         }
     }
 
+    /// Gateway Unbind 没有 battle_id。仅在调用当下本 session 没有本地 battle 路由时，
+    /// 才撤本次重连尝试留下的 Gateway 绑定。检查与 RPC 之间不是跨 await 原子：
+    /// 路由仍可能在 await 中变化；本调用不扩展解绑协议。
+    async fn unbind_rejoin_gateway_if_unrouted(&self) {
+        if self.shared.session_in_battle(self.session_id) {
+            return;
+        }
+        self.unbind_battle_service(self.session_id).await;
+    }
+
     /// 选角时账号仍在进行中的战斗里：把本 session 重新接回 battle 实例。
     ///
-    /// 顺序：先 gateway 绑定（失败无副作用）→ 再通知 battle 改绑槽位（失败则回滚绑定）→ 最后记录 session 绑定。
+    /// 顺序：先记下精确归属 → gateway 绑定（失败无本地副作用）→ 再通知 battle 改绑槽位 →
+    /// 回复后在同一锁边界核对仍是同一 live 账号/玩家记录/BattleRecord 再绑定或只清本玩家。
     /// 开始参数与快照不在这里推：客户端此刻还没进入战斗界面，推送会丢；
     /// 客户端进入战斗界面后发 `BattleReadyReq`，battle 服在 Running 状态下补发 `BattleStartPush` + `BattleSnapshotPush`。
     pub(crate) async fn rejoin_active_battle(
@@ -415,6 +444,19 @@ impl PlayerSessionDelegate {
         account_id: i64,
         active: ActivePlayerBattle,
     ) -> RejoinOutcome {
+        let Some(attempt) =
+            self.shared
+                .capture_duel_rejoin_attempt(account_id, self.session_id, &active)
+        else {
+            return if self.shared.active_battle_for_player(account_id).is_none()
+                && self.shared.session_for_player(account_id) == Some(self.session_id)
+            {
+                RejoinOutcome::Stale
+            } else {
+                RejoinOutcome::Unavailable
+            };
+        };
+
         if let Err(err) = self
             .bind_battle_service(self.session_id, active.battle_instance_id)
             .await
@@ -442,37 +484,53 @@ impl PlayerSessionDelegate {
             Ok(MessageType::BattleInternalBattleRejoinResp(resp)) => resp,
             Ok(_) => {
                 warn!("unexpected battle rejoin response type");
-                self.unbind_battle_service(self.session_id).await;
+                self.unbind_rejoin_gateway_if_unrouted().await;
                 return RejoinOutcome::Unavailable;
             }
             Err(err) => {
                 warn!("battle rejoin request failed: {}", err);
-                self.unbind_battle_service(self.session_id).await;
+                self.unbind_rejoin_gateway_if_unrouted().await;
                 return RejoinOutcome::Unavailable;
             }
         };
-        if resp.code != 0 {
-            warn!(
-                "battle {} rejected rejoin of player {}: code={} message={}",
-                active.battle_id, account_id, resp.code, resp.message
-            );
-            self.unbind_battle_service(self.session_id).await;
-            // 战斗已不存在 / 已结束 / 玩家不在其中：记录已过期，丢弃后正常进城镇。
-            self.shared
-                .clear_player_battle(account_id, active.battle_id);
-            return RejoinOutcome::Stale;
-        }
 
-        self.shared.bind_battle_session(
-            self.session_id,
-            active.battle_id,
-            active.battle_instance_id,
-        );
-        RejoinOutcome::Rejoined(BattleRejoinInfo {
-            battle_id: active.battle_id,
-            room_id: active.room_id,
-            class_ids: active.class_ids,
-        })
+        let decision = match resp.code {
+            0 | 1 | 2 | 3 => self.shared.commit_duel_rejoin_reply(&attempt, resp.code),
+            4 | 5 => {
+                warn!(
+                    "battle {} rejected rejoin of player {}: code={} message={}",
+                    active.battle_id, account_id, resp.code, resp.message
+                );
+                DuelRejoinDecision::KeepUnavailable
+            }
+            code => {
+                warn!(
+                    "battle {} rejected rejoin of player {}: code={} message={}",
+                    active.battle_id, account_id, code, resp.message
+                );
+                DuelRejoinDecision::KeepUnavailable
+            }
+        };
+
+        match decision {
+            DuelRejoinDecision::Restore => RejoinOutcome::Rejoined(BattleRejoinInfo {
+                battle_id: active.battle_id,
+                room_id: active.room_id,
+                class_ids: active.class_ids,
+            }),
+            DuelRejoinDecision::ReleaseThisPlayer => {
+                self.unbind_rejoin_gateway_if_unrouted().await;
+                RejoinOutcome::Stale
+            }
+            DuelRejoinDecision::AlreadyCleared => {
+                self.unbind_rejoin_gateway_if_unrouted().await;
+                RejoinOutcome::Stale
+            }
+            DuelRejoinDecision::KeepUnavailable => {
+                self.unbind_rejoin_gateway_if_unrouted().await;
+                RejoinOutcome::Unavailable
+            }
+        }
     }
 
     fn character_for_session(
@@ -596,14 +654,16 @@ fn battle_hotbar(
 
 #[cfg(test)]
 mod tests {
+    mod duel_start;
     use std::sync::Arc;
 
+    use backend_framework::connection_identity::ConnectionIdentity;
     use backend_framework::codec::{BackendFrame, encode_frame, try_extract_frame};
     use backend_framework::service_id::SERVICE_ID_GAME;
     use backend_framework::session::BackendSession;
     use backend_framework::wire::{BACKEND_CMD_BUSINESS, BACKEND_CMD_CONTROL};
     use bytes::BytesMut;
-    use protocol::battle_internal::BattleCancelResp;
+    use protocol::battle_internal::{BattleCancelResp, BattleCreateResp};
     use protocol::gateway_internal::{ForwardToServerReq, UnbindServiceResp};
     use protocol::message_map::{decode_message, encode_message};
     use sqlx::postgres::PgPoolOptions;
@@ -637,26 +697,55 @@ mod tests {
         }
     }
 
-    fn rollback_shared() -> Arc<crate::game_shared::GameShared> {
-        let shared = crate::game_shared::GameShared::new(
+    fn pending_duel() -> PendingDuel {
+        PendingDuel {
+            challenger_session: 7,
+            challenger_player_id: 100,
+            target_session: 8,
+            target_player_id: 200,
+            created_at: std::time::Instant::now(),
+        }
+    }
+
+    async fn rollback_fixture(player: &PlayerSessionDelegate) {
+        let shared = &player.shared;
+        shared.account_sessions.lock().unwrap().extend([(100, 7), (200, 8)]);
+        let start = shared.prepare_duel(
+            shared.battle_enrollment_epoch(), &pending_duel(), [active(9, 11), active(9, 22)],
+        ).unwrap();
+        assert!(start.commit_bind(0) && start.commit_bind(1));
+        start.rollback(None).await;
+    }
+
+    fn lazy_shared() -> Arc<crate::game_shared::GameShared> {
+        crate::game_shared::GameShared::new(
             PgPoolOptions::new()
                 .connect_lazy("postgres://test:test@127.0.0.1/test")
                 .unwrap(),
             Arc::new(tables()),
             BackendSession::new(SERVICE_ID_GAME, 1),
-        );
-        shared.register_battle(
-            9,
-            BattleRecord {
-                battle_instance_id: 1,
-                player_ids: vec![100, 200],
-            },
-        );
-        shared.bind_player_battle(100, active(9, 11));
-        shared.bind_player_battle(200, active(9, 22));
-        shared.bind_battle_session(7, 9, 1);
-        shared.bind_battle_session(8, 9, 1);
+        )
+    }
+
+    fn login_town_player(
+        shared: &Arc<crate::game_shared::GameShared>,
+        session_id: u32,
+        account_id: i64,
+        character: protocol::types::CharacterInfo,
+    ) -> PlayerSessionDelegate {
         shared
+            .account_sessions
+            .lock()
+            .unwrap()
+            .insert(account_id, session_id);
+        shared.bind_town_session(session_id, 7);
+        shared.set_selected_character_for_session(session_id, character.clone());
+        let (identity, owner) = ConnectionIdentity::issue_owned(session_id);
+        let player = PlayerSessionDelegate::new(session_id, shared.clone(), identity);
+        player.bind_fixture_identity(owner);
+        *player.account_id.lock().unwrap() = Some(account_id);
+        *player.selected_character.lock().unwrap() = Some(character);
+        player
     }
 
     fn rpc_response(serial: i32, message: MessageType) -> BackendFrame {
@@ -682,12 +771,14 @@ mod tests {
                 message: "unexpected response".to_string(),
             })])
         {
-            let shared = rollback_shared();
+            let shared = lazy_shared();
             let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
             shared.session.set_gateway_tx(tx);
-            let player = PlayerSessionDelegate::new(8, shared.clone());
+            let (identity, owner) = ConnectionIdentity::issue_owned(8);
+            let player = PlayerSessionDelegate::new(8, shared.clone(), identity);
+            player.bind_fixture_identity(owner);
             let rollback = tokio::spawn(async move {
-                player.rollback_duel_battle(9, 1, &[7, 8]).await;
+                rollback_fixture(&player).await;
             });
 
             let frame = try_extract_frame(&mut BytesMut::from(rx.recv().await.unwrap().as_ref()))
@@ -764,12 +855,165 @@ mod tests {
 
     #[tokio::test]
     async fn duel_rollback_continues_when_cancel_cannot_be_sent() {
-        let shared = rollback_shared();
-        let player = PlayerSessionDelegate::new(8, shared.clone());
-        player.rollback_duel_battle(9, 1, &[7, 8]).await;
+        let shared = lazy_shared();
+        let (identity, owner) = ConnectionIdentity::issue_owned(8);
+        let player = PlayerSessionDelegate::new(8, shared.clone(), identity);
+        player.bind_fixture_identity(owner);
+        rollback_fixture(&player).await;
         assert!(!shared.session_in_battle(7) && !shared.session_in_battle(8));
         assert_eq!(shared.active_battle_for_player(100), None);
         assert_eq!(shared.active_battle_for_player(200), None);
+    }
+
+    #[tokio::test]
+    async fn duel_invite_rejects_retained_active_during_start_bind_window() {
+        let shared = lazy_shared();
+        let alice = character(11, "Alice", 2, 42);
+        let bob = character(22, "Bob", 4, 37);
+        let carol = character(33, "Carol", 2, 40);
+        let starter = login_town_player(&shared, 7, 100, alice.clone());
+        let target = login_town_player(&shared, 8, 200, bob.clone());
+        let third = login_town_player(&shared, 9, 300, carol);
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        shared.session.set_gateway_tx(tx);
+        let _transition = shared.try_begin_transition(&[7, 8]).unwrap();
+
+        let specs =
+            build_duel_player_specs(&tables(), 7, 100, &alice, 8, 200, &bob).unwrap();
+        let class_ids = class_ids_by_slot(&specs);
+        let pending = PendingDuel {
+            challenger_session: 7,
+            challenger_player_id: 100,
+            target_session: 8,
+            target_player_id: 200,
+            created_at: std::time::Instant::now(),
+        };
+        let continuation = tokio::spawn(async move {
+            target
+                .continue_duel_battle_after_create(
+                    &pending,
+                    &alice,
+                    &bob,
+                    class_ids,
+                    9,
+                    target.shared.battle_enrollment_epoch(),
+                    BattleCreateResp {
+                        code: 0,
+                        message: String::new(),
+                        battle_id: 9,
+                        battle_instance_id: 1,
+                    },
+                )
+                .await
+        });
+
+        let frame = try_extract_frame(&mut BytesMut::from(rx.recv().await.unwrap().as_ref()))
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            decode_message(frame.msg_id as u32, &frame.payload).unwrap(),
+            MessageType::GatewayInternalBindServiceReq(req)
+                if req.session_id == 7
+                    && req.service_id == SERVICE_ID_BATTLE
+                    && req.target_instance_id == 1
+        ));
+        assert!(shared.session_in_town(7) && shared.session_in_town(8) && shared.session_in_town(9));
+        assert!(!shared.session_in_battle(7) && !shared.session_in_battle(8));
+        assert_eq!(shared.active_battle_for_player(100), Some(active(9, 11)));
+        assert_eq!(shared.active_battle_for_player(200), Some(active(9, 22)));
+        assert_eq!(shared.active_battle_for_player(300), None);
+
+        let to_held = third
+            .handle_duel_invite(DuelInviteReq {
+                target_player_id: 200,
+            })
+            .await;
+        assert_eq!(to_held.code, 405);
+        assert_eq!(to_held.message, "player already in battle");
+        assert!(!shared.has_pending_duel_from(9));
+        assert!(shared.find_pending_duel_for_target(8).is_none());
+
+        let from_held = starter
+            .handle_duel_invite(DuelInviteReq {
+                target_player_id: 300,
+            })
+            .await;
+        assert_eq!(from_held.code, 405);
+        assert_eq!(from_held.message, "player already in battle");
+        assert!(!shared.has_pending_duel_from(7));
+        assert!(shared.find_pending_duel_for_target(9).is_none());
+        assert!(
+            rx.try_recv().is_err(),
+            "invite must not push while start bind is withheld"
+        );
+
+        continuation.abort();
+        assert!(continuation.await.unwrap_err().is_cancelled());
+        assert!(shared.preparing_duels.lock().unwrap().is_empty());
+        assert_eq!(shared.active_battle_for_player(100), None);
+    }
+
+    #[tokio::test]
+    async fn duel_invite_pending_pushes_when_both_in_town_without_battle() {
+        let shared = lazy_shared();
+        let challenger = login_town_player(&shared, 7, 100, character(11, "Alice", 2, 42));
+        let _target = login_town_player(&shared, 8, 200, character(22, "Bob", 4, 37));
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        shared.session.set_gateway_tx(tx);
+
+        let resp = challenger
+            .handle_duel_invite(DuelInviteReq {
+                target_player_id: 200,
+            })
+            .await;
+        assert_eq!(resp.code, 0);
+        assert!(resp.message.is_empty());
+        assert!(shared.has_pending_duel_from(7));
+        let pending = shared.find_pending_duel_for_target(8).expect("pending invite");
+        assert_eq!(
+            (
+                pending.challenger_session,
+                pending.challenger_player_id,
+                pending.target_session,
+                pending.target_player_id
+            ),
+            (7, 100, 8, 200)
+        );
+
+        let frame = try_extract_frame(&mut BytesMut::from(rx.recv().await.unwrap().as_ref()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(frame.session_id, 8);
+        assert_eq!(frame.serial, 0);
+        assert!(matches!(
+            decode_message(frame.msg_id as u32, &frame.payload).unwrap(),
+            MessageType::GameDuelInvitePush(push)
+                if push.from_player_id == 100
+                    && push.from_name == "Alice"
+                    && push.from_class_id == 2
+        ));
+    }
+
+    #[tokio::test]
+    async fn duel_invite_rejects_when_target_has_battle_session_route() {
+        let shared = lazy_shared();
+        let challenger = login_town_player(&shared, 7, 100, character(11, "Alice", 2, 42));
+        let _target = login_town_player(&shared, 8, 200, character(22, "Bob", 4, 37));
+        shared.bind_battle_session(8, 9, 1);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        shared.session.set_gateway_tx(tx);
+
+        let resp = challenger
+            .handle_duel_invite(DuelInviteReq {
+                target_player_id: 200,
+            })
+            .await;
+        assert_eq!(resp.code, 405);
+        assert_eq!(resp.message, "player already in battle");
+        assert!(!shared.has_pending_duel_from(7));
+        assert!(shared.find_pending_duel_for_target(8).is_none());
+        assert!(rx.try_recv().is_err(), "rejected invite must not push");
     }
 
     #[test]

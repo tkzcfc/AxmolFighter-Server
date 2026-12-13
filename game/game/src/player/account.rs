@@ -22,6 +22,9 @@ const ARGON2_P_COST: u32 = 1;
 
 const LOGIN_INVALID_CREDENTIALS: &str = "invalid account or password";
 const INTERNAL_ERROR: &str = "internal server error";
+/// LoginResp.code=401，与其它 game RPC 的 invalid login/session 相同。
+const LOGIN_ACCOUNT_SWITCH: &str = "account switch requires a new connection";
+const LOGIN_STALE_SESSION: &str = "session is no longer the live account session";
 
 fn password_hasher() -> Argon2<'static> {
     let params = Params::new(ARGON2_M_KIB, ARGON2_T_COST, ARGON2_P_COST, None)
@@ -88,6 +91,30 @@ fn register_error(code: i32, message: &str) -> RegisterResp {
         code,
         message: message.to_string(),
         player_id: 0,
+    }
+}
+
+/// 账号行与密码均已确认后的身份；角色上限由调用方在查询后传入。
+pub(crate) struct VerifiedLogin {
+    pub(crate) player_id: i64,
+    pub(crate) nickname: String,
+    pub(crate) account: String,
+}
+
+fn login_success(verified: &VerifiedLogin, max_character_count: i32) -> LoginResp {
+    LoginResp {
+        code: 0,
+        message: String::new(),
+        player_id: verified.player_id,
+        nickname: verified.nickname.clone(),
+        server_config: Some(ServerConfig {
+            max_character_count,
+        }),
+        account_info: Some(AccountInfo {
+            player_id: verified.player_id,
+            account: verified.account.clone(),
+            nickname: verified.nickname.clone(),
+        }),
     }
 }
 
@@ -164,24 +191,70 @@ impl PlayerSessionDelegate {
             }
         };
 
-        *self.account_id.lock().unwrap() = Some(player_id);
-        *self.selected_character.lock().unwrap() = None;
-        self.shared.bind_account(self.session_id, player_id).await;
-
-        LoginResp {
-            code: 0,
-            message: String::new(),
-            player_id,
-            nickname: nickname.clone(),
-            server_config: Some(ServerConfig {
-                max_character_count,
-            }),
-            account_info: Some(AccountInfo {
+        // 查询与 Argon2 都已通过；身份提交不再读库，失败路径也不会走到这里。
+        self.complete_authenticated_login(
+            VerifiedLogin {
                 player_id,
-                account: req.account,
                 nickname,
-            }),
+                account: req.account,
+            },
+            max_character_count,
+        )
+        .await
+    }
+
+    /// 本连接的 live 身份以 account_sessions 为准，避免仅凭本地残留账号去抢已易主的绑定。
+    /// Credential SQL/Argon2 stays outside the gate; bind and same-account retry serialize here.
+    pub(crate) async fn complete_authenticated_login(
+        &self,
+        verified: VerifiedLogin,
+        max_character_count: i32,
+    ) -> LoginResp {
+        if !self.identity.is_active() {
+            return login_error(401, LOGIN_STALE_SESSION);
         }
+        let local_account_id = self.account_id();
+        let live_account_id = local_account_id
+            .filter(|&id| self.shared.session_for_player(id) == Some(self.session_id));
+
+        if let Some(current) = live_account_id {
+            if current != verified.player_id {
+                return login_error(401, LOGIN_ACCOUNT_SWITCH);
+            }
+            let _permit = self.shared.account_gate.acquire(verified.player_id).await;
+            if !self.identity.is_active()
+                || self.shared.session_for_player(current) != Some(self.session_id)
+            {
+                return login_error(401, LOGIN_STALE_SESSION);
+            }
+            return login_success(&verified, max_character_count);
+        }
+
+        if local_account_id.is_some() {
+            return login_error(401, LOGIN_STALE_SESSION);
+        }
+
+        let _permit = self.shared.account_gate.acquire(verified.player_id).await;
+        if !self.identity.is_active() {
+            return login_error(401, LOGIN_STALE_SESSION);
+        }
+        let local_account_id = self.account_id();
+        let live_account_id = local_account_id
+            .filter(|&id| self.shared.session_for_player(id) == Some(self.session_id));
+        if let Some(current) = live_account_id {
+            if current != verified.player_id {
+                return login_error(401, LOGIN_ACCOUNT_SWITCH);
+            }
+            return login_success(&verified, max_character_count);
+        }
+        if local_account_id.is_some() {
+            return login_error(401, LOGIN_STALE_SESSION);
+        }
+
+        *self.account_id.lock().unwrap() = Some(verified.player_id);
+        self.shared
+            .bind_account_commit(self.session_id, verified.player_id);
+        login_success(&verified, max_character_count)
     }
 
     pub(crate) async fn handle_register(&self, req: RegisterReq) -> RegisterResp {
@@ -270,4 +343,14 @@ mod tests {
         assert!(hash.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"));
         assert!(PasswordHash::new(&hash).is_ok());
     }
+
+    #[test]
+    fn wrong_password_fails_with_real_argon2_verifier() {
+        let hash = hash_password("correct-secret").unwrap();
+        assert!(!verify_password("wrong-secret", &hash).unwrap());
+        assert!(verify_password("correct-secret", &hash).unwrap());
+    }
 }
+
+#[cfg(test)]
+mod login_policy;

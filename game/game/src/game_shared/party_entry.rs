@@ -1,0 +1,265 @@
+use super::*;
+
+impl PartyDungeonRecord {
+    // Return attempts may advance during recovery. The run and its ordered seats are frozen.
+    fn owns_entry(
+        &self,
+        battles: &HashMap<u32, BattleRecord>,
+        runs: &HashMap<u32, PartyDungeonRecord>,
+    ) -> bool {
+        let Some(active) = battles.get(&self.battle_id) else {
+            return false;
+        };
+        let Some(run) = runs.get(&self.battle_id) else {
+            return false;
+        };
+        active.battle_instance_id == self.battle_instance_id
+            && run.battle_id == self.battle_id
+            && run.battle_instance_id == self.battle_instance_id
+            && run.party_dungeon_id == self.party_dungeon_id
+            && run.party_id == self.party_id
+            && run.copy_id == self.copy_id
+            && run.room_id == self.room_id
+            && active
+                .player_ids
+                .iter()
+                .copied()
+                .eq(self.members.iter().map(|m| m.player_id))
+            && run
+                .members
+                .iter()
+                .map(|m| (m.player_id, m.session_id))
+                .eq(self.members.iter().map(|m| (m.player_id, m.session_id)))
+    }
+}
+
+impl GameShared {
+    pub(crate) fn party_entry_active(&self, record: &PartyDungeonRecord) -> bool {
+        // A result claims the active record before scheduling recovery. Its task may
+        // even have finished by the time a pending Cancel response arrives.
+        let active = self.active_battles.lock().unwrap();
+        let runs = self.party_dungeons.lock().unwrap();
+        record.owns_entry(&active, &runs) && !self.party_recovery_pending(record.battle_id)
+    }
+
+    pub(crate) fn commit_party_entry_players(
+        &self,
+        party: &PartySnapshot,
+        record: &PartyDungeonRecord,
+    ) -> bool {
+        self.commit_party_entry(party, record, None)
+    }
+
+    pub(crate) fn commit_party_entry_route(
+        &self,
+        party: &PartySnapshot,
+        record: &PartyDungeonRecord,
+        slot: usize,
+    ) -> bool {
+        self.commit_party_entry(party, record, Some(slot))
+    }
+
+    // Create commits the entire player batch. Each Bind commits one route in roster order.
+    // Hold the same lifecycle, login and battle locks through validation and mutation.
+    fn commit_party_entry(
+        &self,
+        party: &PartySnapshot,
+        record: &PartyDungeonRecord,
+        route_slot: Option<usize>,
+    ) -> bool {
+        let id = record.battle_id;
+        let instance = record.battle_instance_id;
+        let lifecycle = self.battle_service_lifecycle.lock().unwrap();
+        let sessions = self.account_sessions.lock().unwrap();
+        let authority = self.party_authority.lock().unwrap();
+        let active = self.active_battles.lock().unwrap();
+        let runs = self.party_dungeons.lock().unwrap();
+        if lifecycle.instances.get(&instance) == Some(&false)
+            || !record.owns_entry(&active, &runs)
+            || self.party_recovery_pending(id)
+            || !party.in_dungeon
+            || party.party_id != record.party_id
+            || authority.inspect(party.party_id).as_ref() != Some(party)
+            || party.members.len() != record.members.len()
+        {
+            return false;
+        }
+        let statuses = self.party_dungeon_member_status.lock().unwrap();
+        let characters = self.selected_characters.lock().unwrap();
+        let mut players = self.player_battles.lock().unwrap();
+        let mut routes = self.battle_sessions.lock().unwrap();
+        let class_ids: Vec<_> = party.members.iter().map(|m| m.class_id).collect();
+        for (slot, (member, seat)) in party.members.iter().zip(&record.members).enumerate() {
+            let sid = seat.session_id;
+            let pid = seat.player_id;
+            if member.player_id != pid
+                || !member.online
+                || sessions.get(&pid) != Some(&sid)
+                || statuses.get(&(id, sid)) != Some(&PartyDungeonMemberStatus::Active)
+                || characters.get(&sid).is_none_or(|character| {
+                    character.character_id != member.character_id
+                        || character.class_id != member.class_id
+                })
+            {
+                return false;
+            }
+            let player_matches = match route_slot {
+                None => !players.contains_key(&pid),
+                Some(_) => players.get(&pid).is_some_and(|player| {
+                    player.battle_id == id
+                        && player.battle_instance_id == instance
+                        && player.room_id == record.room_id
+                        && player.character_id == member.character_id
+                        && player.class_ids == class_ids
+                }),
+            };
+            let already_bound = route_slot.is_some_and(|next| slot < next);
+            let route_matches = match routes.get(&sid) {
+                Some(route) => {
+                    already_bound && route.battle_id == id && route.battle_instance_id == instance
+                }
+                None => !already_bound,
+            };
+            if !player_matches || !route_matches {
+                return false;
+            }
+        }
+        if let Some(slot) = route_slot {
+            let Some(seat) = record.members.get(slot) else {
+                return false;
+            };
+            let sid = seat.session_id;
+            let attempts = self.party_battle_route_attempts.lock().unwrap();
+            if attempts.get(&(id, sid)) != Some(&instance) {
+                return false;
+            }
+            let mut by_instance = self.battle_instance_sessions.lock().unwrap();
+            routes.insert(
+                sid,
+                BattleSessionState {
+                    battle_id: id,
+                    battle_instance_id: instance,
+                },
+            );
+            by_instance.entry(instance).or_default().insert(sid);
+        } else {
+            for member in &party.members {
+                players.insert(
+                    member.player_id,
+                    ActivePlayerBattle {
+                        battle_id: id,
+                        battle_instance_id: instance,
+                        room_id: record.room_id,
+                        character_id: member.character_id,
+                        class_ids: class_ids.clone(),
+                    },
+                );
+            }
+        }
+        true
+    }
+
+    // A rollback can lose ownership between retries. The Gateway unbind is keyed
+    // only by session, so validate the current route through the enqueue itself.
+    async fn unbind_cancelled_party_entry(
+        &self,
+        record: &PartyDungeonRecord,
+        member: &PartyDungeonMemberReturn,
+        timeout: Duration,
+    ) {
+        let id = record.battle_id;
+        let instance = record.battle_instance_id;
+        let sid = member.session_id;
+        loop {
+            let request = self.request_gateway_timeout(
+                MessageType::GatewayInternalUnbindServiceReq(UnbindServiceReq {
+                    session_id: sid,
+                    service_id: SERVICE_ID_BATTLE,
+                }),
+                timeout,
+            );
+            tokio::pin!(request);
+            let mut sent = false;
+            let response = poll_fn(|cx| {
+                if sent {
+                    return request.as_mut().poll(cx).map(Some);
+                }
+                let sessions = self.account_sessions.lock().unwrap();
+                let active = self.active_battles.lock().unwrap();
+                let runs = self.party_dungeons.lock().unwrap();
+                let routes = self.battle_sessions.lock().unwrap();
+                let attempts = self.party_battle_route_attempts.lock().unwrap();
+                if sessions.get(&member.player_id) != Some(&sid)
+                    || !record.owns_entry(&active, &runs)
+                    || self.party_recovery_pending(id)
+                    || attempts.get(&(id, sid)) != Some(&instance)
+                    || routes.get(&sid).is_some_and(|route| {
+                        route.battle_id != id || route.battle_instance_id != instance
+                    })
+                {
+                    return std::task::Poll::Ready(None);
+                }
+                sent = true;
+                request.as_mut().poll(cx).map(Some)
+            })
+            .await;
+            let Some(response) = response else {
+                return;
+            };
+            if matches!(response, Ok(MessageType::GatewayInternalUnbindServiceResp(resp))
+                if resp.code == 0 && resp.session_id == sid && resp.service_id == SERVICE_ID_BATTLE)
+            {
+                self.clear_battle_session_for_run(sid, id, instance);
+                // Retain the intent until the run is cleared so a result taking over
+                // during Town restoration still waits for this session's transition.
+                return;
+            }
+            if !self.party_entry_active(record) {
+                return;
+            }
+            warn!("party battle unbind unconfirmed session={}", sid);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    pub(crate) async fn rollback_cancelled_party_entry(
+        &self,
+        record: &PartyDungeonRecord,
+        attempted: &[PartyDungeonMemberReturn],
+        restore_town: bool,
+        timeout: Duration,
+    ) {
+        for member in attempted {
+            if !self.party_entry_active(record) {
+                return;
+            }
+            self.unbind_cancelled_party_entry(record, member, timeout).await;
+        }
+        if restore_town {
+            self.restore_cancelled_party_entry(record).await;
+        }
+
+        // Claim this exact run before clearing its reservation. A result may have
+        // won the claim while an Unbind or Town RPC was outstanding.
+        let _lifecycle = self.battle_service_lifecycle.lock().unwrap();
+        let sessions = self.account_sessions.lock().unwrap();
+        let mut authority = self.party_authority.lock().unwrap();
+        let mut active = self.active_battles.lock().unwrap();
+        let runs = self.party_dungeons.lock().unwrap();
+        if !record.owns_entry(&active, &runs) || self.party_recovery_pending(record.battle_id) {
+            return;
+        }
+        active.remove(&record.battle_id);
+        drop(runs);
+        self.clear_player_battles_of(record.battle_id);
+        self.clear_party_dungeon(record.battle_id);
+        if !restore_town
+            && let Some(party) = authority.inspect(record.party_id)
+            && party.in_dungeon
+            && let Ok(updated) =
+                authority.set_in_dungeon(record.party_id, party.leader_player_id, false)
+        {
+            self.notify_party_with_sessions(&updated, &sessions);
+        }
+    }
+}

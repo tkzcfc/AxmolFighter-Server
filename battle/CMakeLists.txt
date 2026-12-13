@@ -167,8 +167,13 @@ if(MSVC)
     target_compile_options(${PROJECT_NAME} PRIVATE /utf-8)
 endif()
 
+# Dedicated runtime output; default keeps the current source-tree bin/.
+# Override with -DBATTLE_RUNTIME_OUTPUT_DIRECTORY=<path>.
+set(BATTLE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/bin"
+    CACHE PATH "Runtime output directory for battle_server, battle_tests, and battle_rejoin_boundary_tests")
+
 set_target_properties(${PROJECT_NAME} PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/bin"
+    RUNTIME_OUTPUT_DIRECTORY "${BATTLE_RUNTIME_OUTPUT_DIRECTORY}"
 )
 
 # ========== battle_tests (headless room logic tests, no network) ==========
@@ -196,6 +201,34 @@ if(BATTLE_TEST_SOURCES)
     endif()
 
     set_target_properties(battle_tests PROPERTIES
-        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/bin"
+        RUNTIME_OUTPUT_DIRECTORY "${BATTLE_RUNTIME_OUTPUT_DIRECTORY}"
     )
 endif()
+
+# ========== battle_rejoin_boundary_tests (public onServerRequest rejoin codes, no network) ==========
+# Lives in tests_boundary/ so tests/*.cpp is not pulled into battle_tests default all.
+add_executable(battle_rejoin_boundary_tests
+    tests_boundary/battle_rejoin_boundary_tests.cpp
+    src/BattleServer.cpp
+    src/BattleServer.h
+    src/framework/BackendClient.cpp
+    src/framework/BackendClient.h
+    src/framework/BackendCodec.cpp
+    src/framework/BackendCodec.h
+    src/framework/RpcManager.cpp
+    src/framework/RpcManager.h
+)
+target_sources(battle_rejoin_boundary_tests PRIVATE
+    ${CLIENT_PROTO_SOURCES}
+    ${BATTLE_PROTO_SOURCES}
+)
+target_link_libraries(battle_rejoin_boundary_tests PRIVATE battle_core yasio)
+if(WIN32)
+    target_link_libraries(battle_rejoin_boundary_tests PRIVATE ws2_32)
+endif()
+if(MSVC)
+    target_compile_options(battle_rejoin_boundary_tests PRIVATE /utf-8)
+endif()
+set_target_properties(battle_rejoin_boundary_tests PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${BATTLE_RUNTIME_OUTPUT_DIRECTORY}"
+)

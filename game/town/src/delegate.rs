@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use backend_framework::connection_identity::ConnectionIdentity;
 use backend_framework::delegate::BackendDelegate;
 use backend_framework::server_source::ServerSource;
 use backend_framework::service_id::SERVICE_ID_GAME;
@@ -96,6 +97,7 @@ impl BackendDelegate for TownDelegate {
         &self,
         session_id: u32,
         _session: Arc<BackendSession>,
+        _identity: ConnectionIdentity,
     ) -> Box<dyn SessionDelegate> {
         Box::new(TownSessionDelegate::new(session_id, self.shared.clone()))
     }
@@ -119,7 +121,9 @@ impl BackendDelegate for TownDelegate {
             MessageType::TownInternalTownEnterSceneReq(req) => {
                 self.shared.enter_scene(game_instance_id, req).into()
             }
-            MessageType::TownInternalTownLeaveSceneReq(req) => self.shared.leave_scene(req).into(),
+            MessageType::TownInternalTownLeaveSceneReq(req) => {
+                self.shared.leave_scene(game_instance_id, req).into()
+            }
             MessageType::TownInternalTownSameScenePlayersReq(req) => {
                 self.shared.same_scene_players(game_instance_id, req).into()
             }
@@ -140,10 +144,17 @@ impl BackendDelegate for TownDelegate {
             warn!("rejected town server push from non-game source={}", source);
             return Ok(());
         }
+        let Ok(game_instance_id) = u32::try_from(source.instance_id) else {
+            warn!(
+                "ignored town server push without a concrete game instance source={}",
+                source
+            );
+            return Ok(());
+        };
 
         match msg {
             MessageType::TownInternalTownUpdateAppearanceReq(req) => {
-                self.shared.update_appearance(req);
+                self.shared.update_appearance(game_instance_id, req);
             }
             other => {
                 warn!("unhandled town server push source={}", source);
@@ -161,8 +172,10 @@ impl BackendDelegate for TownDelegate {
 #[cfg(test)]
 mod tests {
     use backend_framework::service_id::SERVICE_ID_TOWN;
-    use protocol::town_internal::{TownEnterSceneReq, TownLeaveSceneReq};
-    use protocol::types::SceneEnterType;
+    use protocol::town_internal::{
+        TownEnterSceneReq, TownLeaveSceneReq, TownScenePlayersReq, TownUpdateAppearanceReq,
+    };
+    use protocol::types::{SceneEnterType, TownAppearance};
 
     use super::*;
     use crate::tables::TownMapId;
@@ -194,6 +207,30 @@ mod tests {
             SyncConfig::default(),
             Arc::new(TownTables::from_ids([TownMapId(1001), TownMapId(1002)]).unwrap()),
         )
+    }
+
+    async fn scene_players(
+        delegate: &TownDelegate,
+        instance_id: i32,
+        session_id: u32,
+        player_id: i64,
+    ) -> protocol::town_internal::TownScenePlayersResp {
+        let response = delegate
+            .on_server_request(
+                ServerSource::new(SERVICE_ID_GAME, instance_id),
+                TownScenePlayersReq {
+                    session_id,
+                    player_id,
+                    subscribed_only: false,
+                }
+                .into(),
+            )
+            .await
+            .unwrap();
+        let MessageType::TownInternalTownScenePlayersResp(response) = response else {
+            panic!("expected town scene players response");
+        };
+        response
     }
 
     #[tokio::test]
@@ -308,6 +345,7 @@ mod tests {
             protocol::town_internal::TownScenePlayersReq {
                 session_id: 40,
                 player_id: 400,
+                subscribed_only: false,
             }
             .into()
         };
@@ -353,5 +391,149 @@ mod tests {
             matches!(snapshot, MessageType::TownInternalTownScenePlayersResp(resp)
             if resp.enter_ids == vec![6] && resp.accepted_enter_ids == vec![6])
         );
+    }
+
+    #[tokio::test]
+    async fn foreign_game_instance_cannot_leave_or_update_another_games_presence() {
+        // 修复前：leave/appearance 不带 game instance；只调外源 appearance 不读回
+        // 无法证明 instance 已传入，外源可改写另一实例的在场。
+        let delegate = test_delegate();
+        let (source, request) = enter_request(1, 10, 100, 1);
+        delegate.on_server_request(source, request).await.unwrap();
+
+        let owned = TownAppearance {
+            class_id: 7,
+            name: "owner".to_string(),
+            level: 3,
+            ..Default::default()
+        };
+        delegate
+            .on_server_push(
+                ServerSource::new(SERVICE_ID_GAME, 1),
+                TownUpdateAppearanceReq {
+                    session_id: 10,
+                    player_id: 100,
+                    appearance: Some(owned.clone()),
+                }
+                .into(),
+            )
+            .await
+            .unwrap();
+        let snapshot = scene_players(&delegate, 1, 10, 100).await;
+        assert_eq!(snapshot.code, 0);
+        assert_eq!(snapshot.player_ids, vec![100]);
+        let appearance = snapshot.players[0]
+            .appearance
+            .as_ref()
+            .expect("entered player appearance");
+        assert_eq!(snapshot.players[0].player_id, 100);
+        assert_eq!(appearance.class_id, owned.class_id);
+        assert_eq!(appearance.name, owned.name);
+        assert_eq!(appearance.level, owned.level);
+
+        let hijack = TownAppearance {
+            class_id: 9,
+            name: "hijack".to_string(),
+            level: 99,
+            ..Default::default()
+        };
+        delegate
+            .on_server_push(
+                ServerSource::new(SERVICE_ID_GAME, 2),
+                TownUpdateAppearanceReq {
+                    session_id: 10,
+                    player_id: 100,
+                    appearance: Some(hijack.clone()),
+                }
+                .into(),
+            )
+            .await
+            .unwrap();
+        let snapshot = scene_players(&delegate, 1, 10, 100).await;
+        let appearance = snapshot.players[0]
+            .appearance
+            .as_ref()
+            .expect("appearance after foreign push");
+        assert_eq!(snapshot.player_ids, vec![100]);
+        assert_eq!(snapshot.players[0].player_id, 100);
+        assert_eq!(appearance.class_id, owned.class_id);
+        assert_eq!(appearance.name, owned.name);
+        assert_eq!(appearance.level, owned.level);
+
+        // 无 concrete instance 的 appearance push 在解析边界丢弃，不得改写。
+        delegate
+            .on_server_push(
+                ServerSource::any_instance(SERVICE_ID_GAME),
+                TownUpdateAppearanceReq {
+                    session_id: 10,
+                    player_id: 100,
+                    appearance: Some(hijack),
+                }
+                .into(),
+            )
+            .await
+            .unwrap();
+        let snapshot = scene_players(&delegate, 1, 10, 100).await;
+        let appearance = snapshot.players[0]
+            .appearance
+            .as_ref()
+            .expect("appearance after untyped instance push");
+        assert_eq!(snapshot.player_ids, vec![100]);
+        assert_eq!(snapshot.players[0].player_id, 100);
+        assert_eq!(appearance.class_id, owned.class_id);
+        assert_eq!(appearance.name, owned.name);
+        assert_eq!(appearance.level, owned.level);
+
+        let resp = delegate
+            .on_server_request(
+                ServerSource::new(SERVICE_ID_GAME, 2),
+                TownLeaveSceneReq {
+                    session_id: 10,
+                    player_id: 100,
+                }
+                .into(),
+            )
+            .await
+            .unwrap();
+        let MessageType::TownInternalTownLeaveSceneResp(resp) = resp else {
+            panic!("expected town leave response");
+        };
+        assert_eq!(resp.code, 403);
+        assert_eq!(
+            scene_players(&delegate, 1, 10, 100).await.player_ids,
+            vec![100]
+        );
+
+        let resp = delegate
+            .on_server_request(
+                ServerSource::new(SERVICE_ID_GAME, 1),
+                TownLeaveSceneReq {
+                    session_id: 10,
+                    player_id: 999,
+                }
+                .into(),
+            )
+            .await
+            .unwrap();
+        let MessageType::TownInternalTownLeaveSceneResp(resp) = resp else {
+            panic!("expected town leave response");
+        };
+        assert_eq!(resp.code, 403);
+
+        let resp = delegate
+            .on_server_request(
+                ServerSource::new(SERVICE_ID_GAME, 1),
+                TownLeaveSceneReq {
+                    session_id: 10,
+                    player_id: 100,
+                }
+                .into(),
+            )
+            .await
+            .unwrap();
+        let MessageType::TownInternalTownLeaveSceneResp(resp) = resp else {
+            panic!("expected town leave response");
+        };
+        assert_eq!(resp.code, 0);
     }
 }

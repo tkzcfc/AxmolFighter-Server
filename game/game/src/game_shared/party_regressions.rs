@@ -65,6 +65,29 @@ fn reply(shared: &GameShared, serial: i32, message: MessageType) {
     });
 }
 
+#[tokio::test]
+async fn ordinary_party_query_requests_the_full_scene() {
+    let shared = shared();
+    shared.bind_town_session(7, 3);
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    shared.session.set_gateway_tx(sender);
+    let caller = shared.clone();
+    let task = tokio::spawn(async move { caller.town_scene_players(7, 100).await });
+    let bytes = tokio::time::timeout(Duration::from_secs(2), receiver.recv())
+        .await.unwrap().unwrap();
+    let frame = try_extract_frame(&mut BytesMut::from(bytes.as_ref())).unwrap().unwrap();
+    let MessageType::GatewayInternalForwardToServerReq(forward) =
+        decode_message(frame.msg_id as u32, &frame.payload).unwrap()
+    else { panic!("expected Town RPC") };
+    let inner = try_extract_frame(&mut BytesMut::from(forward.payload.as_slice())).unwrap().unwrap();
+    let MessageType::TownInternalTownScenePlayersReq(req) =
+        decode_message(inner.msg_id as u32, &inner.payload).unwrap()
+    else { panic!("expected scene query") };
+    assert!(!req.subscribed_only);
+    reply(&shared, inner.serial, TownScenePlayersResp::default().into());
+    task.await.unwrap().unwrap();
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LeaveEvidence {
     Absent,
@@ -150,6 +173,7 @@ async fn lost_leave_response(evidence: LeaveEvidence, remove_party: bool) {
                     // Otherwise Town committed the leave but its response was lost.
                 }
                 MessageType::TownInternalTownScenePlayersReq(req) => {
+                    assert!(!req.subscribed_only);
                     assert_eq!((req.player_id, req.session_id), (100, 7));
                     queries += 1;
                     let mut snapshot = TownScenePlayersResp {

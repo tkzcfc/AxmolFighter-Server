@@ -180,6 +180,7 @@ mod tests {
     use std::sync::Arc;
     use std::time::{SystemTime, UNIX_EPOCH};
 
+    use backend_framework::connection_identity::ConnectionIdentity;
     use backend_framework::service_id::SERVICE_ID_GAME;
     use backend_framework::session::BackendSession;
     use sqlx::postgres::PgPoolOptions;
@@ -196,7 +197,9 @@ mod tests {
             Arc::new(crate::tables::tests::sample_tables()),
             BackendSession::new(SERVICE_ID_GAME, 1),
         );
-        let player = PlayerSessionDelegate::new(42, shared);
+        let (identity, owner) = ConnectionIdentity::issue_owned(42);
+        let player = PlayerSessionDelegate::new(42, shared, identity);
+        player.bind_fixture_identity(owner);
         *player.account_id.lock().unwrap() = Some(100);
         player
             .shared

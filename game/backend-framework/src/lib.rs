@@ -1,9 +1,11 @@
 pub mod bootstrap;
 pub mod codec;
+pub mod connection_identity;
 pub mod delegate;
 pub(crate) mod gateway_client;
 pub(crate) mod handler;
 pub mod internal_auth;
+pub(crate) mod lifecycle;
 pub mod rpc;
 pub mod server_source;
 pub mod service_id;

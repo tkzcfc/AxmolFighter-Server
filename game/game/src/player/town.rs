@@ -93,9 +93,7 @@ impl PlayerSessionDelegate {
         let Some(_transition) = self.shared.try_begin_transition(&[self.session_id]) else {
             return Self::enter_scene_error(enter_id, 409, "scene transition in progress");
         };
-        if self.account_id() != Some(account_id)
-            || self.shared.session_for_player(account_id) != Some(self.session_id)
-        {
+        if self.account_id() != Some(account_id) || !self.live_on_this_session(account_id) {
             return Self::enter_scene_error(enter_id, 401, "session is no longer active");
         }
         // 断线未结束的战斗也算在战斗中：玩家必须先重连回战斗。
@@ -107,43 +105,53 @@ impl PlayerSessionDelegate {
 
         let movement = req.movement;
 
-        let target = self
-            .shared
-            .town_instance_for_session(self.session_id)
+        let town_epoch = self.shared.town_service_epoch();
+        let original_instance = self.shared.town_instance_for_session(self.session_id);
+        let validate_entry = || {
+            self.validate_town_transition(account_id, town_epoch)?;
+            if self.shared.town_instance_for_session(self.session_id) != original_instance {
+                return Err((409, "town binding changed during scene transition"));
+            }
+            Ok(())
+        };
+        let target = original_instance
             .map(|instance_id| ServerSource::new(SERVICE_ID_TOWN, instance_id as i32))
             .unwrap_or_else(|| ServerSource::any_instance(SERVICE_ID_TOWN));
 
-        let town_epoch = self.shared.town_service_epoch();
         let original_party = self.shared.party_for_player(account_id);
         let original_scene = if original_party.is_some() {
-            let Some(instance) = self.shared.town_instance_for_session(self.session_id) else {
-                return Self::enter_scene_error(enter_id, 409, "party Town presence unavailable");
-            };
-            let snapshot = self
-                .shared
-                .query_town_presence(self.session_id, account_id, instance)
-                .await;
-            if let Err((code, message)) = self.validate_town_transition(account_id, town_epoch) {
-                return Self::enter_scene_error(enter_id, code, message);
-            }
-            match snapshot {
-                Ok(snapshot)
-                    if matches!(accepted_town_scene(&snapshot, account_id), Ok(Some(_))) =>
-                {
-                    snapshot.scene.map(|scene| (instance, scene))
+            match original_instance {
+                Some(instance) => {
+                    let snapshot = self
+                        .shared
+                        .query_town_presence(self.session_id, account_id, instance)
+                        .await;
+                    if let Err((code, message)) = validate_entry() {
+                        return Self::enter_scene_error(enter_id, code, message);
+                    }
+                    match snapshot {
+                        Ok(snapshot)
+                            if matches!(accepted_town_scene(&snapshot, account_id), Ok(Some(_))) =>
+                        {
+                            snapshot.scene.map(|scene| (instance, scene))
+                        }
+                        _ => {
+                            return Self::enter_scene_error(
+                                enter_id,
+                                409,
+                                "party Town presence unavailable",
+                            );
+                        }
+                    }
                 }
-                _ => {
-                    return Self::enter_scene_error(
-                        enter_id,
-                        409,
-                        "party Town presence unavailable",
-                    );
-                }
+                // 组队成员异常断线后新会话没有 Town 绑定。没有绑定不等于权威的场景变化，
+                // 按普通进镇处理并保留离线席位；有绑定时仍先查原场景再决定是否退队。
+                None => None,
             }
         } else {
             None
         };
-        if let Err((code, message)) = self.validate_town_transition(account_id, town_epoch) {
+        if let Err((code, message)) = validate_entry() {
             return Self::enter_scene_error(enter_id, code, message);
         }
 
@@ -159,7 +167,7 @@ impl PlayerSessionDelegate {
         });
 
         let town_result = self.shared.request_server(target, town_req).await;
-        if let Err((code, message)) = self.validate_town_transition(account_id, town_epoch) {
+        if let Err((code, message)) = validate_entry() {
             return Self::enter_scene_error(enter_id, code, message);
         }
         if let Some((instance, original)) = &original_scene {
@@ -175,9 +183,7 @@ impl PlayerSessionDelegate {
                         .shared
                         .query_town_presence(self.session_id, account_id, *instance)
                         .await;
-                    if let Err((code, message)) =
-                        self.validate_town_transition(account_id, town_epoch)
-                    {
+                    if let Err((code, message)) = validate_entry() {
                         return Self::enter_scene_error(enter_id, code, message);
                     }
                     snapshot.ok().is_some_and(|snapshot| {
@@ -252,25 +258,47 @@ impl PlayerSessionDelegate {
                 target_instance_id: town_resp.town_instance_id as i32,
             }))
             .await;
-        if let Err((code, message)) = self.validate_town_transition(account_id, town_epoch) {
+        if let Err((code, message)) = validate_entry() {
             return Self::enter_scene_error(enter_id, code, message);
         }
-        let bind_resp = match bind_result {
-            Ok(MessageType::GatewayInternalBindServiceResp(resp)) => resp,
+        let bind_error = match bind_result {
+            Ok(MessageType::GatewayInternalBindServiceResp(resp))
+                if resp.code == 0
+                    && resp.session_id == self.session_id
+                    && resp.service_id == SERVICE_ID_TOWN
+                    && resp.instance_id == town_resp.town_instance_id =>
+            {
+                self.shared
+                    .bind_town_session(self.session_id, town_resp.town_instance_id);
+                return EnterSceneResp {
+                    enter_id,
+                    code: 0,
+                    message: String::new(),
+                    scene: town_resp.scene,
+                    players: town_resp.players,
+                };
+            }
+            Ok(MessageType::GatewayInternalBindServiceResp(resp)) => Self::enter_scene_error(
+                enter_id,
+                resp.code as i32,
+                if !resp.message.is_empty() {
+                    &resp.message
+                } else if resp.code == 0 {
+                    "invalid town bind response"
+                } else {
+                    "town server unavailable"
+                },
+            ),
             Ok(_) => {
                 warn!("unexpected town bind response type");
-                self.rollback_town_enter(town_resp.town_instance_id, account_id, town_epoch)
-                    .await;
-                return Self::enter_scene_error(enter_id, -1, "invalid bind service response");
+                Self::enter_scene_error(enter_id, -1, "invalid bind service response")
             }
             Err(RpcError::Gateway { code, message }) => {
                 warn!(
                     "gateway rejected town bind request: code={} message={}",
                     code, message
                 );
-                self.rollback_town_enter(town_resp.town_instance_id, account_id, town_epoch)
-                    .await;
-                return Self::enter_scene_error(
+                Self::enter_scene_error(
                     enter_id,
                     code as i32,
                     if message.is_empty() {
@@ -278,52 +306,16 @@ impl PlayerSessionDelegate {
                     } else {
                         &message
                     },
-                );
+                )
             }
             Err(err) => {
                 warn!("bind town service failed: {}", err);
-                self.rollback_town_enter(town_resp.town_instance_id, account_id, town_epoch)
-                    .await;
-                return Self::enter_scene_error(enter_id, -1, "town server unavailable");
+                Self::enter_scene_error(enter_id, -1, "town server unavailable")
             }
         };
-
-        if bind_resp.code != 0
-            || bind_resp.session_id != self.session_id
-            || bind_resp.service_id != SERVICE_ID_TOWN
-            || bind_resp.instance_id != town_resp.town_instance_id
-        {
-            self.rollback_town_enter(town_resp.town_instance_id, account_id, town_epoch)
-                .await;
-            return Self::enter_scene_error(
-                enter_id,
-                if bind_resp.code == 0 {
-                    -1
-                } else {
-                    bind_resp.code as i32
-                },
-                if bind_resp.message.is_empty() {
-                    if bind_resp.code == 0 {
-                        "invalid town bind response"
-                    } else {
-                        "town server unavailable"
-                    }
-                } else {
-                    &bind_resp.message
-                },
-            );
-        }
-
-        self.shared
-            .bind_town_session(self.session_id, town_resp.town_instance_id);
-
-        EnterSceneResp {
-            enter_id,
-            code: 0,
-            message: String::new(),
-            scene: town_resp.scene,
-            players: town_resp.players,
-        }
+        self.rollback_town_enter(town_resp.town_instance_id, account_id, original_instance)
+            .await;
+        bind_error
     }
 
     /// 处理客户端离开城镇场景请求（进入本地副本等离线战斗时调用）。
@@ -458,9 +450,7 @@ impl PlayerSessionDelegate {
         account_id: i64,
         town_epoch: u128,
     ) -> Result<(), (i32, &'static str)> {
-        if self.account_id() != Some(account_id)
-            || self.shared.session_for_player(account_id) != Some(self.session_id)
-        {
+        if self.account_id() != Some(account_id) || !self.live_on_this_session(account_id) {
             return Err((401, "session is no longer active"));
         }
         if self.shared.town_service_epoch() != town_epoch {
@@ -469,13 +459,23 @@ impl PlayerSessionDelegate {
         Ok(())
     }
 
-    async fn rollback_town_enter(&self, town_instance_id: u32, player_id: i64, town_epoch: u128) {
-        if self
-            .validate_town_transition(player_id, town_epoch)
-            .is_err()
-        {
+    async fn rollback_town_enter(
+        &self,
+        town_instance_id: u32,
+        player_id: i64,
+        original_instance: Option<u32>,
+    ) {
+        // 同实例重入已替换原在场。按离场证据和绑定代次清理旧路由，退队仍由接受场景决定。
+        if original_instance == Some(town_instance_id) {
+            if !self.shared.leave_town_session(self.session_id, false).await {
+                warn!(
+                    "could not confirm town reentry rollback for session {}",
+                    self.session_id
+                );
+            }
             return;
         }
+        // 首次进入或跨实例时，接受本次进入的 Town 没有对应的本地绑定。
         let msg = MessageType::TownInternalTownLeaveSceneReq(TownLeaveSceneReq {
             session_id: self.session_id,
             player_id,
@@ -496,7 +496,7 @@ impl PlayerSessionDelegate {
     fn enter_scene_error(enter_id: u64, code: i32, message: &str) -> EnterSceneResp {
         EnterSceneResp {
             enter_id,
-            code,
+            code: if code == 0 { -1 } else { code },
             message: message.to_string(),
             scene: None,
             players: vec![],
@@ -546,7 +546,11 @@ fn accepted_town_scene(
 }
 
 #[cfg(test)]
+mod reentry_tests;
+
+#[cfg(test)]
 mod tests {
+    use backend_framework::connection_identity::ConnectionIdentity;
     use backend_framework::codec::{BackendFrame, encode_frame, try_extract_frame};
     use backend_framework::delegate::BackendDelegate;
     use backend_framework::service_id::SERVICE_ID_GAME;
@@ -573,7 +577,10 @@ mod tests {
             session,
         );
         shared.account_sessions.lock().unwrap().insert(100, 42);
-        PlayerSessionDelegate::new(42, shared)
+        let (identity, owner) = ConnectionIdentity::issue_owned(42);
+        let player = PlayerSessionDelegate::new(42, shared, identity);
+        player.bind_fixture_identity(owner);
+        player
     }
 
     fn create_test_party(
@@ -601,7 +608,7 @@ mod tests {
             .unwrap()
     }
 
-    fn grouped_delegate() -> std::sync::Arc<PlayerSessionDelegate> {
+    pub(super) fn grouped_delegate() -> std::sync::Arc<PlayerSessionDelegate> {
         let delegate = std::sync::Arc::new(test_delegate());
         *delegate.account_id.lock().unwrap() = Some(100);
         *delegate.selected_character.lock().unwrap() = Some(CharacterInfo {
@@ -612,7 +619,7 @@ mod tests {
         delegate
     }
 
-    fn scene(map_id: u32) -> SceneInfo {
+    pub(super) fn scene(map_id: u32) -> SceneInfo {
         SceneInfo {
             r#type: SceneEnterType::Map as i32,
             map_id,
@@ -620,7 +627,11 @@ mod tests {
         }
     }
 
-    fn presence(scene: Option<SceneInfo>, latest: u64, accepted: u64) -> TownScenePlayersResp {
+    pub(super) fn presence(
+        scene: Option<SceneInfo>,
+        latest: u64,
+        accepted: u64,
+    ) -> TownScenePlayersResp {
         TownScenePlayersResp {
             code: 0,
             player_ids: vec![100],
@@ -645,9 +656,9 @@ mod tests {
         next_request_to_town_instance(receiver, 7).await
     }
 
-    async fn next_request_to_town_instance(
+    pub(super) async fn next_request_to_town_instance(
         receiver: &mut tokio::sync::mpsc::UnboundedReceiver<bytes::Bytes>,
-        town_instance_id: u32,
+        town_instance_id: i32,
     ) -> (BackendFrame, MessageType) {
         loop {
             let data = tokio::time::timeout(Duration::from_secs(1), receiver.recv())
@@ -662,7 +673,7 @@ mod tests {
                 MessageType::GamePartyStatePush(_) => continue,
                 MessageType::GatewayInternalForwardToServerReq(forward) => {
                     assert_eq!(forward.target_service_id, SERVICE_ID_TOWN);
-                    assert_eq!(forward.target_instance_id, town_instance_id as i32);
+                    assert_eq!(forward.target_instance_id, town_instance_id);
                     let inner = try_extract_frame(&mut BytesMut::from(forward.payload.as_slice()))
                         .unwrap()
                         .unwrap();
@@ -674,7 +685,7 @@ mod tests {
         }
     }
 
-    async fn reply_original_presence(
+    pub(super) async fn reply_original_presence(
         delegate: &PlayerSessionDelegate,
         receiver: &mut tokio::sync::mpsc::UnboundedReceiver<bytes::Bytes>,
     ) {
@@ -713,7 +724,7 @@ mod tests {
         );
     }
 
-    fn reply_bind(delegate: &PlayerSessionDelegate, serial: i32, code: u32) {
+    pub(super) fn reply_bind(delegate: &PlayerSessionDelegate, serial: i32, code: u32) {
         reply_bind_on_instance(delegate, serial, code, 7);
     }
 
@@ -749,7 +760,9 @@ mod tests {
         create_test_party(&delegate.shared, 99)
     }
 
-    fn assert_no_more_requests(receiver: &mut tokio::sync::mpsc::UnboundedReceiver<bytes::Bytes>) {
+    pub(super) fn assert_no_more_requests(
+        receiver: &mut tokio::sync::mpsc::UnboundedReceiver<bytes::Bytes>,
+    ) {
         while let Ok(data) = receiver.try_recv() {
             let frame = try_extract_frame(&mut BytesMut::from(data.as_ref()))
                 .unwrap()
@@ -764,7 +777,7 @@ mod tests {
         }
     }
 
-    fn enter_request(enter_id: u64) -> EnterSceneReq {
+    pub(super) fn enter_request(enter_id: u64) -> EnterSceneReq {
         EnterSceneReq {
             enter_id,
             r#type: SceneEnterType::Map as i32,
@@ -781,7 +794,7 @@ mod tests {
         }
     }
 
-    fn reply_frame(serial: i32, message: MessageType) -> BackendFrame {
+    pub(super) fn reply_frame(serial: i32, message: MessageType) -> BackendFrame {
         let (msg_id, payload) = encode_message(&message).unwrap();
         BackendFrame {
             cmd: BACKEND_CMD_CONTROL,
@@ -792,7 +805,7 @@ mod tests {
         }
     }
 
-    fn reply_from_town(session: &BackendSession, serial: i32, message: MessageType) {
+    pub(super) fn reply_from_town(session: &BackendSession, serial: i32, message: MessageType) {
         reply_from_town_instance(session, serial, message, 7);
     }
 

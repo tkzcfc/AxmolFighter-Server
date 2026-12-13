@@ -544,9 +544,8 @@ RejoinResult BattleRoom::rejoin(std::int64_t playerId, std::uint32_t newSessionI
         p.sessionId         = newSessionId;
         p.connected         = true;
         p.disconnectedSeconds = 0.0f;
+        p.ready             = false;
         p.startSent         = false;
-        if (m_config.mode == BattleMode::PartyDungeon)
-            p.ready = false;
         p.echoClientTimeMs  = 0;
         p.hasResynced       = false;
         spdlog::info("BattleRoom {}: slot {} rejoined with session {} (was {})",

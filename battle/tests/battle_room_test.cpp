@@ -302,6 +302,34 @@ void testOfflineKeepsBattleRunningAndStandsStill()
     expect(xLater == xSettled, "offline slot stands still (no stuck key)");
 }
 
+void testRejoinWhileWaitingRequiresNewReady()
+{
+    FakeSender sender;
+    auto room = battle::BattleRoom::create(sender, makeDuelConfig(6));
+    expect(room->markReady(1001), "original session ready before disconnect");
+    room->setSessionOnline(1001, false);
+    std::uint32_t oldSession = 0;
+    expect(room->rejoin(11, 2001, oldSession) == battle::RejoinResult::Ok, "duel rejoin accepted while waiting");
+    expect(room->markReady(1002), "peer ready after rejoin");
+    room->tick(0.016f);
+    expect(room->waitingReady() && sender.starts.empty(), "old session readiness cannot start the duel");
+
+    expect(room->markReady(2001), "replacement session ready");
+    room->tick(0.016f);
+    expect(sender.starts.size() == 2 && countTo(sender.startTo, 2001) == 1 && countTo(sender.startTo, 1002) == 1,
+           "both current sessions receive exactly one start");
+    expect(sender.snapshots.empty(), "rejoin before initial start needs no snapshot");
+    for (std::size_t i = 0; i < sender.starts.size(); ++i)
+    {
+        if (sender.startTo[i] != 2001)
+            continue;
+        const auto& start = sender.starts[i];
+        expect(!start.resume() && start.battle_id() == room->battleId() && start.local_slot() == 0 &&
+                   start.slot_count() == 2 && !start.setup().empty(),
+               "replacement session receives the initial duel setup for the original slot");
+    }
+}
+
 void testRejoinWithinGraceRestoresInput()
 {
     FakeSender sender;
@@ -1021,6 +1049,7 @@ void runBattleRoomTests()
     testDisconnectForfeit();
     testManagerRouting();
     testOfflineKeepsBattleRunningAndStandsStill();
+    testRejoinWhileWaitingRequiresNewReady();
     testRejoinWithinGraceRestoresInput();
     testForfeitAfterConfiguredGrace();
     testRejoinRejectedAfterEnd();

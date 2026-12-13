@@ -13,7 +13,10 @@ impl PlayerSessionDelegate {
         &self,
         req: ProfessionChangeReq,
     ) -> ProfessionChangeResp {
-        let Some(account_id) = self.account_id() else {
+        let Some(account_id) = self
+            .account_id()
+            .filter(|&id| self.shared.session_for_player(id) == Some(self.session_id))
+        else {
             return Self::profession_error(401, "please log in first");
         };
         let Some(character) = self.selected_character() else {
@@ -34,7 +37,12 @@ impl PlayerSessionDelegate {
             .await;
         match result {
             Ok((profession_id, slots)) => {
-                self.update_profession_cache(character.character_id, profession_id, &slots);
+                self.update_profession_cache(
+                    account_id,
+                    character.character_id,
+                    profession_id,
+                    &slots,
+                );
                 ProfessionChangeResp {
                     code: 0,
                     message: String::new(),
@@ -124,10 +132,14 @@ impl PlayerSessionDelegate {
 
     fn update_profession_cache(
         &self,
+        account_id: i64,
         character_id: i64,
         profession_id: ProfessionId,
         slots: &[SkillSlotInfo],
     ) {
+        if self.shared.session_for_player(account_id) != Some(self.session_id) {
+            return;
+        }
         let mut guard = self.selected_character.lock().unwrap();
         if let Some(character) = guard.as_mut()
             && character.character_id == character_id
@@ -194,6 +206,7 @@ impl From<sqlx::Error> for ProfessionTxError {
 mod tests {
     use std::sync::Arc;
 
+    use backend_framework::connection_identity::ConnectionIdentity;
     use backend_framework::service_id::SERVICE_ID_GAME;
     use backend_framework::session::BackendSession;
     use sqlx::postgres::PgPoolOptions;
@@ -201,29 +214,44 @@ mod tests {
     use super::*;
     use crate::game_shared::GameShared;
 
-    fn delegate() -> PlayerSessionDelegate {
+    async fn delegate() -> PlayerSessionDelegate {
         let pool = PgPoolOptions::new()
             .connect_lazy("postgres://test:test@127.0.0.1/test")
             .unwrap();
+        // A missed boundary check returns PoolClosed immediately; these tests never open a DB connection.
+        pool.close().await;
         let tables = crate::tables::tests::sample_tables();
         let shared = GameShared::new(
             pool,
             Arc::new(tables),
             BackendSession::new(SERVICE_ID_GAME, 1),
         );
-        PlayerSessionDelegate::new(42, shared)
+        let (identity, owner) = ConnectionIdentity::issue_owned(42);
+        let player = PlayerSessionDelegate::new(42, shared, identity);
+        player.bind_fixture_identity(owner);
+        *player.account_id.lock().unwrap() = Some(100);
+        player
+            .shared
+            .account_sessions
+            .lock()
+            .unwrap()
+            .insert(100, 42);
+        player
     }
 
-    #[tokio::test]
-    async fn profession_change_rejects_while_scene_transition_is_active() {
-        let player = delegate();
-        *player.account_id.lock().unwrap() = Some(100);
+    fn select_character(player: &PlayerSessionDelegate) {
         *player.selected_character.lock().unwrap() = Some(protocol::types::CharacterInfo {
             character_id: 11,
             class_id: 1,
             profession_id: 1,
             ..Default::default()
         });
+    }
+
+    #[tokio::test]
+    async fn profession_change_rejects_while_scene_transition_is_active() {
+        let player = delegate().await;
+        select_character(&player);
         let _transition = player.shared.try_begin_transition(&[42]).unwrap();
 
         let response = player
@@ -235,14 +263,8 @@ mod tests {
 
     #[tokio::test]
     async fn profession_change_rejects_while_in_battle() {
-        let player = delegate();
-        *player.account_id.lock().unwrap() = Some(100);
-        *player.selected_character.lock().unwrap() = Some(protocol::types::CharacterInfo {
-            character_id: 11,
-            class_id: 1,
-            profession_id: 1,
-            ..Default::default()
-        });
+        let player = delegate().await;
+        select_character(&player);
         player.shared.bind_battle_session(42, 5, 1);
 
         let response = player
@@ -250,5 +272,85 @@ mod tests {
             .await;
 
         assert_eq!(response.code, 405);
+    }
+
+    #[tokio::test]
+    async fn profession_change_rejects_replaced_session_before_database() {
+        let player = delegate().await;
+        select_character(&player);
+        player
+            .shared
+            .account_sessions
+            .lock()
+            .unwrap()
+            .insert(100, 99);
+
+        let response = player
+            .handle_profession_change(ProfessionChangeReq { profession_id: 12 })
+            .await;
+        assert_eq!(response.code, 401);
+    }
+
+    #[tokio::test]
+    async fn profession_change_keeps_unselected_character_on_live_session() {
+        let player = delegate().await;
+        let unselected = player
+            .handle_profession_change(ProfessionChangeReq { profession_id: 12 })
+            .await;
+        assert_eq!(unselected.code, 2);
+
+        select_character(&player);
+        let live = player
+            .handle_profession_change(ProfessionChangeReq { profession_id: 12 })
+            .await;
+        assert_eq!(
+            (live.code, live.message.as_str()),
+            (-1, "internal server error")
+        );
+
+        *player.account_id.lock().unwrap() = None;
+        assert_eq!(
+            player
+                .handle_profession_change(ProfessionChangeReq { profession_id: 12 })
+                .await
+                .code,
+            401
+        );
+    }
+
+    #[tokio::test]
+    async fn profession_change_cache_ignores_replaced_session_confirmations() {
+        let player = delegate().await;
+        select_character(&player);
+        player
+            .shared
+            .set_selected_character_for_session(42, player.selected_character().unwrap());
+        player
+            .shared
+            .account_sessions
+            .lock()
+            .unwrap()
+            .insert(100, 99);
+
+        let slots = vec![SkillSlotInfo {
+            slot: 1,
+            leaf_id: 100,
+        }];
+        player.update_profession_cache(100, 11, ProfessionId(12), &slots);
+        assert_eq!(player.selected_character().unwrap().profession_id, 1);
+        assert_eq!(
+            player.shared.character_for_session(42).unwrap().profession_id,
+            1
+        );
+
+        player
+            .shared
+            .account_sessions
+            .lock()
+            .unwrap()
+            .insert(100, 42);
+        player.update_profession_cache(100, 11, ProfessionId(12), &slots);
+        assert_eq!(player.selected_character().unwrap().profession_id, 12);
+        assert_eq!(player.selected_character().unwrap().skill_slots, slots);
     }
 }
