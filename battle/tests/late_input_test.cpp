@@ -112,8 +112,8 @@ void commandAndRollback(const WorldSetup& config)
     bytes.resetPosition();
     Replay restored;
     std::string error;
-    expect(kReplayVersion == 24, "replay format includes the participant-removal command");
-    expect(restored.deserialize(bytes, replay.configSchemaHash, error), "replay v24 roundtrip");
+    expect(kReplayVersion == 25, "replay format uses the current snapshot hash");
+    expect(restored.deserialize(bytes, replay.configSchemaHash, error), "replay v25 roundtrip");
     World replayed = worldFor(config);
     for (const auto& frame : restored.frames)
         replayed.tick(frame);
@@ -130,12 +130,12 @@ void commandAndRollback(const WorldSetup& config)
     expect(restoredRemoval.deserialize(removalBytes, removalReplay.configSchemaHash, error) &&
                restoredRemoval.frames.front().systemCommands.size() == 1 &&
                std::holds_alternative<RemoveParticipantCommand>(restoredRemoval.frames.front().systemCommands.front()),
-           "v24 replay preserves the authority-confirmed participant-removal command");
+           "v25 replay preserves the authority-confirmed participant-removal command");
     removalBytes.resetPosition(4);
-    removalBytes.writeUint32(23);
+    removalBytes.writeUint32(24);
     removalBytes.resetPosition();
     expect(!restoredRemoval.deserialize(removalBytes, removalReplay.configSchemaHash, error),
-           "replay v23 is rejected after the participant-removal format change");
+           "replay v24 is rejected after the snapshot hash change");
 }
 
 // 无效步骤不能进入编解码边界，也不能由客户端注入权威。
