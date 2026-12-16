@@ -112,8 +112,8 @@ void commandAndRollback(const WorldSetup& config)
     bytes.resetPosition();
     Replay restored;
     std::string error;
-    expect(kReplayVersion == 25, "replay format uses the current snapshot hash");
-    expect(restored.deserialize(bytes, replay.configSchemaHash, error), "replay v25 roundtrip");
+    expect(kReplayVersion == 26, "replay format includes the sixteen-hotbar input domain");
+    expect(restored.deserialize(bytes, replay.configSchemaHash, error), "replay v26 roundtrip");
     World replayed = worldFor(config);
     for (const auto& frame : restored.frames)
         replayed.tick(frame);
@@ -130,12 +130,57 @@ void commandAndRollback(const WorldSetup& config)
     expect(restoredRemoval.deserialize(removalBytes, removalReplay.configSchemaHash, error) &&
                restoredRemoval.frames.front().systemCommands.size() == 1 &&
                std::holds_alternative<RemoveParticipantCommand>(restoredRemoval.frames.front().systemCommands.front()),
-           "v25 replay preserves the authority-confirmed participant-removal command");
+           "v26 replay preserves the authority-confirmed participant-removal command");
     removalBytes.resetPosition(4);
-    removalBytes.writeUint32(24);
+    removalBytes.writeUint32(25);
     removalBytes.resetPosition();
     expect(!restoredRemoval.deserialize(removalBytes, removalReplay.configSchemaHash, error),
-           "replay v24 is rejected after the snapshot hash change");
+           "replay v25 is rejected after the hotbar input domain expansion");
+}
+
+// 扩展栏位必须完整经过网络、权威和回放边界，紧邻的未定义位仍被拒绝。
+void expandedHotbarDomain(const WorldSetup& config)
+{
+    LockstepAuthority authority(config);
+    Replay replay;
+    replay.configSchemaHash = 123;
+    replay.setup = config;
+    const InputKey keys[] = {InputKey::Hotbar13, InputKey::Hotbar14, InputKey::Hotbar15, InputKey::Hotbar16};
+    uint64_t frame = 1;
+    for (const auto key : keys)
+    {
+        const auto input = tap(InputDirection::Neutral, key);
+        PlayerInput decoded;
+        expect(decodePlayerInput(encodePlayerInput(input), decoded) && decoded.pressed == key &&
+                   decoded.released == key,
+               "codec preserves expanded hotbar press and release");
+        expect(authority.submitInput(0, frame++, input), "authority accepts expanded hotbar input");
+        replay.frames.push_back(authority.step());
+        const auto& confirmed = replay.frames.back().players.at(0);
+        expect(confirmed.pressed == key && confirmed.released == key,
+               "confirmed frame preserves expanded hotbar edges");
+    }
+    replay.finalWorldHash = authority.world().hash();
+    ByteBuffer bytes;
+    replay.serialize(bytes);
+    bytes.resetPosition();
+    Replay restored;
+    std::string error;
+    const bool restoredSuccessfully = restored.deserialize(bytes, replay.configSchemaHash, error);
+    expect(restoredSuccessfully && restored.frames.size() == replay.frames.size(),
+           "replay v26 restores expanded hotbar frames");
+    if (restoredSuccessfully && restored.frames.size() == replay.frames.size())
+        for (size_t i = 0; i < replay.frames.size(); ++i)
+            expect(encodeFrameInput(restored.frames[i]) == encodeFrameInput(replay.frames[i]),
+                   "replay preserves each expanded hotbar frame exactly");
+
+    const auto invalid = tap(InputDirection::Neutral, static_cast<InputKey>(1u << 24));
+    PlayerInput decoded;
+    expect(!decodePlayerInput(encodePlayerInput(invalid), decoded), "codec rejects the bit above Hotbar16");
+    const auto before = authority.world().hash();
+    expect(!authority.submitInput(0, frame, invalid), "authority rejects the bit above Hotbar16");
+    expect(authority.world().hash() == before && authority.needsInput(0, frame),
+           "unknown hotbar bit leaves authority state and source frame unchanged");
 }
 
 // 无效步骤不能进入编解码边界，也不能由客户端注入权威。
@@ -306,6 +351,7 @@ void runLateInputTests()
 {
     const auto config = setup();
     commandAndRollback(config);
+    expandedHotbarDomain(config);
     invalidSteps(config);
     heldReconnect(config);
     repeatedEdges(config, false);

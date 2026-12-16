@@ -2,10 +2,32 @@ use protocol::types::{
     CharacterInfo, DefaultSkin, EquipmentInfo, FashionInfo, TownAppearance, TownFashionItem,
 };
 
+use crate::tables::{CharacterClassId, GameTables, ProfessionError, ProfessionId};
 use crate::values::CharacterProgress;
 
 /// 城镇和联网战斗共用展示外观，战斗属性由其他字段提供。
-pub(crate) fn town_appearance_from_character(character: &CharacterInfo) -> TownAppearance {
+pub(crate) fn town_appearance_from_character(
+    tables: &GameTables,
+    character: &CharacterInfo,
+) -> Result<TownAppearance, ProfessionError> {
+    let profession = tables.validate_profession(
+        CharacterClassId(character.class_id),
+        ProfessionId(character.profession_id),
+    )?;
+    let mut base_skins = character.default_skins.clone();
+    for (position, resource) in profession.base_skins.entries() {
+        if resource.0 == 0 {
+            continue;
+        }
+        if let Some(skin) = base_skins.iter_mut().find(|skin| skin.position == position) {
+            skin.res_fashion_id = resource.0;
+        } else {
+            base_skins.push(DefaultSkin {
+                position,
+                res_fashion_id: resource.0,
+            });
+        }
+    }
     let fashions = character
         .fashions
         .iter()
@@ -15,15 +37,15 @@ pub(crate) fn town_appearance_from_character(character: &CharacterInfo) -> TownA
             config_id: fashion.config_id,
         })
         .collect();
-    TownAppearance {
+    Ok(TownAppearance {
         class_id: character.class_id,
         name: character.name.clone(),
         level: character.level,
         fashions,
         pet_id: character.active_pet_id,
-        base_skins: character.default_skins.clone(),
+        base_skins,
         armament_id: character.armament_appearance_id,
-    }
+    })
 }
 
 pub(crate) fn character_to_proto(
@@ -83,4 +105,130 @@ fn default_skins_from_ids(hair_id: i32, clothes_id: i32, skin_id: i32) -> Vec<De
         res_fashion_id,
     })
     .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repository_profession_appearance_uses_explicit_resources_and_preserves_worn_overrides() {
+        // 使用实际职业与资源表的加载校验，隔离无关装配表的变化。
+        let tables = crate::tables::tests::repository_profession_tables();
+        for (class_id, profession_id, clothes, hair, skin) in [
+            (1, 1, 0, 0, 0),
+            (2, 2, 0, 0, 0),
+            (4, 4, 0, 0, 0),
+            (1, 11, 101162, 101164, 101167),
+            (1, 12, 101172, 101174, 101177),
+            (2, 21, 102162, 102164, 102167),
+            (2, 22, 102172, 102174, 102177),
+            (4, 41, 104162, 104164, 104167),
+            (4, 42, 104172, 104174, 104177),
+        ] {
+            let character = CharacterInfo {
+                class_id,
+                profession_id,
+                default_skins: default_skins_from_ids(104, 102, 107),
+                fashions: vec![FashionInfo {
+                    position: 2,
+                    config_id: 77,
+                    worn: true,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            let original = character.clone();
+            let appearance = town_appearance_from_character(&tables, &character).unwrap();
+            let expected = if hair == 0 {
+                original.default_skins.clone()
+            } else {
+                default_skins_from_ids(hair, clothes, skin)
+            };
+            assert_eq!(
+                appearance.base_skins, expected,
+                "profession {profession_id}"
+            );
+            assert_eq!(
+                appearance.fashions,
+                vec![TownFashionItem {
+                    position: 2,
+                    config_id: 77
+                }]
+            );
+            assert_eq!(character, original);
+        }
+    }
+
+    #[test]
+    fn profession_appearance_switches_from_creation_and_between_siblings_without_mutating_choices()
+    {
+        let tables = crate::tables::tests::sample_tables();
+        let mut character = CharacterInfo {
+            class_id: 1,
+            profession_id: 1,
+            default_skins: default_skins_from_ids(104, 102, 107),
+            fashions: vec![
+                FashionInfo {
+                    position: 4,
+                    config_id: 77,
+                    worn: true,
+                    ..Default::default()
+                },
+                FashionInfo {
+                    position: 2,
+                    config_id: 88,
+                    worn: false,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let original = character.clone();
+        assert_eq!(
+            town_appearance_from_character(&tables, &character)
+                .unwrap()
+                .base_skins,
+            original.default_skins
+        );
+        character.profession_id = 11;
+        let advanced = town_appearance_from_character(&tables, &character).unwrap();
+        assert_eq!(
+            advanced.base_skins,
+            default_skins_from_ids(1104, 1102, 1107)
+        );
+        assert_eq!(
+            advanced.fashions,
+            vec![TownFashionItem {
+                position: 4,
+                config_id: 77
+            }]
+        );
+        character.profession_id = 12;
+        let sibling = town_appearance_from_character(&tables, &character).unwrap();
+        // 兄弟职业的 0 读取创建选择，不能继承上次转职的皮肤。
+        assert_eq!(sibling.base_skins, default_skins_from_ids(1204, 1202, 107));
+        assert_eq!(sibling.fashions, advanced.fashions);
+        assert_eq!(character.default_skins, original.default_skins);
+        assert_eq!(character.fashions, original.fashions);
+    }
+
+    #[test]
+    fn profession_appearance_rejects_unknown_and_class_mismatch() {
+        let tables = crate::tables::tests::sample_tables();
+        for (profession_id, expected) in [
+            (999, ProfessionError::Unknown),
+            (2, ProfessionError::DifferentClass),
+        ] {
+            let character = CharacterInfo {
+                class_id: 1,
+                profession_id,
+                ..Default::default()
+            };
+            assert_eq!(
+                town_appearance_from_character(&tables, &character),
+                Err(expected)
+            );
+        }
+    }
 }

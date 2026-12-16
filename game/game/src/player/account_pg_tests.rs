@@ -257,7 +257,7 @@ fn slots(id: i32) -> ArtifactSlotSyncReq {
             vec![ArtifactSlotInfo {
                 slot: 1,
                 armament_id: id,
-                occupation: 3,
+                occupation: 1,
                 star: 5,
             }]
         },

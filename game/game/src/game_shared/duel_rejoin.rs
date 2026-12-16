@@ -455,6 +455,7 @@ mod tests {
         CharacterInfo {
             character_id,
             class_id: 1,
+            profession_id: 1,
             name: format!("Character{character_id}"),
             ..Default::default()
         }

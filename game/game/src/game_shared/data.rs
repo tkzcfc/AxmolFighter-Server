@@ -51,7 +51,7 @@ impl GameShared {
                 level: row.level,
             })
             .collect();
-        let artifact_slots = rows
+        let artifact_slots: Vec<_> = rows
             .artifact_slots
             .into_iter()
             .map(|(slot, armament_id, occupation, star)| ArtifactSlotInfo {
@@ -61,6 +61,21 @@ impl GameShared {
                 star,
             })
             .collect();
+        crate::artifact_slots::validate_for_character(
+            &self.tables,
+            CharacterClassId(rows.class_id),
+            ProfessionId(rows.profession_id),
+            &artifact_slots,
+        )
+        .and_then(|()| {
+            crate::artifact_slots::validate_owned(
+                &artifact_slots,
+                &rows.armaments.iter().map(|row| row.0).collect::<Vec<_>>(),
+            )
+        })
+        .map_err(|err| {
+            sqlx::Error::Protocol(format!("character {character_id}: {}", err.message()))
+        })?;
 
         Ok(CharacterProgress {
             armaments: rows

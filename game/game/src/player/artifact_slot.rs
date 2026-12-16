@@ -3,33 +3,18 @@ use protocol::types::ArtifactSlotInfo;
 use tracing::warn;
 
 use super::PlayerSessionDelegate;
-
-/// Exactly two authored artifact positions exist on the wire.
-const MAX_SLOTS: usize = 2;
-/// Occupation ids are 1-based and never zero for an occupied slot.
-const OCCUPATION_MIN: i32 = 1;
-const OCCUPATION_MAX: i32 = 4;
-/// Authored star range; the server does not cap star by character_armaments.star.
-const STAR_MIN: i32 = 1;
-const STAR_MAX: i32 = 25;
-
-/// Shape/duplicate validation rejects before any database access.
-#[derive(Debug, PartialEq, Eq)]
-enum SlotErrorCode {
-    /// slots.len()>2, slot outside {1,2}, duplicate position, mixed empty fields
-    /// or occupied fields outside their ranges.
-    InvalidShape,
-    /// Two occupied slots share the same occupation.
-    DuplicateOccupation,
-}
+use crate::artifact_slots::{
+    ArtifactSlotError, validate_for_character, validate_shape as validate_slots,
+};
+use crate::tables::{CharacterClassId, GameTables, ProfessionId};
 
 /// Save transaction outcome; the confirmed set is only produced after commit.
 #[derive(Debug)]
 enum SaveOutcome {
     /// The character row is missing or owned by another account.
     NotOwned,
-    /// An occupied slot references an armament this character does not own.
-    ArmamentNotOwned(i32),
+    /// Character class/profession or armament ownership rejected the loadout.
+    InvalidSlots(ArtifactSlotError),
     /// Committed confirmed occupied slots, sorted by slot.
     Saved(Vec<ArtifactSlotInfo>),
 }
@@ -67,20 +52,18 @@ impl PlayerSessionDelegate {
         // 空槽位（全零）只表示清除该位置，入库与回显都只包含已占用槽位。
         let occupied = match validate_slots(&req.slots) {
             Ok(occupied) => occupied,
-            Err(SlotErrorCode::InvalidShape) => {
-                return response(character_id, Vec::new(), 3, "invalid artifact slot shape");
-            }
-            Err(SlotErrorCode::DuplicateOccupation) => {
-                return response(
-                    character_id,
-                    Vec::new(),
-                    4,
-                    "two occupied slots share the same occupation",
-                );
-            }
+            Err(err) => return response(character_id, Vec::new(), err.code(), &err.message()),
         };
 
-        match save_artifact_slots_tx(&self.shared.pool, account_id, character_id, &occupied).await {
+        match save_artifact_slots_tx(
+            &self.shared.pool,
+            &self.shared.tables,
+            account_id,
+            character_id,
+            &occupied,
+        )
+        .await
+        {
             Ok(SaveOutcome::Saved(confirmed)) => {
                 self.update_artifact_slots_cache(account_id, character_id, &confirmed);
                 response(character_id, confirmed, 0, "")
@@ -91,12 +74,9 @@ impl PlayerSessionDelegate {
                 2,
                 "character not found or not owned by this account",
             ),
-            Ok(SaveOutcome::ArmamentNotOwned(armament_id)) => response(
-                character_id,
-                Vec::new(),
-                5,
-                &format!("armament {armament_id} is not owned by this character"),
-            ),
+            Ok(SaveOutcome::InvalidSlots(err)) => {
+                response(character_id, Vec::new(), err.code(), &err.message())
+            }
             Err(err) => {
                 warn!("artifact slot sync failed: {}", err);
                 response(character_id, Vec::new(), -1, "internal server error")
@@ -128,79 +108,33 @@ impl PlayerSessionDelegate {
     }
 }
 
-/// 校验并收集已占用槽位：位置必须属于 {1,2} 且唯一；空槽位为全零；
-/// 已占用槽位要求 armament_id>0、occupation 与 star 在授权范围内。
-/// 两个已占用槽位的职业必须不同。
-fn validate_slots(slots: &[ArtifactSlotInfo]) -> Result<Vec<ArtifactSlotInfo>, SlotErrorCode> {
-    if slots.len() > MAX_SLOTS {
-        return Err(SlotErrorCode::InvalidShape);
-    }
-
-    let mut seen_slot_1 = false;
-    let mut seen_slot_2 = false;
-    let mut occupied = Vec::new();
-    for slot in slots {
-        // 位置必须属于 {1,2} 且只能出现一次。
-        let slot_ok = match slot.slot {
-            1 if !seen_slot_1 => {
-                seen_slot_1 = true;
-                true
-            }
-            2 if !seen_slot_2 => {
-                seen_slot_2 = true;
-                true
-            }
-            _ => false,
-        };
-        if !slot_ok {
-            return Err(SlotErrorCode::InvalidShape);
-        }
-
-        if slot.armament_id == 0 {
-            if slot.occupation != 0 || slot.star != 0 {
-                return Err(SlotErrorCode::InvalidShape);
-            }
-            continue;
-        }
-        if slot.armament_id < 0
-            || !(OCCUPATION_MIN..=OCCUPATION_MAX).contains(&slot.occupation)
-            || !(STAR_MIN..=STAR_MAX).contains(&slot.star)
-        {
-            return Err(SlotErrorCode::InvalidShape);
-        }
-        occupied.push(ArtifactSlotInfo {
-            slot: slot.slot,
-            armament_id: slot.armament_id,
-            occupation: slot.occupation,
-            star: slot.star,
-        });
-    }
-
-    if occupied.len() == 2 && occupied[0].occupation == occupied[1].occupation {
-        return Err(SlotErrorCode::DuplicateOccupation);
-    }
-    occupied.sort_by_key(|slot| slot.slot);
-    Ok(occupied)
-}
-
 /// 角色行是存档锁点：先锁_owned 行，再在同一事务里校验武装所有权，
 /// 整表替换已确认槽位；提交成功后才产出确认集合。
 async fn save_artifact_slots_tx(
     pool: &sqlx::PgPool,
+    tables: &GameTables,
     account_id: i64,
     character_id: i64,
     occupied: &[ArtifactSlotInfo],
 ) -> Result<SaveOutcome, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    let owned = sqlx::query_scalar::<_, i64>(
-        "SELECT id FROM characters WHERE id = $1 AND player_id = $2 FOR UPDATE",
+    let owned = sqlx::query_as::<_, (i32, i32)>(
+        "SELECT class_id, profession_id FROM characters WHERE id = $1 AND player_id = $2 FOR UPDATE",
     )
     .bind(character_id)
     .bind(account_id)
     .fetch_optional(&mut *tx)
     .await?;
-    if owned.is_none() {
+    let Some((class_id, profession_id)) = owned else {
         return Ok(SaveOutcome::NotOwned);
+    };
+    if let Err(err) = validate_for_character(
+        tables,
+        CharacterClassId(class_id),
+        ProfessionId(profession_id),
+        occupied,
+    ) {
+        return Ok(SaveOutcome::InvalidSlots(err));
     }
 
     for slot in occupied {
@@ -212,7 +146,9 @@ async fn save_artifact_slots_tx(
         .fetch_optional(&mut *tx)
         .await?;
         if armament_owned.is_none() {
-            return Ok(SaveOutcome::ArmamentNotOwned(slot.armament_id));
+            return Ok(SaveOutcome::InvalidSlots(
+                ArtifactSlotError::ArmamentNotOwned(slot.armament_id),
+            ));
         }
     }
 
@@ -284,7 +220,7 @@ mod tests {
     }
 
     #[test]
-    fn validate_accepts_empty_partial_and_two_distinct_occupation_slots() {
+    fn validate_accepts_empty_partial_and_two_same_occupation_slots() {
         assert_eq!(occupied_only(&[]), Vec::<(i32, i32, i32, i32)>::new());
         // 空槽位是全零，不进入确认集合。
         assert_eq!(
@@ -298,8 +234,8 @@ mod tests {
             vec![(2, 3001, 3, 5)]
         );
         assert_eq!(
-            occupied_only(&[(2, 3002, 4, 25), (1, 3001, 3, 1)]),
-            vec![(1, 3001, 3, 1), (2, 3002, 4, 25)]
+            occupied_only(&[(2, 3002, 3, 25), (1, 3001, 3, 1)]),
+            vec![(1, 3001, 3, 1), (2, 3002, 3, 25)]
         );
     }
 
@@ -324,7 +260,7 @@ mod tests {
                 .collect();
             assert_eq!(
                 validate_slots(&req_slots).unwrap_err(),
-                SlotErrorCode::InvalidShape,
+                ArtifactSlotError::InvalidShape,
                 "expected shape rejection for {:?}",
                 slots
             );
@@ -332,11 +268,34 @@ mod tests {
     }
 
     #[test]
-    fn validate_rejects_two_occupied_slots_with_same_occupation() {
-        let req_slots = vec![slot_info(1, 3001, 3, 5), slot_info(2, 3002, 3, 25)];
+    fn artifact_slots_require_character_base_class_and_allow_repeated_weapon_id() {
+        let tables = crate::tables::tests::sample_tables();
+        let same_class = vec![slot_info(1, 3001, 1, 5), slot_info(2, 3001, 1, 25)];
+        assert!(
+            validate_for_character(&tables, CharacterClassId(1), ProfessionId(12), &same_class)
+                .is_ok()
+        );
+        assert!(crate::artifact_slots::validate_owned(&same_class, &[3001]).is_ok());
+        for slots in [
+            vec![slot_info(1, 3001, 2, 5)],
+            vec![slot_info(1, 3001, 1, 5), slot_info(2, 3002, 4, 25)],
+        ] {
+            assert!(matches!(
+                validate_for_character(&tables, CharacterClassId(1), ProfessionId(12), &slots),
+                Err(ArtifactSlotError::DifferentClass { .. })
+            ));
+        }
         assert_eq!(
-            validate_slots(&req_slots).unwrap_err(),
-            SlotErrorCode::DuplicateOccupation
+            validate_for_character(&tables, CharacterClassId(1), ProfessionId(2), &same_class),
+            Err(ArtifactSlotError::Profession(
+                crate::tables::ProfessionError::DifferentClass
+            ))
+        );
+        assert_eq!(
+            validate_for_character(&tables, CharacterClassId(1), ProfessionId(999), &same_class),
+            Err(ArtifactSlotError::Profession(
+                crate::tables::ProfessionError::Unknown
+            ))
         );
     }
 
@@ -347,6 +306,7 @@ mod tests {
     }
 
     async fn check_artifact_slot(pool: sqlx::PgPool) {
+        let tables = crate::tables::tests::sample_tables();
         let account_id = sqlx::query_scalar::<_, i64>("INSERT INTO accounts (account, password_hash) VALUES ('artifact_test', 'test_hash') RETURNING id").fetch_one(&pool).await.unwrap();
         let character_id = sqlx::query_scalar::<_, i64>("INSERT INTO characters (player_id, name, class_id, profession_id, level) VALUES ($1, 'artifact_test', 1, 12, 100) RETURNING id")
             .bind(account_id).fetch_one(&pool).await.unwrap();
@@ -363,12 +323,12 @@ mod tests {
         }
 
         // 未拥有的武装拒绝保存且不落库。
-        let unowned = vec![slot_info(1, 9999, 3, 5)];
+        let unowned = vec![slot_info(1, 9999, 1, 5)];
         assert!(matches!(
-            save_artifact_slots_tx(&pool, account_id, character_id, &unowned)
+            save_artifact_slots_tx(&pool, &tables, account_id, character_id, &unowned)
                 .await
                 .unwrap(),
-            SaveOutcome::ArmamentNotOwned(9999)
+            SaveOutcome::InvalidSlots(ArtifactSlotError::ArmamentNotOwned(9999))
         ));
         assert_eq!(
             sqlx::query_scalar::<_, i64>(
@@ -382,20 +342,22 @@ mod tests {
         );
         // 其他账号/不存在的角色一律视为无所有权。
         assert!(matches!(
-            save_artifact_slots_tx(&pool, account_id + 1, character_id, &[])
+            save_artifact_slots_tx(&pool, &tables, account_id + 1, character_id, &[])
                 .await
                 .unwrap(),
             SaveOutcome::NotOwned
         ));
 
-        let confirmed_set = vec![slot_info(1, 3001, 3, 5), slot_info(2, 3002, 4, 25)];
-        let first = save_artifact_slots_tx(&pool, account_id, character_id, &confirmed_set)
-            .await
-            .unwrap();
+        let confirmed_set = vec![slot_info(1, 3001, 1, 5), slot_info(2, 3002, 1, 25)];
+        let first =
+            save_artifact_slots_tx(&pool, &tables, account_id, character_id, &confirmed_set)
+                .await
+                .unwrap();
         // 同一集合幂等重存仍为成功。
-        let replay = save_artifact_slots_tx(&pool, account_id, character_id, &confirmed_set)
-            .await
-            .unwrap();
+        let replay =
+            save_artifact_slots_tx(&pool, &tables, account_id, character_id, &confirmed_set)
+                .await
+                .unwrap();
         match (first, replay) {
             (SaveOutcome::Saved(a), SaveOutcome::Saved(b)) => assert_eq!(a, b),
             other => panic!("expected idempotent saves, got {:?}", other),
@@ -411,10 +373,53 @@ mod tests {
             2
         );
 
-        // 只保存一个槽位：另一位置被整表替换清除，加载不补零。
-        let single = vec![slot_info(2, 3002, 4, 20)];
+        // 按锁定角色的基础职业校验；拒绝请求不能清除已保存的合法集合。
+        let foreign = vec![slot_info(1, 3001, 2, 5), slot_info(2, 3002, 1, 25)];
         assert!(matches!(
-            save_artifact_slots_tx(&pool, account_id, character_id, &single)
+            save_artifact_slots_tx(&pool, &tables, account_id, character_id, &foreign)
+                .await
+                .unwrap(),
+            SaveOutcome::InvalidSlots(ArtifactSlotError::DifferentClass {
+                slot: 1,
+                occupation: 2,
+                class_id: 1
+            })
+        ));
+        let saved: Vec<(i32, i32, i32, i32)> = sqlx::query_as(
+            "SELECT slot, armament_id, occupation, star FROM character_artifact_slots WHERE character_id = $1 ORDER BY slot",
+        ).bind(character_id).fetch_all(&pool).await.unwrap();
+        assert_eq!(saved, vec![(1, 3001, 1, 5), (2, 3002, 1, 25)]);
+
+        // 同一已拥有武装可以占用两个位置；不添加武装 id 唯一性规则。
+        let repeated = vec![slot_info(1, 3001, 1, 5), slot_info(2, 3001, 1, 25)];
+        assert!(matches!(
+            save_artifact_slots_tx(&pool, &tables, account_id, character_id, &repeated).await.unwrap(),
+            SaveOutcome::Saved(slots) if slots == repeated
+        ));
+
+        sqlx::query("UPDATE characters SET profession_id = 2 WHERE id = $1")
+            .bind(character_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(matches!(
+            save_artifact_slots_tx(&pool, &tables, account_id, character_id, &[])
+                .await
+                .unwrap(),
+            SaveOutcome::InvalidSlots(ArtifactSlotError::Profession(
+                crate::tables::ProfessionError::DifferentClass
+            ))
+        ));
+        sqlx::query("UPDATE characters SET profession_id = 12 WHERE id = $1")
+            .bind(character_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        // 只保存一个槽位：另一位置被整表替换清除，加载不补零。
+        let single = vec![slot_info(2, 3002, 1, 20)];
+        assert!(matches!(
+            save_artifact_slots_tx(&pool, &tables, account_id, character_id, &single)
                 .await
                 .unwrap(),
             SaveOutcome::Saved(_)
@@ -435,12 +440,33 @@ mod tests {
             .unwrap();
         assert_eq!(
             restored.artifact_slots,
-            vec![slot_info(2, 3002, 4, 20)],
+            vec![slot_info(2, 3002, 1, 20)],
             "missing rows must stay absent, no zero-slot padding"
         );
+        // 损坏或跨角色职业存档必须显式失败，不能在重连加载时静默修复。
+        sqlx::query("UPDATE character_artifact_slots SET occupation = 2 WHERE character_id = $1")
+            .bind(character_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        for error in [
+            shared
+                .load_character_progress(character_id)
+                .await
+                .err()
+                .unwrap(),
+            shared.load_character_by_id(character_id).await.unwrap_err(),
+        ] {
+            assert!(
+                error
+                    .to_string()
+                    .contains("artifact slot 2 occupation 2 does not match character class 1"),
+                "{error}"
+            );
+        }
         // 全清空后恢复为空 vec。
         assert!(matches!(
-            save_artifact_slots_tx(&pool, account_id, character_id, &[])
+            save_artifact_slots_tx(&pool, &tables, account_id, character_id, &[])
                 .await
                 .unwrap(),
             SaveOutcome::Saved(_)

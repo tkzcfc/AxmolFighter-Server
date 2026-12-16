@@ -114,9 +114,14 @@ async fn exercise_party_return_dispatch(offline: bool) {
                 .lock()
                 .unwrap()
                 .insert(player_id, session_id);
-            shared
-                .account
-                .set_selected_character_for_session(session_id, Default::default());
+            shared.account.set_selected_character_for_session(
+                session_id,
+                protocol::types::CharacterInfo {
+                    class_id: 1,
+                    profession_id: 1,
+                    ..Default::default()
+                },
+            );
             shared.domain.battle.bind_battle_session(session_id, 71, 4);
             shared
                 .domain

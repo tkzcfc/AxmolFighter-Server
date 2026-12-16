@@ -37,6 +37,7 @@ fn reserved_pair() -> (Arc<GameShared>, PartySnapshot) {
             character_id: pid + 1000,
             name: format!("Member{pid}"),
             class_id: 1,
+            profession_id: 1,
             ..Default::default()
         };
         shared

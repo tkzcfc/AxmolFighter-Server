@@ -132,7 +132,8 @@ async fn entry_with_fault(fault: Fault, count: usize) {
                 session_id,
                 CharacterInfo {
                     name: format!("Member{slot}"),
-                    class_id: slot as i32 + 1,
+                    class_id: [1, 2, 4, 1][slot],
+                    profession_id: [1, 2, 4, 1][slot],
                     character_id: player_id + 1000,
                     ..Default::default()
                 },
@@ -215,7 +216,7 @@ async fn entry_with_fault(fault: Fault, count: usize) {
             session_id: member.session_id,
             player_id: member.player_id,
             slot: slot as i32,
-            class_id: slot as i32 + 1,
+            class_id: [1, 2, 4, 1][slot],
             ..Default::default()
         })
         .collect();
@@ -625,7 +626,7 @@ async fn entry_with_fault(fault: Fault, count: usize) {
                         ),
                         (71, 20017, 17, 902)
                     );
-                    assert_eq!(push.class_ids, (1..=count as i32).collect::<Vec<_>>());
+                    assert_eq!(push.class_ids, [1, 2, 4, 1][..count]);
                     assert!(starts.insert(frame.session_id));
                     continue;
                 }

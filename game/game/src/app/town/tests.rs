@@ -16,6 +16,14 @@ use sqlx::postgres::PgPoolOptions;
 use super::*;
 use crate::game_shared::GameShared;
 
+fn town_character() -> CharacterInfo {
+    CharacterInfo {
+        class_id: 1,
+        profession_id: 1,
+        ..Default::default()
+    }
+}
+
 fn test_delegate() -> PlayerSessionDelegate {
     let pool = PgPoolOptions::new()
         .connect_lazy("postgres://test:test@127.0.0.1/test")
@@ -67,7 +75,7 @@ async fn ordinary_enter_commit_rejects_offline_even_after_same_instance_restart(
         for restart in [false, true] {
             let delegate = test_delegate();
             *delegate.account_id.lock().unwrap() = Some(100);
-            *delegate.selected_character.lock().unwrap() = Some(CharacterInfo::default());
+            *delegate.selected_character.lock().unwrap() = Some(town_character());
             let shared = &delegate.shared;
             let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
             shared.session.set_gateway_tx(sender);
@@ -139,6 +147,8 @@ pub(super) fn grouped_delegate() -> std::sync::Arc<PlayerSessionDelegate> {
     *delegate.account_id.lock().unwrap() = Some(100);
     *delegate.selected_character.lock().unwrap() = Some(CharacterInfo {
         character_id: 11,
+        class_id: 1,
+        profession_id: 1,
         ..Default::default()
     });
     create_test_party(&delegate.shared, 42);
@@ -372,7 +382,7 @@ async fn enter_scene_forwards_ids_through_success_errors_and_gateway_binding() {
     ] {
         let delegate = std::sync::Arc::new(test_delegate());
         *delegate.account_id.lock().unwrap() = Some(100);
-        *delegate.selected_character.lock().unwrap() = Some(CharacterInfo::default());
+        *delegate.selected_character.lock().unwrap() = Some(town_character());
         let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
         delegate.shared.session.set_gateway_tx(sender);
         let request = enter_request(enter_id);
@@ -532,7 +542,7 @@ async fn enter_scene_rejects_zero_and_echoes_ids_for_local_and_transport_errors(
     *delegate.account_id.lock().unwrap() = Some(100);
     let no_character = delegate.handle_enter_scene(enter_request(9)).await;
     assert_eq!((no_character.code, no_character.enter_id), (402, 9));
-    *delegate.selected_character.lock().unwrap() = Some(CharacterInfo::default());
+    *delegate.selected_character.lock().unwrap() = Some(town_character());
     let disconnected = delegate.handle_enter_scene(enter_request(10)).await;
     assert_eq!((disconnected.code, disconnected.enter_id), (-1, 10));
 }
@@ -551,7 +561,7 @@ async fn enter_scene_requires_login() {
 async fn enter_scene_rejected_while_in_battle() {
     let delegate = test_delegate();
     *delegate.account_id.lock().unwrap() = Some(100);
-    *delegate.selected_character.lock().unwrap() = Some(CharacterInfo::default());
+    *delegate.selected_character.lock().unwrap() = Some(town_character());
     delegate.shared.domain.battle.bind_battle_session(42, 5, 1);
 
     let resp = delegate.handle_enter_scene(enter_request(2)).await;
@@ -563,7 +573,7 @@ async fn enter_scene_rejected_while_in_battle() {
 async fn enter_scene_rejected_while_disconnected_battle_pending() {
     let delegate = test_delegate();
     *delegate.account_id.lock().unwrap() = Some(100);
-    *delegate.selected_character.lock().unwrap() = Some(CharacterInfo::default());
+    *delegate.selected_character.lock().unwrap() = Some(town_character());
     delegate.shared.domain.battle.bind_player_battle(
         100,
         crate::domain::battle::ActivePlayerBattle {
@@ -584,7 +594,7 @@ async fn enter_scene_rejected_while_disconnected_battle_pending() {
 async fn enter_scene_rejected_during_transition() {
     let delegate = test_delegate();
     *delegate.account_id.lock().unwrap() = Some(100);
-    *delegate.selected_character.lock().unwrap() = Some(CharacterInfo::default());
+    *delegate.selected_character.lock().unwrap() = Some(town_character());
     let _guard = delegate.shared.account.try_begin_transition(&[42]).unwrap();
 
     let resp = delegate.handle_enter_scene(enter_request(4)).await;

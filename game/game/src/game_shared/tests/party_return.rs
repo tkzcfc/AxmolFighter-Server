@@ -23,12 +23,14 @@ async fn exercise_monotonic_party_return(lose_enter_response: bool, restart_town
                 .lock()
                 .unwrap()
                 .insert(player_id, session_id);
-            shared
-                .account
-                .selected_characters
-                .lock()
-                .unwrap()
-                .insert(session_id, Default::default());
+            shared.account.selected_characters.lock().unwrap().insert(
+                session_id,
+                protocol::types::CharacterInfo {
+                    class_id: 1,
+                    profession_id: 1,
+                    ..Default::default()
+                },
+            );
             PartyDungeonMemberReturn {
                 player_id,
                 session_id,

@@ -2,6 +2,7 @@
 
 mod account;
 mod app;
+mod artifact_slots;
 mod config;
 mod delegate;
 mod domain;

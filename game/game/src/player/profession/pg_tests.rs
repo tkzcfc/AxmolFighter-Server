@@ -10,6 +10,38 @@ use sqlx::PgPool;
 use super::*;
 use crate::game_shared::GameShared;
 
+#[tokio::test]
+#[ignore = "requires AXMOL_TEST_DATABASE_URL for a disposable PostgreSQL database with CREATE SCHEMA permission"]
+async fn hotbar_sixteen_slots_postgres_save_restore_and_profession_defaults() {
+    crate::player::pg_test_support::with_schema(1, async |pool| {
+        let tables = crate::tables::tests::sixteen_slot_tables();
+        let account_id: i64 = sqlx::query_scalar("INSERT INTO accounts (account, password_hash) VALUES ('hotbar16_test', 'test_hash') RETURNING id")
+            .fetch_one(&pool).await.unwrap();
+        let character_id: i64 = sqlx::query_scalar("INSERT INTO characters (player_id, name, class_id, profession_id, level) VALUES ($1, 'hotbar16_test', 1, 1, 100) RETURNING id")
+            .bind(account_id).fetch_one(&pool).await.unwrap();
+        let mut saved = tables.default_hotbar_full(ProfessionId(1)).unwrap();
+        for entry in saved.iter_mut().filter(|entry| entry.slot >= 13) {
+            entry.leaf_id = entry.slot * 100;
+        }
+        tables.validate_hotbar(&saved).unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        assert!(skills::lock_profession(&mut tx, character_id, account_id).await.unwrap().is_some());
+        if skills::replace_skill_slots(&mut tx, character_id, &saved).await.is_err() {
+            panic!("failed to save sixteen skill slots");
+        }
+        tx.commit().await.unwrap();
+        let shared = GameShared::new(pool.clone(), Arc::new(tables), BackendSession::new(SERVICE_ID_GAME, 1));
+        let restored = shared.load_character_by_id(character_id).await.unwrap().unwrap();
+        assert_eq!(restored.skill_slots, saved);
+        let (_, defaults) = skills::change_profession_tx(&pool, &shared.tables, account_id, character_id, ProfessionId(12)).await
+            .unwrap_or_else(|_| panic!("failed to change profession with sixteen slots"));
+        assert_eq!(defaults.len(), 16);
+        assert!(defaults.iter().filter(|entry| entry.slot >= 13).all(|entry| entry.leaf_id == 0));
+        let restored = shared.load_character_by_id(character_id).await.unwrap().unwrap();
+        assert_eq!(restored.skill_slots, defaults);
+    }).await;
+}
+
 async fn isolated(case: impl AsyncFnOnce(PlayerSessionDelegate, CharacterInfo) + Send + 'static) {
     crate::player::pg_test_support::with_schema(1, async move |db| {
         let (player, initial) = seed(db).await;

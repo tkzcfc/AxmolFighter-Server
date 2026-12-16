@@ -15,20 +15,24 @@ use tracing::warn;
 
 use crate::mapping::town_appearance_from_character;
 use crate::player::PlayerSessionDelegate;
+use crate::tables::ProfessionError;
 
 const TOWN_ROLLBACK_TIMEOUT: Duration = Duration::from_secs(3);
 
 impl PlayerSessionDelegate {
     /// 从当前选中角色构造城镇外观。
-    pub(crate) fn build_town_appearance(&self) -> TownAppearance {
+    pub(crate) fn build_town_appearance(&self) -> Result<TownAppearance, ProfessionError> {
         self.selected_character()
-            .map(|character| town_appearance_from_character(&character))
-            .unwrap_or_default()
+            .ok_or(ProfessionError::InvalidCurrent)
+            .and_then(|character| town_appearance_from_character(&self.shared.tables, &character))
     }
 
-    /// 通知 town 服：本 session 玩家外观已变化（换装 / 切换宠物 / 切换武装）。
+    /// 通知 town 服：本 session 玩家外观已变化（转职 / 换装 / 切换宠物 / 切换武装）。
     pub(crate) fn notify_town_appearance(&self) {
-        let Some(player_id) = self.account_id() else {
+        let Some(player_id) = self
+            .account_id()
+            .filter(|&id| self.shared.account.session_for_player(id) == Some(self.session_id))
+        else {
             return;
         };
         let Some(town_instance_id) = self
@@ -39,10 +43,21 @@ impl PlayerSessionDelegate {
         else {
             return;
         };
+        let appearance = match self.build_town_appearance() {
+            Ok(appearance) => appearance,
+            Err(err) => {
+                warn!(
+                    session_id = self.session_id,
+                    "invalid Town appearance: {}",
+                    err.message()
+                );
+                return;
+            }
+        };
         let msg = MessageType::TownInternalTownUpdateAppearanceReq(TownUpdateAppearanceReq {
             session_id: self.session_id,
             player_id,
-            appearance: Some(self.build_town_appearance()),
+            appearance: Some(appearance),
         });
         self.shared
             .session
@@ -150,6 +165,10 @@ impl PlayerSessionDelegate {
             return enter_scene_error(enter_id, code, message);
         }
 
+        let appearance = match self.build_town_appearance() {
+            Ok(appearance) => appearance,
+            Err(err) => return enter_scene_error(enter_id, err.code(), err.message()),
+        };
         let town_req = MessageType::TownInternalTownEnterSceneReq(TownEnterSceneReq {
             enter_id,
             session_id: self.session_id,
@@ -158,7 +177,7 @@ impl PlayerSessionDelegate {
             map_id: req.map_id,
             owner_uid: req.owner_uid,
             movement,
-            appearance: Some(self.build_town_appearance()),
+            appearance: Some(appearance),
         });
 
         let town_result = self.shared.request_server(target, town_req).await;

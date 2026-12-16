@@ -22,6 +22,23 @@ pub struct ProfessionId(pub i32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CharacterClassId(pub i32);
 
+/// res_fashion 表资源 id；0 表示保留创建角色时选择的资源。
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ResFashionId(pub i32);
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct ProfessionBaseSkins {
+    pub hair: ResFashionId,
+    pub clothes: ResFashionId,
+    pub skin: ResFashionId,
+}
+
+impl ProfessionBaseSkins {
+    pub fn entries(self) -> [(i32, ResFashionId); 3] {
+        [(4, self.hair), (2, self.clothes), (7, self.skin)]
+    }
+}
+
 /// skill_leaf 表的条目 id，与 skillId 不同。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SkillLeafId(pub i32);
@@ -51,6 +68,7 @@ pub struct ProfessionRow {
     pub base_class_id: CharacterClassId,
     /// 上一级职业；基础职业为 None（表中写 0）。
     pub parent: Option<ProfessionId>,
+    pub base_skins: ProfessionBaseSkins,
 }
 
 /// default_loadout 表的一行；`hotbar_leaf_ids` 按 hotbar_slot id 升序对齐，0 表示空栏位。
@@ -82,18 +100,7 @@ impl GameTables {
             .collect::<anyhow::Result<Vec<_>>>()
             .context("hotbar_slot")?;
 
-        let professions = eval_rows(&lua, dir, "profession")?
-            .iter()
-            .map(|row| {
-                let parent = row.get::<i32>("parentProfessionId")?;
-                Ok(ProfessionRow {
-                    id: ProfessionId(row.get::<i32>("id")?),
-                    base_class_id: CharacterClassId(row.get::<i32>("baseClassId")?),
-                    parent: (parent != 0).then_some(ProfessionId(parent)),
-                })
-            })
-            .collect::<anyhow::Result<Vec<_>>>()
-            .context("profession")?;
+        let professions = load_professions(&lua, dir)?;
 
         let loadouts = eval_rows(&lua, dir, "default_loadout")?
             .iter()
@@ -137,14 +144,16 @@ impl GameTables {
             .collect::<anyhow::Result<Vec<_>>>()
             .context("skill_leaf")?;
 
-        Self::from_rows(
+        let tables = Self::from_rows(
             hotbar_slots,
             professions,
             loadouts,
             skill_trees,
             skill_leaves,
         )
-        .with_context(|| format!("invalid config tables in {}", dir.display()))
+        .with_context(|| format!("invalid config tables in {}", dir.display()))?;
+        tables.validate_appearance_resources(&load_appearance_resources(&lua, dir)?)?;
+        Ok(tables)
     }
 
     /// 由已解析的表行构建并校验。
@@ -174,6 +183,18 @@ impl GameTables {
         let mut base_professions = HashMap::new();
         for p in &professions {
             ensure!(p.id.0 > 0, "profession id {} must be positive", p.id.0);
+            for (position, resource) in p.base_skins.entries() {
+                ensure!(
+                    resource.0 >= 0,
+                    "profession {} has negative appearance resource at position {position}",
+                    p.id.0
+                );
+                ensure!(
+                    p.parent.is_some() || resource.0 == 0,
+                    "base profession {} must preserve creation appearance",
+                    p.id.0
+                );
+            }
             ensure!(
                 p.base_class_id.0 > 0,
                 "profession {} has invalid baseClassId",
@@ -314,6 +335,26 @@ impl GameTables {
 
     pub fn hotbar_slots(&self) -> &[HotbarSlotId] {
         &self.hotbar_slots
+    }
+
+    fn validate_appearance_resources(&self, resources: &[ResFashionId]) -> anyhow::Result<()> {
+        let known: HashSet<_> = resources.iter().copied().collect();
+        ensure!(known.len() == resources.len(), "duplicate res_fashion id");
+        ensure!(
+            known.iter().all(|id| id.0 > 0),
+            "res_fashion ids must be positive"
+        );
+        for row in self.professions.values() {
+            for (position, resource) in row.base_skins.entries() {
+                ensure!(
+                    resource.0 == 0 || known.contains(&resource),
+                    "profession {} has unknown res_fashion {} at position {position}",
+                    row.id.0,
+                    resource.0
+                );
+            }
+        }
+        Ok(())
     }
 
     /// 创角职业对应的基础职业（parentProfessionId 为 0 的那一行）。
@@ -588,6 +629,34 @@ fn validate_hotbar_entries(
     Ok(())
 }
 
+fn load_professions(lua: &Lua, dir: &Path) -> anyhow::Result<Vec<ProfessionRow>> {
+    eval_rows(lua, dir, "profession")?
+        .iter()
+        .map(|row| {
+            let parent = row.get::<i32>("parentProfessionId")?;
+            Ok(ProfessionRow {
+                id: ProfessionId(row.get::<i32>("id")?),
+                base_class_id: CharacterClassId(row.get::<i32>("baseClassId")?),
+                parent: (parent != 0).then_some(ProfessionId(parent)),
+                base_skins: ProfessionBaseSkins {
+                    hair: ResFashionId(row.get("defaultHair")?),
+                    clothes: ResFashionId(row.get("defaultClothes")?),
+                    skin: ResFashionId(row.get("defaultSkin")?),
+                },
+            })
+        })
+        .collect::<anyhow::Result<Vec<_>>>()
+        .context("profession")
+}
+
+fn load_appearance_resources(lua: &Lua, dir: &Path) -> anyhow::Result<Vec<ResFashionId>> {
+    eval_rows(lua, dir, "res_fashion")?
+        .iter()
+        .map(|row| Ok(ResFashionId(row.get("id")?)))
+        .collect::<anyhow::Result<Vec<_>>>()
+        .context("res_fashion")
+}
+
 fn eval_rows(lua: &Lua, dir: &Path, name: &str) -> anyhow::Result<Vec<Table>> {
     let path = dir.join(format!("{name}.lua"));
     let source = std::fs::read_to_string(&path)
@@ -607,6 +676,23 @@ fn eval_rows(lua: &Lua, dir: &Path, name: &str) -> anyhow::Result<Vec<Table>> {
 pub(crate) mod tests {
     use super::*;
 
+    pub(crate) fn repository_profession_tables() -> GameTables {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../AxmolFighter-Config/table");
+        let lua = Lua::new();
+        let tables = GameTables::from_rows(
+            vec![HotbarSlotId(1)],
+            load_professions(&lua, &dir).unwrap(),
+            vec![],
+            vec![],
+            vec![],
+        )
+        .unwrap();
+        tables
+            .validate_appearance_resources(&load_appearance_resources(&lua, &dir).unwrap())
+            .unwrap();
+        tables
+    }
+
     /// 测试用的小表：3 个栏位；基础职业 1/2/4，职业 11 缺少默认装配。
     pub(crate) fn sample_tables() -> GameTables {
         GameTables::from_rows(
@@ -616,26 +702,39 @@ pub(crate) mod tests {
                     id: ProfessionId(1),
                     base_class_id: CharacterClassId(1),
                     parent: None,
+                    base_skins: ProfessionBaseSkins::default(),
                 },
                 ProfessionRow {
                     id: ProfessionId(11),
                     base_class_id: CharacterClassId(1),
                     parent: Some(ProfessionId(1)),
+                    base_skins: ProfessionBaseSkins {
+                        hair: ResFashionId(1104),
+                        clothes: ResFashionId(1102),
+                        skin: ResFashionId(1107),
+                    },
                 },
                 ProfessionRow {
                     id: ProfessionId(12),
                     base_class_id: CharacterClassId(1),
                     parent: Some(ProfessionId(1)),
+                    base_skins: ProfessionBaseSkins {
+                        hair: ResFashionId(1204),
+                        clothes: ResFashionId(1202),
+                        skin: ResFashionId(0),
+                    },
                 },
                 ProfessionRow {
                     id: ProfessionId(2),
                     base_class_id: CharacterClassId(2),
                     parent: None,
+                    base_skins: ProfessionBaseSkins::default(),
                 },
                 ProfessionRow {
                     id: ProfessionId(4),
                     base_class_id: CharacterClassId(4),
                     parent: None,
+                    base_skins: ProfessionBaseSkins::default(),
                 },
             ],
             vec![
@@ -705,6 +804,107 @@ pub(crate) mod tests {
 
     fn slot(slot: i32, leaf_id: i32) -> SkillSlotInfo {
         SkillSlotInfo { slot, leaf_id }
+    }
+
+    pub(crate) fn sixteen_slot_tables() -> GameTables {
+        let mut tables = sample_tables();
+        tables.hotbar_slots = (1..=16).map(HotbarSlotId).collect();
+        tables
+    }
+
+    #[test]
+    fn hotbar_sixteen_slots_load_defaults_validate_full_save_and_profession_change() {
+        let fixture = sample_tables();
+        let mut defaults = vec![0; 16];
+        defaults[0] = 100;
+        defaults[15] = 300;
+        let tables = GameTables::from_rows(
+            (1..=16).rev().map(HotbarSlotId).collect(),
+            vec![*fixture.profession(ProfessionId(1)).unwrap()],
+            vec![DefaultLoadoutRow {
+                profession_id: ProfessionId(1),
+                hotbar_leaf_ids: defaults,
+            }],
+            vec![],
+            vec![],
+        )
+        .unwrap();
+        assert_eq!(
+            tables.default_hotbar(ProfessionId(1)).unwrap(),
+            &[slot(1, 100), slot(16, 300)]
+        );
+        let mut saved = tables.default_hotbar_full(ProfessionId(1)).unwrap();
+        assert_eq!(saved.len(), 16);
+        for position in 13..=16 {
+            saved[(position - 1) as usize] = slot(position, position * 100);
+        }
+        assert_eq!(tables.validate_hotbar(&saved), Ok(()));
+        assert_eq!(
+            tables.validate_hotbar(&saved[..15]),
+            Err(HotbarError::IncompleteCoverage)
+        );
+        saved[15].slot = 17;
+        assert_eq!(
+            tables.validate_hotbar(&saved),
+            Err(HotbarError::UnknownSlot)
+        );
+
+        let tables = sixteen_slot_tables();
+        let ProfessionChange::Replace(slots) = tables
+            .profession_change(CharacterClassId(1), ProfessionId(1), ProfessionId(12))
+            .unwrap()
+        else {
+            panic!("expected profession defaults");
+        };
+        assert_eq!(slots.len(), 16);
+        assert_eq!(slots.last(), Some(&slot(16, 0)));
+        assert_eq!(tables.validate_hotbar(&slots), Ok(()));
+    }
+
+    #[test]
+    fn profession_appearance_rejects_unknown_resource_and_malformed_lineage_at_load() {
+        let tables = sample_tables();
+        let resources = [1104, 1102, 1107, 1204, 1202].map(ResFashionId);
+        assert!(tables.validate_appearance_resources(&resources).is_ok());
+        assert!(
+            tables
+                .validate_appearance_resources(&resources[..4])
+                .is_err()
+        );
+
+        let base = tables.profession(ProfessionId(1)).unwrap();
+        let advanced = tables.profession(ProfessionId(11)).unwrap();
+        let invalid = [
+            ProfessionRow {
+                base_skins: advanced.base_skins,
+                ..*base
+            },
+            ProfessionRow {
+                base_skins: ProfessionBaseSkins {
+                    hair: ResFashionId(-1),
+                    ..advanced.base_skins
+                },
+                ..*advanced
+            },
+            ProfessionRow {
+                parent: Some(ProfessionId(999)),
+                ..*advanced
+            },
+            ProfessionRow {
+                base_class_id: CharacterClassId(2),
+                ..*advanced
+            },
+        ];
+        for row in invalid {
+            let rows = if row.parent.is_none() {
+                vec![row]
+            } else {
+                vec![*base, row]
+            };
+            assert!(
+                GameTables::from_rows(vec![HotbarSlotId(1)], rows, vec![], vec![], vec![]).is_err()
+            );
+        }
     }
 
     #[test]
@@ -932,6 +1132,7 @@ pub(crate) mod tests {
                 id: ProfessionId(1),
                 base_class_id: CharacterClassId(1),
                 parent: None,
+                base_skins: ProfessionBaseSkins::default(),
             }],
             vec![DefaultLoadoutRow {
                 profession_id: ProfessionId(1),
@@ -979,6 +1180,7 @@ pub(crate) mod tests {
             id: ProfessionId(id),
             base_class_id: CharacterClassId(class),
             parent: None,
+            base_skins: ProfessionBaseSkins::default(),
         };
         let slots = || vec![HotbarSlotId(1), HotbarSlotId(2)];
         assert!(GameTables::from_rows(vec![], vec![], vec![], vec![], vec![]).is_err());
@@ -1033,7 +1235,20 @@ pub(crate) mod tests {
     fn repository_tables_load() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../AxmolFighter-Config/table");
         let t = GameTables::load(&dir).unwrap();
-        assert!(!t.hotbar_slots().is_empty());
+        assert_eq!(
+            t.hotbar_slots(),
+            &(1..=16).map(HotbarSlotId).collect::<Vec<_>>()
+        );
+        for profession in t.professions.keys() {
+            let defaults = t.default_hotbar_full(*profession).unwrap();
+            assert_eq!(t.validate_hotbar(&defaults), Ok(()));
+            assert!(
+                defaults
+                    .iter()
+                    .filter(|slot| slot.slot >= 13)
+                    .all(|slot| slot.leaf_id == 0)
+            );
+        }
         for class_id in [1, 2, 4] {
             let profession = t
                 .base_profession(CharacterClassId(class_id))

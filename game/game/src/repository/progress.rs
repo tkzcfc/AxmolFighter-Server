@@ -18,6 +18,8 @@ pub(crate) struct SkillLevelRow {
 }
 
 pub(crate) struct ProgressRows {
+    pub class_id: i32,
+    pub profession_id: i32,
     pub armament_appearance_id: i32,
     pub active_pet_id: i32,
     pub armaments: Vec<(i32, i32, i32, i32, i32, i32)>,
@@ -32,8 +34,8 @@ pub(crate) async fn load_progress(
     pool: &PgPool,
     character_id: i64,
 ) -> Result<ProgressRows, sqlx::Error> {
-    let (armament_appearance_id, active_pet_id) = sqlx::query_as::<_, (i32, i32)>(
-        "SELECT armament_appearance_id, active_pet_id FROM characters WHERE id = $1",
+    let (class_id, profession_id, armament_appearance_id, active_pet_id) = sqlx::query_as::<_, (i32, i32, i32, i32)>(
+        "SELECT class_id, profession_id, armament_appearance_id, active_pet_id FROM characters WHERE id = $1",
     )
     .bind(character_id)
     .fetch_one(pool)
@@ -84,6 +86,8 @@ pub(crate) async fn load_progress(
     .await?;
 
     Ok(ProgressRows {
+        class_id,
+        profession_id,
         armament_appearance_id,
         active_pet_id,
         armaments,
