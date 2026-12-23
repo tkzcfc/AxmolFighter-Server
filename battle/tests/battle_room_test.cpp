@@ -70,6 +70,7 @@ void testReadyFlowAndFrames()
     expect(room->markReady(1002), "session 1002 ready");
     room->tick(0.016f);
     expect(sender.starts.size() == 2, "two start pushes after all ready");
+    expect(sender.snapshots.empty(), "ordinary initial duel starts without snapshots");
     if (sender.starts.size() == 2)
     {
         expect(sender.starts[0].local_slot() == 0, "challenger local_slot=0");
@@ -167,38 +168,135 @@ void testSurrenderForfeit()
         expect(sender.ends[0].winner_camp() == 8, "end push winner camp 8");
 }
 
+// 按调度回调次数驱动，不用累计秒数作为循环条件，也不把回调数当成模拟帧号。
+constexpr float kDuelCallbackDt = 1.0f / 30.0f;
+
+void tickDuelCallbacks(battle::BattleRoomManager& manager, int count)
+{
+    for (int i = 0; i < count; ++i)
+        manager.tickAll(kDuelCallbackDt);
+}
+
 void testNoReadyAbort()
 {
     FakeSender sender;
-    auto room = battle::BattleRoom::create(sender, makeDuelConfig(3));
+    battle::BattleRoomManager manager;
+    manager.createRoom(sender, makeDuelConfig(3));
+    auto* room = manager.findRoom(3);
+    manager.setSessionOnline(1002, false);
 
-    room->tick(battle::kReadyTimeoutSeconds + 1.0f);
+    tickDuelCallbacks(manager, 599);
+    expect(room->waitingReady() && sender.results.empty(), "no-ready duel waits through callback 599 despite offline");
+    manager.tickAll(kDuelCallbackDt);
 
     expect(sender.starts.empty(), "no start without any ready");
-    expect(sender.results.size() == 1, "abort produces a result push");
+    expect(room->finished() && sender.results.size() == 1, "no-ready duel aborts on waiting callback 600");
     if (!sender.results.empty())
         expect(sender.results[0].reason() == static_cast<int32_t>(battle::BattleEndReason::Abort),
                "reason=Abort");
 }
 
+// 默认宽限在第 1800 次 float 累加后仍未到期；下一次回调必须先判负，不再模拟。
+void expectDisconnectOnNextCallback(battle::BattleRoomManager& manager, const battle::BattleRoom& room,
+                                    const FakeSender& sender, std::int32_t winnerCamp)
+{
+    const auto frame = room.authority().currentFrame();
+    const auto broadcasts = sender.frames.size();
+    expect(frame > 0 && !room.finished() && sender.results.empty() && sender.ends.empty(),
+           "duel still running after offline callback 1800");
+    manager.tickAll(kDuelCallbackDt);
+    expect(room.finished() && sender.results.size() == 1, "offline callback 1801 produces exactly one result");
+    expect(room.authority().currentFrame() == frame && sender.frames.size() == broadcasts,
+           "disconnect resolves before simulation and frame broadcast");
+    if (!sender.results.empty())
+    {
+        const auto& result = sender.results.front();
+        expect(result.reason() == static_cast<std::int32_t>(battle::BattleEndReason::Disconnect) &&
+                   result.winner_camp() == winnerCamp && result.end_frame() == frame,
+               "disconnect awards the opponent at the last simulated frame");
+    }
+    expect(!sender.ends.empty() && sender.ends.front().end_frame() == frame &&
+               sender.ends.front().winner_camp() == winnerCamp,
+           "disconnect end push agrees with the authoritative result");
+}
+
 void testDisconnectForfeit()
 {
     FakeSender sender;
-    auto room = battle::BattleRoom::create(sender, makeDuelConfig(4));
+    battle::BattleRoomManager manager;
+    manager.createRoom(sender, makeDuelConfig(4));
+    auto* room = manager.findRoom(4);
     room->markReady(1001);
     room->markReady(1002);
-    room->tick(0.016f);  // start
+    manager.tickAll(kDuelCallbackDt);
 
-    room->setSessionOnline(1002, false);
-    room->tick(battle::kDefaultReconnectGraceSeconds + 1.0f);
+    // 两个完整宽限会越过对局时限；先短暂断线，再验证新会话独享完整窗口。
+    manager.setSessionOnline(1002, false);
+    tickDuelCallbacks(manager, 300);
+    expect(manager.rejoin(4, 22, 2002) == battle::RejoinResult::Ok && room->markReady(2002),
+           "replacement session resumes before a second disconnect");
+    manager.setSessionOnline(2002, false);
+    tickDuelCallbacks(manager, 900);
+    manager.setSessionOnline(2002, false);
+    tickDuelCallbacks(manager, 900);
+    expectDisconnectOnNextCallback(manager, *room, sender, 2);
 
-    expect(sender.results.size() == 1, "disconnect produces a result push");
-    if (!sender.results.empty())
-    {
-        expect(sender.results[0].winner_camp() == 2, "challenger camp 2 wins on disconnect");
-        expect(sender.results[0].reason() == static_cast<int32_t>(battle::BattleEndReason::Disconnect),
-               "reason=Disconnect");
-    }
+    expect(manager.rejoin(4, 22, 3002) == battle::RejoinResult::Ended && !manager.findRoomBySession(3002),
+           "expired duel rejects late rejoin without binding a route");
+    tickDuelCallbacks(manager, 120);
+    manager.collectGarbage();
+    expect(manager.rejoin(4, 22, 3002) == battle::RejoinResult::NoBattle && !manager.findRoomBySession(3002) &&
+               !manager.findRoomBySession(2002) && sender.results.size() == 1,
+           "collected duel has no replacement route or duplicate result");
+}
+
+void testSimultaneousDuelDisconnects()
+{
+    FakeSender sender;
+    battle::BattleRoomManager manager;
+    manager.createRoom(sender, makeDuelConfig(74));
+    auto* room = manager.findRoom(74);
+    room->markReady(1001);
+    room->markReady(1002);
+    manager.tickAll(kDuelCallbackDt);
+
+    // 通知顺序与建房顺序相反；同时到期时先遍历到的 1001 判负。
+    manager.setSessionOnline(1002, false);
+    manager.setSessionOnline(1001, false);
+    tickDuelCallbacks(manager, 1800);
+    expectDisconnectOnNextCallback(manager, *room, sender, 8);
+}
+
+void testWaitingOfflineThenLastCallbackRejoin()
+{
+    FakeSender sender;
+    battle::BattleRoomManager manager;
+    manager.createRoom(sender, makeDuelConfig(75));
+    auto* room = manager.findRoom(75);
+    room->markReady(1001);
+    manager.setSessionOnline(1001, false);
+    tickDuelCallbacks(manager, 599);
+    expect(room->waitingReady() && sender.starts.empty(), "one ready offline player still waits for the peer");
+    manager.tickAll(kDuelCallbackDt);
+    expect(!room->waitingReady() && !room->finished() && room->authority().currentFrame() == 0,
+           "offline preserves readiness and callback 600 starts without simulating");
+
+    tickDuelCallbacks(manager, 1800);
+    expect(!room->finished() && sender.results.empty() && room->authority().currentFrame() > 0,
+           "waiting and start callbacks do not consume running grace");
+    expect(manager.rejoin(75, 11, 2001) == battle::RejoinResult::Ok && !manager.findRoomBySession(1001) &&
+               manager.findRoomBySession(2001) == room,
+           "rejoin after running callback 1800 replaces the original route");
+    manager.setSessionOnline(1001, false);
+    manager.tickAll(kDuelCallbackDt);
+    expect(!room->finished() && sender.snapshots.empty() && sender.results.empty(),
+           "replacement survives the original deadline before Ready");
+    expect(room->markReady(2001) && sender.snapshots.size() == 1 && sender.snapshotTo.front() == 2001 &&
+               sender.snapshots.front().frame() == room->authority().currentFrame(),
+           "replacement Ready receives the current snapshot");
+    manager.tickAll(kDuelCallbackDt);
+    expect(!sender.framesTo.empty() && sender.framesTo.back() == 2001,
+           "stale offline notification does not stop frames to the replacement");
 }
 
 void testManagerRouting()
@@ -302,32 +400,147 @@ void testOfflineKeepsBattleRunningAndStandsStill()
     expect(xLater == xSettled, "offline slot stands still (no stuck key)");
 }
 
+// 分开的消息列表无法验证跨类型顺序。记录 resume 后应立即收到快照的会话，不约束槽位间顺序。
+class DuelStartRecorder final : public battle::IBattleSender
+{
+public:
+    FakeSender received;
+
+    void sendStart(std::uint32_t session, const PB::Battle::BattleStartPush& push) override
+    {
+        expect(m_pendingSnapshot == 0, "no other Start intervenes before a resume snapshot");
+        received.sendStart(session, push);
+        if (push.resume())
+            m_pendingSnapshot = session;
+    }
+
+    void sendSnapshot(std::uint32_t session, const PB::Battle::BattleSnapshotPush& push) override
+    {
+        expect(m_pendingSnapshot == session, "snapshot immediately follows resume Start for the same session");
+        m_pendingSnapshot = 0;
+        received.sendSnapshot(session, push);
+    }
+
+    void sendFrames(std::uint32_t session, const PB::Battle::BattleFramesPush& push) override
+    {
+        expect(m_pendingSnapshot == 0, "no confirmation precedes its resume snapshot");
+        received.sendFrames(session, push);
+    }
+
+    void sendEnd(std::uint32_t, const PB::Battle::BattleEndPush&) override { expect(false, "unexpected duel end"); }
+    void sendResult(const PB::BattleInternal::BattleResultReq&) override { expect(false, "unexpected duel result"); }
+
+private:
+    std::uint32_t m_pendingSnapshot = 0;
+};
+
 void testRejoinWhileWaitingRequiresNewReady()
 {
-    FakeSender sender;
-    auto room = battle::BattleRoom::create(sender, makeDuelConfig(6));
+    DuelStartRecorder recorder;
+    const auto& sender = recorder.received;
+    auto room = battle::BattleRoom::create(recorder, makeDuelConfig(6));
     expect(room->markReady(1001), "original session ready before disconnect");
     room->setSessionOnline(1001, false);
     std::uint32_t oldSession = 0;
     expect(room->rejoin(11, 2001, oldSession) == battle::RejoinResult::Ok, "duel rejoin accepted while waiting");
     expect(room->markReady(1002), "peer ready after rejoin");
     room->tick(0.016f);
-    expect(room->waitingReady() && sender.starts.empty(), "old session readiness cannot start the duel");
+    expect(room->waitingReady() && sender.starts.empty() && sender.snapshots.empty(),
+           "old session readiness cannot start the duel");
 
     expect(room->markReady(2001), "replacement session ready");
     room->tick(0.016f);
     expect(sender.starts.size() == 2 && countTo(sender.startTo, 2001) == 1 && countTo(sender.startTo, 1002) == 1,
            "both current sessions receive exactly one start");
-    expect(sender.snapshots.empty(), "rejoin before initial start needs no snapshot");
+    expect(sender.snapshots.size() == 1 && sender.snapshotTo.front() == 2001 && sender.frames.empty(),
+           "only the replacement receives a snapshot before any confirmation");
+    if (sender.snapshots.size() != 1)
+        return;
+    const auto& snapshot = sender.snapshots.front();
     for (std::size_t i = 0; i < sender.starts.size(); ++i)
     {
-        if (sender.startTo[i] != 2001)
-            continue;
         const auto& start = sender.starts[i];
-        expect(!start.resume() && start.battle_id() == room->battleId() && start.local_slot() == 0 &&
-                   start.slot_count() == 2 && !start.setup().empty(),
-               "replacement session receives the initial duel setup for the original slot");
+        const bool replacement = sender.startTo[i] == 2001;
+        expect(start.resume() == replacement && start.battle_id() == room->battleId() &&
+                   start.local_slot() == (replacement ? 0u : 1u) && start.slot_count() == 2 && !start.setup().empty() &&
+                   start.players_size() == 2 && start.players(start.local_slot()).player_id() == (replacement ? 11 : 22),
+               "only the replacement resumes and both sessions keep the original duel setup and slots");
+        expect(start.start_server_time_ms() != 0 && start.start_server_time_ms() == snapshot.server_time_ms(),
+               "both starts and the frame-zero snapshot share the initial server clock");
     }
+
+    mugen::ByteBuffer bytes;
+    for (const char byte : snapshot.world())
+        bytes.writeByte(static_cast<std::uint8_t>(byte));
+    bytes.writeFinish();
+    mugen::sim::World restored;
+    const bool loaded = restored.deserialize(bytes);
+    expect(loaded && snapshot.battle_id() == room->battleId() && snapshot.frame() == 0 && restored.frame() == 0 &&
+               room->authority().currentFrame() == 0 && restored.hash() == room->authority().world().hash(),
+           "waiting rejoin restores the authoritative frame-zero world for this duel");
+    if (!loaded)
+        return;
+
+    expect(room->markReady(2001) && room->markReady(1002) && sender.starts.size() == 2 && sender.snapshots.size() == 1,
+           "duplicate Ready never repeats either bootstrap");
+    room->submitInput(2001, makeInput(6, 1, true));
+    room->tick(kDuelCallbackDt);
+    expect(sender.frames.size() == 2 && countTo(sender.framesTo, 2001) == 1 && countTo(sender.framesTo, 1002) == 1,
+           "both current sessions receive the first confirmation");
+    for (std::size_t i = 0; i < sender.frames.size(); ++i)
+    {
+        if (sender.framesTo[i] != 2001)
+            continue;
+        const auto& push = sender.frames[i];
+        mugen::sim::FrameInput input;
+        const bool decoded = push.battle_id() == room->battleId() && push.frames_size() == 1 &&
+                             push.frames(0).frame() == 1 &&
+                             mugen::sim::net::decodeFrameInput(push.frames(0).input(), input) &&
+                             input.frame == 1;
+        expect(decoded, "replacement receives frame one directly after the snapshot");
+        if (!decoded)
+            return;
+        expect(std::any_of(input.players.begin(), input.players.end(), [](const auto& player) {
+                   return player.slot == 0 && player.pressed == mugen::sim::InputKey::Attack;
+               }), "first confirmation carries replacement input for its original slot");
+        restored.tick(input);
+        expect(restored.frame() == 1 && restored.hash() == room->authority().world().hash(),
+               "first confirmed frame continues the restored world at the authoritative hash");
+    }
+}
+
+void testBothWaitingSlotsRejoin()
+{
+    DuelStartRecorder recorder;
+    const auto& sender = recorder.received;
+    battle::BattleRoomManager manager;
+    manager.createRoom(recorder, makeDuelConfig(76));
+    auto* room = manager.findRoom(76);
+    manager.setSessionOnline(1001, false);
+    manager.setSessionOnline(1002, false);
+    expect(manager.rejoin(76, 11, 2001) == battle::RejoinResult::Ok && room->markReady(2001),
+           "first replacement readies while the peer is absent");
+    expect(manager.rejoin(76, 11, 3001) == battle::RejoinResult::Ok && !manager.findRoomBySession(2001) &&
+               !room->markReady(2001), "second rebind retires the intermediate session");
+    expect(manager.rejoin(76, 22, 1002) == battle::RejoinResult::Ok && room->markReady(1002),
+           "peer rejoins before initial start even with the same session id");
+    manager.tickAll(kDuelCallbackDt);
+    expect(room->waitingReady() && sender.starts.empty() && sender.snapshots.empty(),
+           "intermediate Ready does not survive the second rebind");
+    expect(room->markReady(3001) && room->markReady(3001), "latest session can repeat Ready before start");
+    manager.tickAll(kDuelCallbackDt);
+    expect(sender.starts.size() == 2 && sender.snapshots.size() == 2 && sender.frames.empty(),
+           "two waiting rejoins produce exactly two bootstrap pairs before frame one");
+    for (const auto session : {3001u, 1002u})
+        expect(countTo(sender.startTo, session) == 1 && countTo(sender.snapshotTo, session) == 1,
+               "only the latest session for each slot receives one Start and one snapshot");
+    for (std::size_t i = 0; i < sender.starts.size(); ++i)
+        expect(sender.starts[i].resume() && sender.starts[i].local_slot() == (sender.startTo[i] == 3001 ? 0u : 1u),
+               "both waiting replacements resume their own slot");
+    if (sender.snapshots.size() == 2)
+        expect(sender.snapshots[0].frame() == 0 && sender.snapshots[1].frame() == 0 &&
+                   !sender.snapshots[0].world().empty() && sender.snapshots[0].world() == sender.snapshots[1].world(),
+               "both replacements receive the same authoritative frame-zero world");
 }
 
 void testRejoinWithinGraceRestoresInput()
@@ -434,9 +647,14 @@ void testRejoinRejectedAfterEnd()
 void testLateReadySlotGetsStartAndSnapshot()
 {
     FakeSender sender;
-    auto room = battle::BattleRoom::create(sender, makeDuelConfig(14));
+    battle::BattleRoomManager manager;
+    manager.createRoom(sender, makeDuelConfig(14));
+    auto* room = manager.findRoom(14);
     room->markReady(1001);
-    room->tick(battle::kReadyTimeoutSeconds + 1.0f);  // 仅一方就绪：超时后照常开始
+    tickDuelCallbacks(manager, 599);
+    expect(room->waitingReady() && sender.starts.empty(), "single ready player waits through callback 599");
+    manager.tickAll(kDuelCallbackDt);
+    expect(!room->waitingReady() && !room->finished(), "single ready player starts on callback 600");
     tickFor(*room, 1.0f);
     expect(countTo(sender.startTo, 1001) == 1, "ready slot got the start push");
     expect(countTo(sender.startTo, 1002) == 0, "absent slot is not pushed before it is ready");
@@ -748,6 +966,7 @@ void testResyncCooldown()
     room->handleResync(1001, wrong);
     expect(sender.snapshots.empty(), "resync with mismatched battle_id ignored");
 
+    const auto firstFrame = room->authority().currentFrame();
     room->handleResync(1001, req);
     room->handleResync(1001, req);
     room->handleResync(1001, req);
@@ -755,9 +974,21 @@ void testResyncCooldown()
     room->handleResync(1002, req);
     expect(countTo(sender.snapshotTo, 1002) == 1, "cooldown is per slot");
 
-    tickFor(*room, 1.2f);
+    const auto eligibleFrame = firstFrame + battle::kResyncCooldownFrames;
+    for (std::uint64_t i = 1; i < battle::kResyncCooldownFrames; ++i)
+        room->tick(kDuelCallbackDt);
+    expect(room->authority().currentFrame() == eligibleFrame - 1, "reach last blocked authority frame");
     room->handleResync(1001, req);
-    expect(countTo(sender.snapshotTo, 1001) == 2, "resync allowed again after cooldown");
+    expect(sender.snapshots.size() == 2, "resync one frame before cooldown expiry is ignored");
+
+    room->tick(kDuelCallbackDt);
+    expect(room->authority().currentFrame() == eligibleFrame, "reach first eligible authority frame");
+    room->handleResync(1001, req);
+    expect(sender.snapshots.size() == 3 && countTo(sender.snapshotTo, 1001) == 2 &&
+               sender.snapshotTo.back() == 1001 && sender.snapshots.back().frame() == eligibleFrame,
+           "blocked request does not delay resync at the exact cooldown boundary");
+    room->handleResync(1001, req);
+    expect(sender.snapshots.size() == 3, "accepted boundary request starts a fresh cooldown");
 }
 
 // 同一冗余窗口含过期按下和较新的松开；只发送客户端真实保留的最近六帧，不人工重提旧帧。
@@ -1047,9 +1278,12 @@ void runBattleRoomTests()
     testSurrenderForfeit();
     testNoReadyAbort();
     testDisconnectForfeit();
+    testSimultaneousDuelDisconnects();
+    testWaitingOfflineThenLastCallbackRejoin();
     testManagerRouting();
     testOfflineKeepsBattleRunningAndStandsStill();
     testRejoinWhileWaitingRequiresNewReady();
+    testBothWaitingSlotsRejoin();
     testRejoinWithinGraceRestoresInput();
     testForfeitAfterConfiguredGrace();
     testRejoinRejectedAfterEnd();

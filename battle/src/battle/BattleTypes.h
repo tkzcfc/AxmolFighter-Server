@@ -67,6 +67,14 @@ inline constexpr std::uint64_t kResyncCooldownFrames = 30;
 // 同一槽位哈希不一致告警日志的最小间隔（权威帧数，约 10 秒）；间隔内的不一致只计数，下次告警时一并报出。
 inline constexpr std::uint64_t kHashMismatchLogIntervalFrames = 300;
 
+// 当前会话的开局投递状态，独立于房间是否已推进模拟帧。
+enum class StartDelivery
+{
+    Initial,  // 普通首开局
+    Resume,   // 重入或错过首开局，Start 后必须紧跟当前快照
+    Sent,     // 已投递，重复 Ready 不重发
+};
+
 // 单个已入座玩家。
 struct PlayerSlot
 {
@@ -90,8 +98,7 @@ struct PlayerSlot
     bool connected = true;
     // 断线后累计秒数，重连时清零。
     float disconnectedSeconds = 0.0f;
-    // 当前 session 是否已收到 BattleStartPush（重连后置 false，待新 session 发 BattleReadyReq 补发）。
-    bool startSent = false;
+    StartDelivery startDelivery = StartDelivery::Initial;
     // 最近一次收到的 BattleInputPush.client_time_ms，下一条 BattleFramesPush 回显后清零（0 表示无待回显）。
     std::uint64_t echoClientTimeMs = 0;
     // 最近一次响应 BattleResyncReq 时的权威帧号；hasResynced 为 false 时无意义。

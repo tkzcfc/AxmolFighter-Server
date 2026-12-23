@@ -100,7 +100,8 @@ private:
     // 向每个已同步且在线的会话发送本 tick 的确认帧、新哈希与输入到达反馈。
     void broadcastFrames(const std::vector<ConfirmedFrame>& stepped,
                          const std::vector<std::pair<std::uint64_t, std::uint64_t>>& newHashes);
-    // 为某会话构造 BattleStartPush；resume=true 表示战斗已在进行，随后会有快照。
+    // 首开局与运行中 Ready 共用；重入即使处于帧 0 也需要快照。
+    void deliverStart(PlayerSlot& slot);
     PB::Battle::BattleStartPush makeStartPush(const PlayerSlot& slot, bool resume) const;
     // 向会话下发当前世界快照（重同步与重连共用）。
     void sendWorldSnapshot(std::uint32_t sessionId);

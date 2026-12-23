@@ -294,7 +294,7 @@ BattleRoom::BattleRoom(IBattleSender& sender, BattleRoomConfig config)
         for (auto& player : m_config.players)
         {
             player.ready = false;
-            player.startSent = false;
+            player.startDelivery = StartDelivery::Initial;
         }
 }
 
@@ -308,15 +308,8 @@ bool BattleRoom::markReady(std::uint32_t sessionId)
     if (m_config.mode == BattleMode::PartyDungeon && (m_state == State::Ended || !slot->connected))
         return false;
     slot->ready = true;
-    // 战斗已在运行：重连会话或迟到的槽位还没收到开始参数，补发后用快照复位到当前帧。
-    if (m_state == State::Running && !slot->startSent)
-    {
-        slot->startSent = true;
-        m_sender.sendStart(sessionId, makeStartPush(*slot, true));
-        sendWorldSnapshot(sessionId);
-        spdlog::info("BattleRoom {}: slot {} synced from frame {}",
-                     m_config.battleId, slot->slot, m_authority->currentFrame());
-    }
+    if (m_state == State::Running)
+        deliverStart(*slot);
     return true;
 }
 
@@ -329,7 +322,8 @@ void BattleRoom::submitInput(std::uint32_t sessionId, const PB::Battle::BattleIn
     PlayerSlot* slot = findSlot(sessionId);
     if (!slot)
         return;
-    if (m_config.mode == BattleMode::PartyDungeon && (!slot->connected || !slot->ready || !slot->startSent))
+    if (m_config.mode == BattleMode::PartyDungeon &&
+        (!slot->connected || !slot->ready || slot->startDelivery != StartDelivery::Sent))
         return;
 
     if (push.client_time_ms() != 0)
@@ -386,7 +380,8 @@ void BattleRoom::handleResync(std::uint32_t sessionId, const PB::Battle::BattleR
     PlayerSlot* slot = findSlot(sessionId);
     if (!slot)
         return;
-    if (m_config.mode == BattleMode::PartyDungeon && (!slot->connected || !slot->ready || !slot->startSent))
+    if (m_config.mode == BattleMode::PartyDungeon &&
+        (!slot->connected || !slot->ready || slot->startDelivery != StartDelivery::Sent))
         return;
     // 快照序列化代价高：同一槽位冷却期内的重复请求忽略，客户端对账仍不一致时会在冷却后再次请求。
     const std::uint64_t now = m_authority->currentFrame();
@@ -467,7 +462,7 @@ bool BattleRoom::queuePartyParticipantRemoval(PlayerSlot& slot)
     m_departedPartySlots.push_back(slot.slot);
     slot.connected = false;
     slot.ready = false;
-    slot.startSent = false;
+    slot.startDelivery = StartDelivery::Initial;
     slot.disconnectedSeconds = 0.0f;
     return true;
 }
@@ -487,7 +482,7 @@ void BattleRoom::handleRevive(std::uint32_t sessionId, const PB::Battle::BattleR
         req.battle_id() != m_config.battleId)
         return;
     const auto* slot = findSlot(sessionId);
-    if (!slot || !slot->connected || !slot->ready || !slot->startSent)
+    if (!slot || !slot->connected || !slot->ready || slot->startDelivery != StartDelivery::Sent)
         return;
     const auto& world = m_authority->world();
     if (!mugen::sim::view::readBattleRoom(world, {}).reviving || !mugen::sim::room::rules::canRevive(world))
@@ -545,7 +540,7 @@ RejoinResult BattleRoom::rejoin(std::int64_t playerId, std::uint32_t newSessionI
         p.connected         = true;
         p.disconnectedSeconds = 0.0f;
         p.ready             = false;
-        p.startSent         = false;
+        p.startDelivery     = StartDelivery::Resume;
         p.echoClientTimeMs  = 0;
         p.hasResynced       = false;
         spdlog::info("BattleRoom {}: slot {} rejoined with session {} (was {})",
@@ -697,7 +692,7 @@ void BattleRoom::broadcastFrames(const std::vector<ConfirmedFrame>& stepped,
     for (auto& p : m_config.players)
     {
         // 断线或尚未收到开始参数的会话不发帧；重连后由快照复位，之后的帧才有意义。
-        if (!p.connected || !p.startSent)
+        if (!p.connected || p.startDelivery != StartDelivery::Sent)
             continue;
         PB::Battle::BattleFramesPush push;
         push.set_battle_id(m_config.battleId);
@@ -750,13 +745,31 @@ void BattleRoom::start()
             continue;
         if (m_config.mode == BattleMode::PartyDungeon && !p.connected)
             continue;
-        // 未就绪的槽位（客户端还没进战斗界面）此刻收不到推送，等它发 BattleReadyReq 时再补发开始参数 + 快照。
-        if (!p.ready)
-            continue;
-        p.startSent = true;
-        m_sender.sendStart(p.sessionId, makeStartPush(p, false));
+        deliverStart(p);
     }
     spdlog::info("BattleRoom {} started with {} slots", m_config.battleId, m_config.players.size());
+}
+
+void BattleRoom::deliverStart(PlayerSlot& slot)
+{
+    if (slot.startDelivery == StartDelivery::Sent)
+        return;
+    if (!slot.ready)
+    {
+        // 错过首次开局的会话也需要在迟到 Ready 时从权威快照接续。
+        slot.startDelivery = StartDelivery::Resume;
+        return;
+    }
+
+    const bool resume = slot.startDelivery == StartDelivery::Resume;
+    slot.startDelivery = StartDelivery::Sent;
+    m_sender.sendStart(slot.sessionId, makeStartPush(slot, resume));
+    if (resume)
+    {
+        sendWorldSnapshot(slot.sessionId);
+        spdlog::info("BattleRoom {}: slot {} synced from frame {}",
+                     m_config.battleId, slot.slot, m_authority->currentFrame());
+    }
 }
 
 void BattleRoom::end(BattleEndReason reason, int32_t winnerCamp, PveResult pveResult)
