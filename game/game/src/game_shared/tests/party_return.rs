@@ -91,10 +91,9 @@ async fn exercise_monotonic_party_return(lose_enter_response: bool, restart_town
                         MessageType::TownInternalTownScenePlayersReq(req) => {
                             assert!(req.subscribed_only);
                             let present = entered.contains(&req.session_id);
-                            if restarted
-                                && shared.domain.town.session_in_town(7)
-                                && shared.domain.town.session_in_town(8)
-                            {
+                            let final_batch = shared.domain.town.session_in_town(7)
+                                && shared.domain.town.session_in_town(8);
+                            if final_batch {
                                 assert!(
                                     shared
                                         .domain
@@ -109,7 +108,7 @@ async fn exercise_monotonic_party_return(lose_enter_response: bool, restart_town
                                         PartyDungeonMemberStatus::Returned
                                     );
                                 }
-                                if req.session_id == 8 && !lost_final {
+                                if restarted && req.session_id == 8 && !lost_final {
                                     lost_final = true;
                                     confirmed.clear();
                                     continue;
@@ -119,6 +118,15 @@ async fn exercise_monotonic_party_return(lose_enter_response: bool, restart_town
                             protocol::town_internal::TownScenePlayersResp {
                                 code: 0,
                                 scene: present.then(|| scene.clone()),
+                                // Only the post-bind snapshot contains the other member.
+                                players: if final_batch {
+                                    vec![protocol::types::TownPlayerInfo {
+                                        player_id: if req.session_id == 7 { 200 } else { 100 },
+                                        ..Default::default()
+                                    }]
+                                } else {
+                                    vec![]
+                                },
                                 player_ids: vec![req.player_id],
                                 enter_ids: vec![latest[&req.session_id]],
                                 accepted_enter_ids: vec![
@@ -205,11 +213,16 @@ async fn exercise_monotonic_party_return(lose_enter_response: bool, restart_town
                     )
                 }
                 MessageType::GamePartyDungeonReturnPush(push) => {
+                    assert_eq!(confirmed, HashSet::from([7, 8]));
+                    assert_eq!(push.players.len(), 1);
+                    assert_eq!(
+                        push.players[0].player_id,
+                        if frame.session_id == 7 { 200 } else { 100 }
+                    );
                     assert_eq!(push.enter_id, actual_accepted[&frame.session_id]);
                     assert_eq!(push.enter_id, if restart_town { 5 } else { 3 });
                     if restart_town {
                         assert!(lost_final);
-                        assert_eq!(confirmed.len(), 2);
                     }
                     assert!(pushes.insert(frame.session_id));
                     continue;
