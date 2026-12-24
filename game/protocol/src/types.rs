@@ -154,12 +154,6 @@ pub struct CharacterInfo {
     /// 拥有+穿上的全部装备。
     #[prost(message, repeated, tag = "10")]
     pub equipments: ::prost::alloc::vec::Vec<EquipmentInfo>,
-    /// 武装进度。
-    #[prost(message, repeated, tag = "11")]
-    pub armaments: ::prost::alloc::vec::Vec<ArmamentInfo>,
-    /// 当前武装外观 config_id（0=无）。
-    #[prost(int32, tag = "12")]
-    pub armament_appearance_id: i32,
     /// 已保存的装配栏绑定（按 HotbarSlotId）。
     #[prost(message, repeated, tag = "13")]
     pub skill_slots: ::prost::alloc::vec::Vec<SkillSlotInfo>,
@@ -178,28 +172,9 @@ pub struct CharacterInfo {
     /// 当前角色已完成并确认的剧情 id。
     #[prost(int64, repeated, tag = "18")]
     pub story_seen: ::prost::alloc::vec::Vec<i64>,
-    /// Server-confirmed artifact slots; only occupied positions are stored,
-    /// an absent slot means empty and must not be padded with zero entries.
-    #[prost(message, repeated, tag = "19")]
-    pub artifact_slots: ::prost::alloc::vec::Vec<ArtifactSlotInfo>,
-}
-/// 武装实例（武装面板进度）。
-#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
-#[allow(clippy::derive_partial_eq_without_eq)]
-#[derive(Clone, PartialEq, ::prost::Message)]
-pub struct ArmamentInfo {
-    #[prost(int32, tag = "1")]
-    pub config_id: i32,
-    #[prost(int32, tag = "2")]
-    pub level: i32,
-    #[prost(int32, tag = "3")]
-    pub star: i32,
-    #[prost(int32, tag = "4")]
-    pub grade: i32,
-    #[prost(int32, tag = "5")]
-    pub skin_id: i32,
-    #[prost(int32, tag = "6")]
-    pub skill_id: i32,
+    /// 服务端确认的武器选择，显式 0 为默认，缺失无效。
+    #[prost(int32, optional, tag = "20")]
+    pub current_weapon_id: ::core::option::Option<i32>,
 }
 /// 装配栏位绑定。
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
@@ -222,25 +197,6 @@ pub struct SkillLevelInfo {
     pub leaf_id: i32,
     #[prost(int32, tag = "2")]
     pub level: i32,
-}
-/// Server-confirmed artifact slot state. `slot` is the explicit 1-based
-/// position, not a vector index. No SkillDef/buff/cd/delay travels on the wire.
-#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
-#[allow(clippy::derive_partial_eq_without_eq)]
-#[derive(Clone, PartialEq, ::prost::Message)]
-pub struct ArtifactSlotInfo {
-    /// 1-based artifact position (1 or 2).
-    #[prost(int32, tag = "1")]
-    pub slot: i32,
-    /// Armament config id; 0 means the slot is empty.
-    #[prost(int32, tag = "2")]
-    pub armament_id: i32,
-    /// Occupation id (1..4); 0 when the slot is empty.
-    #[prost(int32, tag = "3")]
-    pub occupation: i32,
-    /// Armament star (1..25); 0 when the slot is empty.
-    #[prost(int32, tag = "4")]
-    pub star: i32,
 }
 /// 宠物实例。
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
@@ -339,9 +295,9 @@ pub struct TownAppearance {
     /// 创角默认外观（发/衣/皮肤，res_fashion id）。
     #[prost(message, repeated, tag = "6")]
     pub base_skins: ::prost::alloc::vec::Vec<DefaultSkin>,
-    /// 武装外观 config_id（0=无，使用职业默认武器）。
-    #[prost(int32, tag = "7")]
-    pub armament_id: i32,
+    /// 角色已确认选择的外观投影，显式 0 为默认，缺失无效。
+    #[prost(int32, optional, tag = "8")]
+    pub current_weapon_id: ::core::option::Option<i32>,
 }
 /// 城镇场景内玩家的公开信息（外观 + 运动状态）。
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
@@ -415,6 +371,9 @@ pub struct BattlePlayerSpec {
     /// 方向点按走跑：0=Run，1=WalkThenRun；其他值由 battle 准入拒绝，不收窄、不替代。
     #[prost(int32, tag = "12")]
     pub click_run_mode: i32,
+    /// 建房冻结的武器选择，必须与外观一致；显式 0 为默认，缺失无效。
+    #[prost(int32, optional, tag = "13")]
+    pub current_weapon_id: ::core::option::Option<i32>,
 }
 /// 单场战斗结束时单个玩家的结果。
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]

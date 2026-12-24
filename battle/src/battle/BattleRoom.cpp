@@ -56,7 +56,7 @@ bool buildHotbarLeafIds(const std::vector<PB::Types::SkillSlotInfo>& entries,
 }
 
 // 定位校验错误所在的栏位 HotbarSlotId：逐栏错误取第一处违规栏位（逐个放入前缀重新校验），整体错误返回 0。
-int32_t invalidHotbarSlot(const mugen::sim::PlayerSetup& setup, mugen::loadout::LoadoutError error)
+int32_t invalidHotbarSlot(const mugen::sim::PlayerSetup& setup, bool pvp, mugen::loadout::LoadoutError error)
 {
     switch (error)
     {
@@ -64,8 +64,9 @@ int32_t invalidHotbarSlot(const mugen::sim::PlayerSetup& setup, mugen::loadout::
     case mugen::loadout::LoadoutError::UnknownProfession:
     case mugen::loadout::LoadoutError::ProfessionClassMismatch:
     case mugen::loadout::LoadoutError::HotbarLengthMismatch:
+    case mugen::loadout::LoadoutError::InvalidWeapon:
         return 0;
-    case mugen::loadout::LoadoutError::LeafNotLearned:
+    case mugen::loadout::LoadoutError::UnknownLeaf:
     case mugen::loadout::LoadoutError::LeafNotActive:
     case mugen::loadout::LoadoutError::LeafIsBasicAction:
     case mugen::loadout::LoadoutError::DuplicateLeaf:
@@ -77,7 +78,7 @@ int32_t invalidHotbarSlot(const mugen::sim::PlayerSetup& setup, mugen::loadout::
     for (size_t i = 0; i < setup.hotbarLeafIds.size(); ++i)
     {
         prefix.hotbarLeafIds[i] = setup.hotbarLeafIds[i];
-        if (mugen::loadout::validate(prefix) != mugen::loadout::LoadoutError::Ok)
+        if (mugen::loadout::validate(prefix, pvp) == error)
             return static_cast<int32_t>(slots[i].id);
     }
     return 0;
@@ -236,6 +237,20 @@ std::unique_ptr<BattleRoom> BattleRoom::create(IBattleSender& sender, const Batt
             spdlog::error("BattleRoom {}: rejected click run mode {}", config.battleId, slot.clickRunModeCode);
             return nullptr;
         }
+        if (!slot.currentWeaponId || !slot.appearance.has_current_weapon_id())
+        {
+            spdlog::error("BattleRoom {}: player slot {} missing weapon selection in spec or appearance",
+                          config.battleId, slot.slot);
+            return nullptr;
+        }
+        if (*slot.currentWeaponId < 0 || slot.appearance.current_weapon_id() != *slot.currentWeaponId ||
+            slot.appearance.class_id() != slot.classId)
+        {
+            spdlog::error("BattleRoom {}: player slot {} invalid weapon {} or inconsistent appearance (weapon {}, class {} vs {})",
+                          config.battleId, slot.slot, *slot.currentWeaponId, slot.appearance.current_weapon_id(),
+                          slot.appearance.class_id(), slot.classId);
+            return nullptr;
+        }
         mugen::sim::PlayerSetup ps;
         ps.slot         = static_cast<uint32_t>(slot.slot);
         ps.roleId       = *roleId;
@@ -244,6 +259,7 @@ std::unique_ptr<BattleRoom> BattleRoom::create(IBattleSender& sender, const Batt
         ps.aiDifficulty = 0;
         ps.isAi         = false;
         ps.professionId = static_cast<mugen::conf::ProfessionId>(slot.professionId);
+        ps.currentWeaponId = mugen::conf::WeaponId{*slot.currentWeaponId};
         ps.clickRunMode = slot.clickRunModeCode == 1 ? mugen::sim::ClickRunMode::WalkThenRun
                                                      : mugen::sim::ClickRunMode::Run;
         int32_t badSlot = 0;
@@ -254,11 +270,15 @@ std::unique_ptr<BattleRoom> BattleRoom::create(IBattleSender& sender, const Batt
             return nullptr;
         }
         // 战斗服是装配的权威校验点：非法装配拒绝建房，不回退默认装配。
-        if (const auto error = mugen::loadout::validate(ps); error != mugen::loadout::LoadoutError::Ok)
+        if (const auto error = mugen::loadout::validate(ps, setup.pvp); error != mugen::loadout::LoadoutError::Ok)
         {
-            spdlog::error("BattleRoom {}: player slot {} rejected loadout: {} (profession {}, hotbar slot {})",
-                          config.battleId, slot.slot, mugen::loadout::toString(error), slot.professionId,
-                          invalidHotbarSlot(ps, error));
+            if (error == mugen::loadout::LoadoutError::InvalidWeapon)
+                spdlog::error("BattleRoom {}: player slot {} rejected weapon {} (profession {}, pvp {})",
+                              config.battleId, slot.slot, *slot.currentWeaponId, slot.professionId, setup.pvp);
+            else
+                spdlog::error("BattleRoom {}: player slot {} rejected loadout: {} (profession {}, hotbar slot {})",
+                              config.battleId, slot.slot, mugen::loadout::toString(error), slot.professionId,
+                              invalidHotbarSlot(ps, setup.pvp, error));
             return nullptr;
         }
         setup.players.push_back(ps);

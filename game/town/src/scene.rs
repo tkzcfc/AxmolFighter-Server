@@ -136,6 +136,10 @@ struct SceneManager {
     aoi: Option<AoiConfig>,
 }
 
+fn valid_appearance(appearance: Option<TownAppearance>) -> Option<TownAppearance> {
+    appearance.filter(|a| a.current_weapon_id.is_some_and(|id| id >= 0))
+}
+
 impl SceneManager {
     fn new(config: SyncConfig, tables: Arc<TownTables>) -> Self {
         config.validate().expect("invalid town sync configuration");
@@ -188,6 +192,9 @@ impl SceneManager {
         if let Err(message) = self.config.check_movement_fields(&movement) {
             return reject(400, message);
         }
+        let Some(appearance) = valid_appearance(req.appearance) else {
+            return reject(400, "missing or invalid current weapon");
+        };
         let entry = Admission {
             key,
             session_id: req.session_id,
@@ -195,7 +202,7 @@ impl SceneManager {
             enter_id: req.enter_id,
             game_instance_id,
             movement: movement.into(),
-            appearance: req.appearance.unwrap_or_default(),
+            appearance,
         };
         self.attempts.accept(req.session_id, game_instance_id);
         let mut pushes = PushBatch::default();
@@ -405,7 +412,11 @@ impl SceneManager {
             );
             return pushes;
         }
-        player.appearance = req.appearance.unwrap_or_default();
+        let Some(appearance) = valid_appearance(req.appearance) else {
+            warn!("ignored town appearance with missing or invalid current weapon");
+            return pushes;
+        };
+        player.appearance = appearance;
 
         let appearance = player.appearance.clone();
         for (_, other) in scene.interested_players(player_id) {

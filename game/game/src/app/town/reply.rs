@@ -66,7 +66,15 @@ pub(super) fn town_enter_reply(
             players: vec![],
         });
     }
-    if town_resp.scene.is_none() {
+    if town_resp.scene.is_none()
+        || town_resp.players.iter().any(|player| {
+            !player
+                .appearance
+                .as_ref()
+                .and_then(|appearance| appearance.current_weapon_id)
+                .is_some_and(|id| id >= 0)
+        })
+    {
         return Err(enter_scene_error(
             enter_id,
             -1,

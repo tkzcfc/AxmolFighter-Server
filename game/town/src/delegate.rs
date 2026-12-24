@@ -214,6 +214,10 @@ mod tests {
         (
             ServerSource::new(SERVICE_ID_GAME, instance_id),
             TownEnterSceneReq {
+                appearance: Some(TownAppearance {
+                    current_weapon_id: Some(0),
+                    ..Default::default()
+                }),
                 enter_id,
                 session_id,
                 player_id,
@@ -379,6 +383,7 @@ mod tests {
                     session_id: 10,
                     player_id: 100,
                     appearance: Some(TownAppearance {
+                        current_weapon_id: Some(0),
                         name: "stale".into(),
                         ..Default::default()
                     }),
@@ -430,6 +435,7 @@ mod tests {
                     unreachable!();
                 };
                 req.appearance = Some(TownAppearance {
+                    current_weapon_id: Some(0),
                     name: "replacement".into(),
                     ..Default::default()
                 });
@@ -689,6 +695,7 @@ mod tests {
         delegate.on_server_request(source, request).await.unwrap();
 
         let owned = TownAppearance {
+            current_weapon_id: Some(0),
             class_id: 7,
             name: "owner".to_string(),
             level: 3,
@@ -719,6 +726,7 @@ mod tests {
         assert_eq!(appearance.level, owned.level);
 
         let hijack = TownAppearance {
+            current_weapon_id: Some(0),
             class_id: 9,
             name: "hijack".to_string(),
             level: 99,

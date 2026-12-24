@@ -34,6 +34,7 @@ fn reserved_pair() -> (Arc<GameShared>, PartySnapshot) {
     );
     let [captain, member] = [(100, 7), (200, 8)].map(|(pid, sid)| {
         let character = CharacterInfo {
+            current_weapon_id: Some(0),
             character_id: pid + 1000,
             name: format!("Member{pid}"),
             class_id: 1,

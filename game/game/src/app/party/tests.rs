@@ -19,7 +19,7 @@ use protocol::message_map::{MessageType, decode_message, encode_message};
 use protocol::town_internal::{
     TownEnterSceneResp, TownLeaveSceneResp, TownSameScenePlayersResp, TownScenePlayersResp,
 };
-use protocol::types::{BattlePlayerSpec, CharacterInfo, SceneInfo, TownMovement};
+use protocol::types::{CharacterInfo, SceneInfo, TownMovement};
 use sqlx::postgres::PgPoolOptions;
 
 use super::*;
@@ -131,6 +131,8 @@ async fn entry_with_fault(fault: Fault, count: usize) {
             shared.account.set_selected_character_for_session(
                 session_id,
                 CharacterInfo {
+                    current_weapon_id: Some(if slot == 0 { 3001 } else { 0 }),
+                    level: 10,
                     name: format!("Member{slot}"),
                     class_id: [1, 2, 4, 1][slot],
                     profession_id: [1, 2, 4, 1][slot],
@@ -212,12 +214,20 @@ async fn entry_with_fault(fault: Fault, count: usize) {
     let specs: Vec<_> = members
         .iter()
         .enumerate()
-        .map(|(slot, member)| BattlePlayerSpec {
-            session_id: member.session_id,
-            player_id: member.player_id,
-            slot: slot as i32,
-            class_id: [1, 2, 4, 1][slot],
-            ..Default::default()
+        .map(|(slot, member)| {
+            let character = shared
+                .account
+                .character_for_session(member.session_id)
+                .unwrap();
+            crate::app::battle_spec::battle_player_spec(
+                &shared.tables,
+                member.session_id,
+                member.player_id,
+                &character,
+                slot as i32,
+                2,
+            )
+            .unwrap()
         })
         .collect();
     let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
@@ -370,6 +380,13 @@ async fn entry_with_fault(fault: Fault, count: usize) {
                     assert_eq!(creates, 1, "Create must never be retried");
                     assert_eq!(req.battle_id, 71);
                     assert_eq!(req.players.len(), count);
+                    for (slot, p) in req.players.iter().enumerate() {
+                        assert_eq!(p.current_weapon_id, Some(if slot == 0 { 3001 } else { 0 }));
+                        assert_eq!(
+                            p.appearance.as_ref().unwrap().current_weapon_id,
+                            p.current_weapon_id
+                        );
+                    }
                     assert_eq!(req.copy_id, 17);
                     assert_eq!(req.party_dungeon_id, 902);
                     assert!(shared.domain.party.party_dungeon(71).is_some());
@@ -960,6 +977,7 @@ fn join_fixture() -> (Arc<GameShared>, PartySnapshot, PartyPresence) {
         shared.account.set_selected_character_for_session(
             *session_id,
             CharacterInfo {
+                current_weapon_id: Some(0),
                 name: format!("Member{player_id}"),
                 class_id: 1,
                 profession_id: 1,
@@ -1026,6 +1044,7 @@ async fn reconnect_same_character(
         .unwrap();
     shared.bind_account(new_session, player_id).await;
     let character = CharacterInfo {
+        current_weapon_id: Some(0),
         name: format!("Member{player_id}"),
         class_id: 1,
         profession_id: 1,

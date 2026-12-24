@@ -73,6 +73,8 @@ std::optional<BattleRoomConfig> battleRoomConfigFromRequest(const PB::BattleInte
         slot.camp = player.camp();
         slot.level = player.level();
         slot.professionId = player.profession_id();
+        if (player.has_current_weapon_id())
+            slot.currentWeaponId = player.current_weapon_id();
         slot.hotbar.assign(player.hotbar().begin(), player.hotbar().end());
         slot.appearance = player.appearance();
         slot.clickRunModeCode = player.click_run_mode();

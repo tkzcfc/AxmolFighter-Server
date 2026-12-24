@@ -130,6 +130,7 @@ async fn exercise_party_return_dispatch(case: DispatchCase) {
             shared.account.set_selected_character_for_session(
                 session_id,
                 protocol::types::CharacterInfo {
+                    current_weapon_id: Some(0),
                     character_id: player_id + 1000,
                     class_id: 1,
                     profession_id: 1,

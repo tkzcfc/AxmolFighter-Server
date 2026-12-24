@@ -13,7 +13,7 @@ use protocol::town_internal::{TownEnterSceneReq, TownLeaveSceneReq, TownUpdateAp
 use protocol::types::TownAppearance;
 use tracing::warn;
 
-use crate::mapping::town_appearance_from_character;
+use crate::mapping::appearance_from_character;
 use crate::player::PlayerSessionDelegate;
 use crate::tables::ProfessionError;
 
@@ -21,13 +21,16 @@ const TOWN_ROLLBACK_TIMEOUT: Duration = Duration::from_secs(3);
 
 impl PlayerSessionDelegate {
     /// 从当前选中角色构造城镇外观。
-    pub(crate) fn build_town_appearance(&self) -> Result<TownAppearance, ProfessionError> {
+    pub(crate) fn build_town_appearance(&self) -> Result<TownAppearance, (i32, &'static str)> {
         self.selected_character()
-            .ok_or(ProfessionError::InvalidCurrent)
-            .and_then(|character| town_appearance_from_character(&self.shared.tables, &character))
+            .ok_or((
+                ProfessionError::InvalidCurrent.code(),
+                ProfessionError::InvalidCurrent.message(),
+            ))
+            .and_then(|character| appearance_from_character(&self.shared.tables, &character))
     }
 
-    /// 通知 town 服：本 session 玩家外观已变化（转职 / 换装 / 切换宠物 / 切换武装）。
+    /// 通知 town 服：本 session 玩家外观已变化（转职 / 换装 / 切换宠物 / 切换武器）。
     pub(crate) fn notify_town_appearance(&self) {
         let Some(player_id) = self
             .account_id()
@@ -48,8 +51,7 @@ impl PlayerSessionDelegate {
             Err(err) => {
                 warn!(
                     session_id = self.session_id,
-                    "invalid Town appearance: {}",
-                    err.message()
+                    "invalid Town appearance: {}", err.1
                 );
                 return;
             }
@@ -167,7 +169,7 @@ impl PlayerSessionDelegate {
 
         let appearance = match self.build_town_appearance() {
             Ok(appearance) => appearance,
-            Err(err) => return enter_scene_error(enter_id, err.code(), err.message()),
+            Err(err) => return enter_scene_error(enter_id, err.0, err.1),
         };
         let town_req = MessageType::TownInternalTownEnterSceneReq(TownEnterSceneReq {
             enter_id,

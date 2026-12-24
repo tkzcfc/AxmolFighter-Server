@@ -453,6 +453,7 @@ mod tests {
 
     fn character(character_id: i64) -> CharacterInfo {
         CharacterInfo {
+            current_weapon_id: Some(0),
             character_id,
             class_id: 1,
             profession_id: 1,

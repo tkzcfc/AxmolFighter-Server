@@ -14,7 +14,7 @@ pub(crate) struct CharacterRow {
     pub hair_fashion_id: i32,
     pub clothes_fashion_id: i32,
     pub skin_fashion_id: i32,
-    pub armament_appearance_id: i32,
+    pub current_weapon_id: i32,
     pub active_pet_id: i32,
     pub profession_id: i32,
 }
@@ -25,7 +25,7 @@ pub(crate) async fn load_character_row(
 ) -> Result<Option<CharacterRow>, sqlx::Error> {
     sqlx::query_as::<_, CharacterRow>(
         "SELECT id, name, class_id, gender, level, exp, gold, hair_fashion_id, clothes_fashion_id, skin_fashion_id, \
-         armament_appearance_id, active_pet_id, profession_id FROM characters WHERE id = $1",
+         current_weapon_id, active_pet_id, profession_id FROM characters WHERE id = $1",
     )
     .bind(character_id)
     .fetch_optional(pool)
@@ -38,7 +38,7 @@ pub(crate) async fn load_character_rows_for_player(
 ) -> Result<Vec<CharacterRow>, sqlx::Error> {
     sqlx::query_as::<_, CharacterRow>(
         "SELECT id, name, class_id, gender, level, exp, gold, hair_fashion_id, clothes_fashion_id, skin_fashion_id, \
-         armament_appearance_id, active_pet_id, profession_id FROM characters WHERE player_id = $1 ORDER BY id ASC",
+         current_weapon_id, active_pet_id, profession_id FROM characters WHERE player_id = $1 ORDER BY id ASC",
     )
     .bind(player_id)
     .fetch_all(pool)

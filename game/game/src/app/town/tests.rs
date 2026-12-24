@@ -18,6 +18,7 @@ use crate::game_shared::GameShared;
 
 fn town_character() -> CharacterInfo {
     CharacterInfo {
+        current_weapon_id: Some(0),
         class_id: 1,
         profession_id: 1,
         ..Default::default()
@@ -146,6 +147,7 @@ pub(super) fn grouped_delegate() -> std::sync::Arc<PlayerSessionDelegate> {
     let delegate = std::sync::Arc::new(test_delegate());
     *delegate.account_id.lock().unwrap() = Some(100);
     *delegate.selected_character.lock().unwrap() = Some(CharacterInfo {
+        current_weapon_id: Some(0),
         character_id: 11,
         class_id: 1,
         profession_id: 1,
@@ -174,6 +176,10 @@ pub(super) fn presence(
         players: if scene.is_some() {
             vec![TownPlayerInfo {
                 player_id: 100,
+                appearance: Some(protocol::types::TownAppearance {
+                    current_weapon_id: Some(0),
+                    ..Default::default()
+                }),
                 ..Default::default()
             }]
         } else {
@@ -435,6 +441,7 @@ async fn enter_scene_forwards_ids_through_success_errors_and_gateway_binding() {
             }),
             players: vec![TownPlayerInfo {
                 player_id: 100,
+                appearance: town_request.appearance.clone(),
                 movement: request.movement.clone(),
                 ..Default::default()
             }],

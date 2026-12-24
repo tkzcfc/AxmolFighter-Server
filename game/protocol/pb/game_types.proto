@@ -116,10 +116,8 @@ message CharacterInfo {
 	repeated FashionInfo fashions = 9;
 	// 拥有+穿上的全部装备。
 	repeated EquipmentInfo equipments = 10;
-	// 武装进度。
-	repeated ArmamentInfo armaments = 11;
-	// 当前武装外观 config_id（0=无）。
-	int32 armament_appearance_id = 12;
+	reserved 11, 12, 19;
+	reserved "armaments", "armament_appearance_id", "artifact_slots";
 	// 已保存的装配栏绑定（按 HotbarSlotId）。
 	repeated SkillSlotInfo skill_slots = 13;
 	// 宠物进度。
@@ -132,20 +130,8 @@ message CharacterInfo {
 	repeated SkillLevelInfo skill_levels = 17;
 	// 当前角色已完成并确认的剧情 id。
 	repeated int64 story_seen = 18;
-	// Server-confirmed artifact slots; only occupied positions are stored,
-	// an absent slot means empty and must not be padded with zero entries.
-	repeated ArtifactSlotInfo artifact_slots = 19;
-}
-
-
-// 武装实例（武装面板进度）。
-message ArmamentInfo {
-	int32 config_id = 1;
-	int32 level = 2;
-	int32 star = 3;
-	int32 grade = 4;
-	int32 skin_id = 5;
-	int32 skill_id = 6;
+	// 服务端确认的武器选择，显式 0 为默认，缺失无效。
+	optional int32 current_weapon_id = 20;
 }
 
 // 装配栏位绑定。
@@ -160,19 +146,6 @@ message SkillSlotInfo {
 message SkillLevelInfo {
 	int32 leaf_id = 1;
 	int32 level = 2;
-}
-
-// Server-confirmed artifact slot state. `slot` is the explicit 1-based
-// position, not a vector index. No SkillDef/buff/cd/delay travels on the wire.
-message ArtifactSlotInfo {
-	// 1-based artifact position (1 or 2).
-	int32 slot = 1;
-	// Armament config id; 0 means the slot is empty.
-	int32 armament_id = 2;
-	// Occupation id (1..4); 0 when the slot is empty.
-	int32 occupation = 3;
-	// Armament star (1..25); 0 when the slot is empty.
-	int32 star = 4;
 }
 
 // 宠物实例。
@@ -241,8 +214,10 @@ message TownAppearance {
 	int32 pet_id = 5;
 	// 创角默认外观（发/衣/皮肤，res_fashion id）。
 	repeated DefaultSkin base_skins = 6;
-	// 武装外观 config_id（0=无，使用职业默认武器）。
-	int32 armament_id = 7;
+	reserved 7;
+	reserved "armament_id";
+	// 角色已确认选择的外观投影，显式 0 为默认，缺失无效。
+	optional int32 current_weapon_id = 8;
 }
 
 // 城镇场景内玩家的公开信息（外观 + 运动状态）。
@@ -306,6 +281,8 @@ message BattlePlayerSpec {
 	repeated SkillSlotInfo hotbar = 11;
 	// 方向点按走跑：0=Run，1=WalkThenRun；其他值由 battle 准入拒绝，不收窄、不替代。
 	int32 click_run_mode = 12;
+	// 建房冻结的武器选择，必须与外观一致；显式 0 为默认，缺失无效。
+	optional int32 current_weapon_id = 13;
 }
 
 // 单场战斗结束时单个玩家的结果。

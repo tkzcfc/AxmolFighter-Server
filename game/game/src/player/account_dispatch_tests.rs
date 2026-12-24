@@ -178,13 +178,12 @@ fn handled_requests() -> Vec<MessageType> {
         }),
         MessageType::GameLeaveSceneReq(LeaveSceneReq::default()),
         MessageType::GameFashionWearReq(FashionWearReq::default()),
-        MessageType::GameArmamentSyncReq(ArmamentSyncReq::default()),
+        MessageType::GameWeaponSelectReq(WeaponSelectReq::default()),
         MessageType::GameSkillSlotsSyncReq(SkillSlotsSyncReq::default()),
         MessageType::GamePetSyncReq(PetSyncReq::default()),
         MessageType::GameProfessionChangeReq(ProfessionChangeReq::default()),
         MessageType::GameSkillUpgradeReq(SkillUpgradeReq::default()),
         MessageType::GameStoryCompleteReq(StoryCompleteReq::default()),
-        MessageType::GameArtifactSlotSyncReq(ArtifactSlotSyncReq::default()),
     ]
 }
 
@@ -194,7 +193,7 @@ fn nine_write_list_select() -> Vec<MessageType> {
         MessageType::GameCreateCharacterReq(CreateCharacterReq::default()),
         MessageType::GameSelectCharacterReq(SelectCharacterReq::default()),
         MessageType::GameFashionWearReq(FashionWearReq::default()),
-        MessageType::GameArmamentSyncReq(ArmamentSyncReq::default()),
+        MessageType::GameWeaponSelectReq(WeaponSelectReq::default()),
         MessageType::GameSkillSlotsSyncReq(SkillSlotsSyncReq::default()),
         MessageType::GamePetSyncReq(PetSyncReq::default()),
         MessageType::GameProfessionChangeReq(ProfessionChangeReq::default()),
@@ -224,13 +223,12 @@ fn resp_code(msg: &MessageType) -> i32 {
         MessageType::GameEnterSceneResp(r) => r.code,
         MessageType::GameLeaveSceneResp(r) => r.code,
         MessageType::GameFashionWearResp(r) => r.code,
-        MessageType::GameArmamentSyncResp(r) => r.code,
+        MessageType::GameWeaponSelectResp(r) => r.code,
         MessageType::GameSkillSlotsSyncResp(r) => r.code,
         MessageType::GamePetSyncResp(r) => r.code,
         MessageType::GameProfessionChangeResp(r) => r.code,
         MessageType::GameSkillUpgradeResp(r) => r.code,
         MessageType::GameStoryCompleteResp(r) => r.code,
-        MessageType::GameArtifactSlotSyncResp(r) => r.code,
         _ => panic!("unexpected response variant"),
     }
 }
@@ -243,7 +241,7 @@ async fn abort_join(join: tokio::task::JoinHandle<anyhow::Result<MessageType>>) 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn queued_all_handled_non_login_register_requests_cannot_dispatch_while_permit_held() {
     let requests = handled_requests();
-    assert_eq!(requests.len(), 27);
+    assert_eq!(requests.len(), 26);
     let shared = closed_pool_shared().await;
     let delegate = Arc::new(player(SESSION, shared.clone()));
     occupy(&delegate, ACCOUNT, SESSION, &character(11));
@@ -256,7 +254,7 @@ async fn queued_all_handled_non_login_register_requests_cannot_dispatch_while_pe
     shared
         .account
         .account_gate
-        .wait_until_waiting(ACCOUNT, 27)
+        .wait_until_waiting(ACCOUNT, 26)
         .await;
     assert_eq!(delegate.handler_entries(), 0);
     for join in joins {

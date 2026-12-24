@@ -160,16 +160,7 @@ void testProtocolCorrelation()
                decodedResult.pve_result() == PB::BattleInternal::PVE_RESULT_VICTORY,
            "typed PvE result and correlation round-trip");
 
-    request.set_pvp(false);
-    request.set_room_id(makePartyDungeonConfig(100).roomId);
-    for (std::uint32_t slot = 0; slot < 4; ++slot)
-    {
-        auto* player = request.add_players();
-        player->set_session_id(1001 + slot);
-        player->set_player_id(11 + slot * 11);
-        player->set_slot(static_cast<std::int32_t>(slot));
-        player->set_camp(static_cast<std::int32_t>(slot == 0 ? mugen::EntityCamp::Our : mugen::EntityCamp::OurFriend));
-    }
+    request = createRequest(makePartyDungeonConfig(100, 4));
     const auto parsed = battle::battleRoomConfigFromRequest(request, 15.0f);
     expect(parsed && parsed->mode == battle::BattleMode::PartyDungeon && parsed->copyId == 101 &&
                parsed->partyDungeonId == 9000000001ULL && parsed->roomId == makePartyDungeonConfig(100).roomId &&
@@ -272,8 +263,15 @@ void testOneToFourMembersEachControlTheirHero()
     for (const std::size_t count : {1u, 2u, 3u, 4u})
     {
         FakeSender sender;
-        const auto config = makePartyDungeonConfig(112 + static_cast<std::uint32_t>(count), count);
-        auto room = battle::BattleRoom::create(sender, config);
+        auto config = makePartyDungeonConfig(112 + static_cast<std::uint32_t>(count), count);
+        selectWeapon(config.players.back(), 144001);
+        PB::BattleInternal::BattleCreateReq request;
+        expect(request.ParseFromString(createRequest(config).SerializeAsString()), "party roster decodes");
+        const auto parsed = battle::battleRoomConfigFromRequest(request, 15.0f);
+        expect(parsed.has_value(), "party roster converts");
+        if (!parsed)
+            continue;
+        auto room = battle::BattleRoom::create(sender, *parsed);
         expect(room != nullptr, "one-to-four member party room creates");
         if (!room)
             continue;
@@ -288,6 +286,15 @@ void testOneToFourMembersEachControlTheirHero()
                 mugen::sim::WorldSetup setup;
                 expect(mugen::sim::net::decodeWorldSetup(start.setup(), setup) && setup.players.size() == count,
                        "each party start carries the complete player roster");
+                for (std::size_t slot = 0; slot < count; ++slot)
+                {
+                    const auto id = *config.players[slot].currentWeaponId;
+                    expect(setup.players.size() == count && setup.players[slot].currentWeaponId == mugen::conf::WeaponId{id} &&
+                               start.players_size() == static_cast<int>(count) &&
+                               start.players(slot).appearance().has_current_weapon_id() &&
+                               start.players(slot).appearance().current_weapon_id() == id,
+                           "all party clients receive each frozen selection and appearance");
+                }
                 if (start.local_slot() < count)
                     seen[start.local_slot()] = true;
             }

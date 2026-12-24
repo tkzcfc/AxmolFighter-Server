@@ -26,6 +26,7 @@ async fn exercise_monotonic_party_return(lose_enter_response: bool, restart_town
             shared.account.selected_characters.lock().unwrap().insert(
                 session_id,
                 protocol::types::CharacterInfo {
+                    current_weapon_id: Some(0),
                     class_id: 1,
                     profession_id: 1,
                     ..Default::default()
@@ -147,10 +148,15 @@ async fn exercise_monotonic_party_return(lose_enter_response: bool, restart_town
                             assert_eq!(req.enter_id, if restarted { 5 } else { 3 });
                             if lose_enter_response && req.session_id == 7 {
                                 // Town committed this enter; its RPC response is lost.
-                                assert_eq!(req.appearance.unwrap().pet_id, 0);
+                                let original = req.appearance.unwrap();
+                                assert_eq!(
+                                    (original.pet_id, original.current_weapon_id),
+                                    (0, Some(0))
+                                );
                                 let mut character =
                                     shared.account.character_for_session(7).unwrap();
                                 character.active_pet_id = 42;
+                                character.current_weapon_id = Some(3001);
                                 shared
                                     .account
                                     .set_selected_character_for_session(7, character);
@@ -168,7 +174,8 @@ async fn exercise_monotonic_party_return(lose_enter_response: bool, restart_town
                         MessageType::TownInternalTownUpdateAppearanceReq(req) => {
                             assert!(lose_enter_response);
                             assert_eq!((req.session_id, req.player_id), (7, 100));
-                            assert_eq!(req.appearance.unwrap().pet_id, 42);
+                            let update = req.appearance.unwrap();
+                            assert_eq!((update.pet_id, update.current_weapon_id), (42, Some(3001)));
                             assert!(shared.domain.town.session_in_town(7));
                             appearance_updates += 1;
                             continue;

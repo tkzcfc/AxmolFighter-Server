@@ -24,6 +24,7 @@ fn tables() -> GameTables {
 
 fn character(id: i64, name: &str, class_id: i32, level: i32) -> protocol::types::CharacterInfo {
     protocol::types::CharacterInfo {
+        current_weapon_id: Some(0),
         character_id: id,
         name: name.to_string(),
         class_id,
@@ -430,7 +431,6 @@ fn select_character_in_active_battle_rejoins_with_battle_character() {
 fn duel_specs_carry_each_players_appearance() {
     let mut challenger = character(11, "Alice", 2, 42);
     challenger.active_pet_id = 17102;
-    challenger.armament_appearance_id = 55;
     challenger.fashions.push(protocol::types::FashionInfo {
         position: 2,
         config_id: 900,
@@ -452,7 +452,8 @@ fn duel_specs_carry_each_players_appearance() {
     assert_eq!(a.class_id, 2);
     assert_eq!(a.name, "Alice");
     assert_eq!(a.pet_id, 17102);
-    assert_eq!(a.armament_id, 55);
+    assert_eq!(a.current_weapon_id, Some(0));
+    assert_eq!(specs[0].current_weapon_id, a.current_weapon_id);
     assert_eq!(a.fashions.len(), 1, "only worn fashions are carried");
     assert_eq!((a.fashions[0].position, a.fashions[0].config_id), (2, 900));
 
@@ -537,7 +538,7 @@ fn duel_specs_use_current_profession_and_default_loadout_when_nothing_saved() {
 #[test]
 fn duel_specs_use_saved_hotbar_without_empty_slots() {
     let mut challenger = character(11, "Alice", 1, 42);
-    challenger.skill_slots = vec![slot(1, 0), slot(2, 900), slot(3, 0)];
+    challenger.skill_slots = vec![slot(1, 0), slot(2, 200), slot(3, 0)];
     let mut target = character(22, "Bob", 4, 37);
     target.skill_slots = vec![slot(1, 0), slot(2, 0), slot(3, 0)];
 
@@ -545,7 +546,7 @@ fn duel_specs_use_saved_hotbar_without_empty_slots() {
         build_duel_player_specs(&tables(), 100, 1000, &challenger, 200, 2000, &target).unwrap();
 
     assert_eq!(specs[0].profession_id, 1);
-    assert_eq!(specs[0].hotbar, vec![slot(2, 900)]);
+    assert_eq!(specs[0].hotbar, vec![slot(2, 200)]);
     assert!(
         specs[1].hotbar.is_empty(),
         "an all-empty saved hotbar stays empty"

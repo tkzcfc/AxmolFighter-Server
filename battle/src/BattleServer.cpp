@@ -269,7 +269,7 @@ battle::SerializedMessagePtr BattleServer::onBattleCreate(battle::ServerSource s
     case battle::CreateRoomResult::SessionInUse:
         return makeBattleCreateResp(6, "session already in a battle", 0);
     case battle::CreateRoomResult::Rejected:
-        return makeBattleCreateResp(7, "invalid battle setup", 0);
+        return makeBattleCreateResp(7, "invalid battle setup or player loadout", 0);
     }
     return makeBattleCreateResp(7, "invalid battle setup", 0);
 }

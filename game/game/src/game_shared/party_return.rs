@@ -226,9 +226,7 @@ impl GameShared {
                 return None;
             }
             let character = self.account.character_for_session(sid)?;
-            *sent = Some(
-                crate::mapping::town_appearance_from_character(&self.tables, &character).ok()?,
-            );
+            *sent = Some(crate::mapping::appearance_from_character(&self.tables, &character).ok()?);
             let enter = MessageType::TownInternalTownEnterSceneReq(TownEnterSceneReq {
                 session_id: sid,
                 player_id,
@@ -286,7 +284,7 @@ impl GameShared {
         let characters = self.account.selected_characters.lock().unwrap();
         if let Some(previous) = sent.as_ref() {
             let latest =
-                crate::mapping::town_appearance_from_character(&self.tables, characters.get(&sid)?)
+                crate::mapping::appearance_from_character(&self.tables, characters.get(&sid)?)
                     .ok()?;
             if previous != &latest {
                 let update =

@@ -1,8 +1,8 @@
+use protocol::types::CharacterInfo;
 mod account;
 
 #[cfg(test)]
 pub(crate) use account::VerifiedLogin;
-mod artifact_slot;
 mod character;
 mod fashion_defaults;
 #[cfg(test)]
@@ -11,6 +11,7 @@ mod profession;
 mod progress;
 mod skill_upgrade;
 mod story;
+mod weapon;
 
 #[cfg(test)]
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -65,6 +66,13 @@ pub(crate) struct StorageSeamHandles {
     pub accepted: tokio::sync::oneshot::Receiver<()>,
     pub go: tokio::sync::oneshot::Sender<()>,
     pub done: tokio::sync::oneshot::Receiver<()>,
+}
+
+fn same_selection(c: &CharacterInfo, expected: &CharacterInfo) -> bool {
+    c.character_id == expected.character_id
+        && c.class_id == expected.class_id
+        && c.profession_id == expected.profession_id
+        && c.current_weapon_id == expected.current_weapon_id
 }
 
 impl PlayerSessionDelegate {
@@ -157,6 +165,34 @@ impl PlayerSessionDelegate {
                 let _ = done.send(());
             }
         }
+    }
+
+    // 保留其余进度；检查和发布两个镜像必须在同一活会话内完成。
+    fn confirm_loadout(
+        &self,
+        account: i64,
+        expected: &CharacterInfo,
+        update: impl Fn(&mut CharacterInfo),
+    ) -> bool {
+        let sessions = self.shared.account.account_sessions.lock().unwrap();
+        if !self.identity.is_active() || sessions.get(&account) != Some(&self.session_id) {
+            return false;
+        }
+        let mut selected = self.selected_character.lock().unwrap();
+        let mut shared = self.shared.account.selected_characters.lock().unwrap();
+        let (Some(local), Some(global)) = (selected.as_mut(), shared.get_mut(&self.session_id))
+        else {
+            return false;
+        };
+        if expected.current_weapon_id.is_none()
+            || !same_selection(local, expected)
+            || !same_selection(global, expected)
+        {
+            return false;
+        }
+        update(local);
+        update(global);
+        true
     }
 
     fn captured_character_id(&self) -> Option<i64> {
@@ -256,7 +292,6 @@ impl PlayerSessionDelegate {
             MessageType::GameEnterSceneReq(req) => self.handle_enter_scene(req).await.into(),
             MessageType::GameLeaveSceneReq(req) => self.handle_leave_scene(req).await.into(),
             MessageType::GameFashionWearReq(req) => self.handle_fashion_wear(req).await.into(),
-            MessageType::GameArmamentSyncReq(req) => self.handle_armament_sync(req).await.into(),
             MessageType::GameSkillSlotsSyncReq(req) => {
                 self.handle_skill_slots_sync(req).await.into()
             }
@@ -266,9 +301,7 @@ impl PlayerSessionDelegate {
             }
             MessageType::GameSkillUpgradeReq(req) => self.handle_skill_upgrade(req).await.into(),
             MessageType::GameStoryCompleteReq(req) => self.handle_story_complete(req).await.into(),
-            MessageType::GameArtifactSlotSyncReq(req) => {
-                self.handle_artifact_slot_sync(req).await.into()
-            }
+            MessageType::GameWeaponSelectReq(req) => self.handle_weapon_select(req).await.into(),
             other => {
                 warn!("no request handler for session={}", self.session_id);
                 drop(other);

@@ -233,37 +233,13 @@ fn bare_player(sid: u32, shared: Arc<GameShared>) -> Arc<PlayerSessionDelegate> 
     p
 }
 
-fn arm(id: i32) -> ArmamentInfo {
-    ArmamentInfo {
-        config_id: id,
-        level: 7,
-        star: 2,
-        grade: 3,
-        skin_id: 4,
-        skill_id: 5,
+fn weapon(character_id: i64, id: i32) -> WeaponSelectReq {
+    WeaponSelectReq {
+        character_id,
+        profession_id: 12,
+        current_weapon_id: Some(id),
     }
 }
-fn arms(ids: &[i32]) -> ArmamentSyncReq {
-    ArmamentSyncReq {
-        armaments: ids.iter().map(|&id| arm(id)).collect(),
-        appearance_id: 91,
-    }
-}
-fn slots(id: i32) -> ArtifactSlotSyncReq {
-    ArtifactSlotSyncReq {
-        slots: if id == 0 {
-            vec![]
-        } else {
-            vec![ArtifactSlotInfo {
-                slot: 1,
-                armament_id: id,
-                occupation: 1,
-                star: 5,
-            }]
-        },
-    }
-}
-
 async fn consistent(p: &PlayerSessionDelegate) -> CharacterInfo {
     let db = p
         .shared
@@ -279,11 +255,9 @@ async fn consistent(p: &PlayerSessionDelegate) -> CharacterInfo {
             .unwrap(),
     ] {
         assert_eq!(cache.fashions, db.fashions);
-        assert_eq!(cache.armaments, db.armaments);
-        assert_eq!(cache.armament_appearance_id, db.armament_appearance_id);
+        assert_eq!(cache.current_weapon_id, db.current_weapon_id);
         assert_eq!(cache.pets, db.pets);
         assert_eq!(cache.active_pet_id, db.active_pet_id);
-        assert_eq!(cache.artifact_slots, db.artifact_slots);
     }
     db
 }
@@ -302,7 +276,7 @@ async fn blocked(f: &Fixture, blocker: i32, count: i64) {
 
 #[tokio::test]
 #[ignore = "requires dedicated attested PostgreSQL manifest; controller runs centrally"]
-async fn progress_postgres_replacement_mixed_invalid_refs_and_unowned() {
+async fn progress_postgres_replacement_mixed_invalid_and_unowned() {
     let f = Fixture::new().await;
     let p = f.player(42, f.shared()).await;
     for id in [11, 12] {
@@ -325,7 +299,10 @@ async fn progress_postgres_replacement_mixed_invalid_refs_and_unowned() {
             .code,
             0
         );
-        assert_eq!(p.handle_armament_sync(arms(&[id])).await.code, 0);
+        assert_eq!(
+            p.handle_weapon_select(weapon(f.character, 3001)).await.code,
+            0
+        );
         assert_eq!(
             p.handle_pet_sync(PetSyncReq {
                 pets: pets.clone(),
@@ -356,9 +333,9 @@ async fn progress_postgres_replacement_mixed_invalid_refs_and_unowned() {
             db.fashions[0].id, fashions[0].id,
             "request id must not become the persisted instance id"
         );
-        assert_eq!(db.armaments, vec![arm(id)]);
+
         assert_eq!(db.pets, pets);
-        assert_eq!(db.armament_appearance_id, 91);
+        assert_eq!(db.current_weapon_id, Some(3001));
         assert_eq!(db.active_pet_id, id);
     }
     let before = consistent(&p).await;
@@ -378,9 +355,12 @@ async fn progress_postgres_replacement_mixed_invalid_refs_and_unowned() {
         .code,
         3
     );
-    let mut bad = arms(&[20, 21]);
-    bad.armaments[1].level = 0;
-    assert_eq!(p.handle_armament_sync(bad).await.code, 3);
+    assert_eq!(
+        p.handle_weapon_select(weapon(f.character, i32::MAX))
+            .await
+            .code,
+        3
+    );
     assert_eq!(
         p.handle_pet_sync(PetSyncReq {
             pets: vec![
@@ -403,15 +383,17 @@ async fn progress_postgres_replacement_mixed_invalid_refs_and_unowned() {
     );
     assert_eq!(row_versions(&f).await, versions);
     assert_eq!(consistent(&p).await, before);
-    assert_eq!(p.handle_artifact_slot_sync(slots(12)).await.code, 0);
-    let before = consistent(&p).await;
-    let versions = row_versions(&f).await;
-    assert_eq!(p.handle_armament_sync(arms(&[])).await.code, 4);
-    assert_eq!(row_versions(&f).await, versions);
-    assert_eq!(consistent(&p).await, before);
-    assert_eq!(p.handle_artifact_slot_sync(slots(0)).await.code, 0);
-    assert_eq!(p.handle_armament_sync(arms(&[])).await.code, 0);
-    assert!(consistent(&p).await.armaments.is_empty());
+    let reset = p.handle_weapon_select(weapon(f.character, 0)).await;
+    assert_eq!(
+        (
+            reset.code,
+            reset.character_id,
+            reset.profession_id,
+            reset.current_weapon_id
+        ),
+        (0, f.character, 12, Some(0))
+    );
+    assert_eq!(consistent(&p).await.current_weapon_id, Some(0));
     *p.account_id.lock().unwrap() = Some(f.account + 100);
     p.shared
         .account
@@ -420,8 +402,10 @@ async fn progress_postgres_replacement_mixed_invalid_refs_and_unowned() {
         .unwrap()
         .insert(f.account + 100, 42);
     let versions = row_versions(&f).await;
-    assert_eq!(p.handle_armament_sync(arms(&[99])).await.code, 2);
-    assert_eq!(p.handle_artifact_slot_sync(slots(99)).await.code, 2);
+    assert_eq!(
+        p.handle_weapon_select(weapon(f.character, 3001)).await.code,
+        2
+    );
     assert_eq!(row_versions(&f).await, versions);
     consistent(&p).await;
     drop(p);
@@ -429,16 +413,16 @@ async fn progress_postgres_replacement_mixed_invalid_refs_and_unowned() {
 }
 
 async fn row_versions(f: &Fixture) -> Vec<(String, String)> {
-    sqlx::query_as("SELECT 'characters', xmin::text || ':' || ctid::text FROM characters UNION ALL SELECT 'fashion', xmin::text || ':' || ctid::text FROM character_fashions UNION ALL SELECT 'armament', xmin::text || ':' || ctid::text FROM character_armaments UNION ALL SELECT 'pet', xmin::text || ':' || ctid::text FROM character_pets UNION ALL SELECT 'artifact', xmin::text || ':' || ctid::text FROM character_artifact_slots ORDER BY 1, 2")
+    sqlx::query_as("SELECT 'characters', xmin::text || ':' || ctid::text FROM characters UNION ALL SELECT 'fashion', xmin::text || ':' || ctid::text FROM character_fashions UNION ALL SELECT 'pet', xmin::text || ':' || ctid::text FROM character_pets ORDER BY 1, 2")
         .fetch_all(&f.pool).await.unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires dedicated attested PostgreSQL manifest; controller runs centrally"]
-async fn progress_postgres_armament_and_artifact_share_owned_character_lock() {
+async fn progress_postgres_weapon_rechecks_locked_profession() {
     let f = Fixture::new().await;
     let p = f.player(42, f.shared()).await;
-    assert_eq!(p.handle_armament_sync(arms(&[31])).await.code, 0);
+    assert_eq!(consistent(&p).await.current_weapon_id, Some(0));
     let mut tx = f.pool.begin().await.unwrap();
     let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
         .fetch_one(&mut *tx)
@@ -450,25 +434,26 @@ async fn progress_postgres_armament_and_artifact_share_owned_character_lock() {
         .await
         .unwrap();
     let a = p.clone();
-    let arm = tokio::spawn(async move { a.handle_armament_sync(arms(&[31])).await });
+    let request = weapon(f.character, 3001);
+    let writer = tokio::spawn(async move { a.handle_weapon_select(request).await });
     blocked(&f, pid, 1).await;
-    let a = p.clone();
-    let artifact = tokio::spawn(async move { a.handle_artifact_slot_sync(slots(31)).await });
-    // Both production handlers bypass dispatch only here, to test DB exclusion independently of account gate.
-    // PostgreSQL may queue the second waiter behind the first, so count all transitively blocked lock waiters.
-    tokio::time::timeout(Duration::from_secs(15), async {
-        loop {
-            let n: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND application_name = $1 AND wait_event_type = 'Lock' AND query LIKE '%SELECT id FROM characters WHERE id = $1 AND player_id = $2 FOR UPDATE%'")
-                .bind(&f.schema).fetch_one(&f.admin).await.unwrap();
-            if n >= 2 { break; }
-            tokio::task::yield_now().await;
-        }
-    }).await.unwrap();
-    assert!(!arm.is_finished() && !artifact.is_finished());
+    assert_eq!(
+        p.handle_profession_change(ProfessionChangeReq { profession_id: 12 })
+            .await
+            .code,
+        409
+    );
+    assert!(!writer.is_finished());
+    sqlx::query("UPDATE characters SET profession_id=1 WHERE id=$1")
+        .bind(f.character)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
-    assert_eq!(arm.await.unwrap().code, 0);
-    assert_eq!(artifact.await.unwrap().code, 0);
-    assert_eq!(consistent(&p).await.artifact_slots, slots(31).slots);
+    let response = writer.await.unwrap();
+    assert_eq!(response.code, 8);
+    assert_eq!(response.current_weapon_id, None);
+    assert_eq!(consistent(&p).await.current_weapon_id, Some(0));
     drop(p);
     f.clean().await;
 }
@@ -477,7 +462,7 @@ async fn accepted_sql(disconnect: bool) {
     let f = Fixture::new().await;
     let shared = f.shared();
     let old = f.player(42, shared.clone()).await;
-    assert_eq!(old.handle_armament_sync(arms(&[41])).await.code, 0);
+    let request = weapon(f.character, 3001);
     let mut tx = f.pool.begin().await.unwrap();
     let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
         .fetch_one(&mut *tx)
@@ -491,7 +476,7 @@ async fn accepted_sql(disconnect: bool) {
     let writer = old.clone();
     let write = tokio::spawn(async move {
         writer
-            .on_client_request(MessageType::GameArmamentSyncReq(arms(&[42])))
+            .on_client_request(MessageType::GameWeaponSelectReq(request))
             .await
             .unwrap()
     });
@@ -526,7 +511,9 @@ async fn accepted_sql(disconnect: bool) {
     assert!(!write.is_finished());
     tx.commit().await.unwrap();
     match write.await.unwrap() {
-        MessageType::GameArmamentSyncResp(r) => assert_eq!(r.code, 0),
+        MessageType::GameWeaponSelectResp(r) => {
+            assert_eq!(r.code, if disconnect { 409 } else { 0 })
+        }
         _ => panic!("wrong write response"),
     }
     if let Some(login) = login {
@@ -543,8 +530,7 @@ async fn accepted_sql(disconnect: bool) {
                 assert_eq!(r.code, 0);
                 assert_eq!(r.characters.len(), 1);
                 assert_eq!(r.characters[0].character_id, f.character);
-                // List intentionally omits heavy progression; selection's loader reads it.
-                assert!(r.characters[0].armaments.is_empty());
+                assert_eq!(r.characters[0].current_weapon_id, Some(3001));
             }
             _ => panic!("wrong read response"),
         }
@@ -560,18 +546,16 @@ async fn accepted_sql(disconnect: bool) {
             .unwrap()
             .unwrap();
         assert_eq!(loaded.character_id, f.character);
-        assert_eq!(loaded.armaments, vec![arm(42)]);
-        assert_eq!(loaded.armament_appearance_id, 91);
-        assert!(loaded.artifact_slots.is_empty());
+        assert_eq!(loaded.current_weapon_id, Some(3001));
         drop(reader);
         fresh.close().await;
-        // A stale dispatched write cannot reintroduce the previous inventory.
+        // A stale dispatched write cannot reset the confirmed weapon.
         match old
-            .on_client_request(MessageType::GameArmamentSyncReq(arms(&[41])))
+            .on_client_request(MessageType::GameWeaponSelectReq(weapon(f.character, 0)))
             .await
             .unwrap()
         {
-            MessageType::GameArmamentSyncResp(r) => assert_eq!(r.code, 401),
+            MessageType::GameWeaponSelectResp(r) => assert_eq!(r.code, 401),
             _ => panic!("wrong stale response"),
         }
         assert!(replacement.selected_character().is_none());
@@ -583,13 +567,12 @@ async fn accepted_sql(disconnect: bool) {
     assert!(shared.account.character_for_session(42).is_none());
     // Separate physical connection pool proves committed visibility, not a cached handler result.
     let fresh = f.new_pool().await;
-    let ids: Vec<i32> =
-        sqlx::query_scalar("SELECT config_id FROM character_armaments WHERE character_id = $1")
-            .bind(f.character)
-            .fetch_all(&fresh)
-            .await
-            .unwrap();
-    assert_eq!(ids, vec![42]);
+    let id: i32 = sqlx::query_scalar("SELECT current_weapon_id FROM characters WHERE id=$1")
+        .bind(f.character)
+        .fetch_one(&fresh)
+        .await
+        .unwrap();
+    assert_eq!(id, 3001);
     fresh.close().await;
     assert_eq!(shared.account.account_gate.waiting_count(f.account), 0);
     assert!(!shared.account.account_gate.has_slot(f.account));

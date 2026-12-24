@@ -3,8 +3,7 @@ use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
 use protocol::types::{
-    ArmamentInfo, ArtifactSlotInfo, CharacterInfo, EquipmentInfo, FashionInfo, PetInfo,
-    SkillLevelInfo, SkillSlotInfo,
+    CharacterInfo, EquipmentInfo, FashionInfo, PetInfo, SkillLevelInfo, SkillSlotInfo,
 };
 
 use super::GameShared;
@@ -38,7 +37,7 @@ impl GameShared {
         Ok(map.remove(&character_id).unwrap_or_default())
     }
 
-    pub async fn load_character_progress(
+    async fn load_character_progress(
         &self,
         character_id: i64,
     ) -> Result<CharacterProgress, sqlx::Error> {
@@ -51,48 +50,7 @@ impl GameShared {
                 level: row.level,
             })
             .collect();
-        let artifact_slots: Vec<_> = rows
-            .artifact_slots
-            .into_iter()
-            .map(|(slot, armament_id, occupation, star)| ArtifactSlotInfo {
-                slot,
-                armament_id,
-                occupation,
-                star,
-            })
-            .collect();
-        crate::artifact_slots::validate_for_character(
-            &self.tables,
-            CharacterClassId(rows.class_id),
-            ProfessionId(rows.profession_id),
-            &artifact_slots,
-        )
-        .and_then(|()| {
-            crate::artifact_slots::validate_owned(
-                &artifact_slots,
-                &rows.armaments.iter().map(|row| row.0).collect::<Vec<_>>(),
-            )
-        })
-        .map_err(|err| {
-            sqlx::Error::Protocol(format!("character {character_id}: {}", err.message()))
-        })?;
-
         Ok(CharacterProgress {
-            armaments: rows
-                .armaments
-                .into_iter()
-                .map(
-                    |(config_id, level, star, grade, skin_id, skill_id)| ArmamentInfo {
-                        config_id,
-                        level,
-                        star,
-                        grade,
-                        skin_id,
-                        skill_id,
-                    },
-                )
-                .collect(),
-            armament_appearance_id: rows.armament_appearance_id,
             skill_slots: rows
                 .skill_slots
                 .into_iter()
@@ -103,7 +61,6 @@ impl GameShared {
                 .collect(),
             skill_levels,
             story_seen: rows.story_seen,
-            artifact_slots,
             pets: rows
                 .pets
                 .into_iter()
@@ -113,7 +70,6 @@ impl GameShared {
                     star,
                 })
                 .collect(),
-            active_pet_id: rows.active_pet_id,
         })
     }
 
@@ -125,10 +81,16 @@ impl GameShared {
         let Some(row) = row else {
             return Ok(None);
         };
-        self.validate_character_profession(&row)?;
+        self.validate_character_loadout(&row)?;
 
         let (fashions, equipments) = self.load_character_lists(character_id).await?;
         let mut progress = self.load_character_progress(character_id).await?;
+        if !progress.skill_slots.is_empty() {
+            crate::repository::skills::validate_slots(&self.tables, &progress.skill_slots)
+                .map_err(|err| {
+                    sqlx::Error::Protocol(format!("character {character_id}: {}", err.message()))
+                })?;
+        }
         progress.skill_levels = self
             .tables
             .confirmed_skill_levels(ProfessionId(row.profession_id), &progress.skill_levels);
@@ -155,7 +117,7 @@ impl GameShared {
         }
         let mut out = Vec::with_capacity(rows.len());
         for row in rows {
-            self.validate_character_profession(&row)?;
+            self.validate_character_loadout(&row)?;
             let (fashions, equipments) = lists.remove(&row.id).unwrap_or_default();
             let skill_levels = self.tables.confirmed_skill_levels(
                 ProfessionId(row.profession_id),
@@ -175,7 +137,7 @@ impl GameShared {
         Ok(out)
     }
 
-    fn validate_character_profession(&self, row: &CharacterRow) -> Result<(), sqlx::Error> {
+    fn validate_character_loadout(&self, row: &CharacterRow) -> Result<(), sqlx::Error> {
         self.tables
             .validate_profession(
                 CharacterClassId(row.class_id),
@@ -190,7 +152,10 @@ impl GameShared {
                     row.class_id,
                     err.message(),
                 ))
-            })
+            })?;
+        self.tables
+            .validate_weapon_selection(row.profession_id, row.current_weapon_id)
+            .map_err(|err| sqlx::Error::Protocol(format!("character {}: {err}", row.id)))
     }
 
     async fn load_lists_for_ids(
@@ -236,20 +201,15 @@ fn row_to_character(
     row: CharacterRow,
     fashions: Vec<FashionInfo>,
     equipments: Vec<EquipmentInfo>,
-    mut progress: CharacterProgress,
+    progress: CharacterProgress,
 ) -> CharacterInfo {
-    // Prefer columns from characters row when progress was not separately loaded.
-    if progress.armament_appearance_id == 0 {
-        progress.armament_appearance_id = row.armament_appearance_id;
-    }
-    if progress.active_pet_id == 0 {
-        progress.active_pet_id = row.active_pet_id;
-    }
     crate::mapping::character_to_proto(
         row.id,
         row.name,
         row.class_id,
         row.profession_id,
+        row.current_weapon_id,
+        row.active_pet_id,
         row.gender,
         row.level,
         row.exp,

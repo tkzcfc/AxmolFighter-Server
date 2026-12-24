@@ -63,8 +63,6 @@ pub enum MessageType {
     GamePartyActionResultPush(super::game::PartyActionResultPush),
     GameFashionWearReq(super::game::FashionWearReq),
     GameFashionWearResp(super::game::FashionWearResp),
-    GameArmamentSyncReq(super::game::ArmamentSyncReq),
-    GameArmamentSyncResp(super::game::ArmamentSyncResp),
     GameSkillSlotsSyncReq(super::game::SkillSlotsSyncReq),
     GameSkillSlotsSyncResp(super::game::SkillSlotsSyncResp),
     GamePetSyncReq(super::game::PetSyncReq),
@@ -75,8 +73,8 @@ pub enum MessageType {
     GameSkillUpgradeResp(super::game::SkillUpgradeResp),
     GameStoryCompleteReq(super::game::StoryCompleteReq),
     GameStoryCompleteResp(super::game::StoryCompleteResp),
-    GameArtifactSlotSyncReq(super::game::ArtifactSlotSyncReq),
-    GameArtifactSlotSyncResp(super::game::ArtifactSlotSyncResp),
+    GameWeaponSelectReq(super::game::WeaponSelectReq),
+    GameWeaponSelectResp(super::game::WeaponSelectResp),
     BattleBattleReadyReq(super::battle::BattleReadyReq),
     BattleBattleStartPush(super::battle::BattleStartPush),
     BattleBattleInputPush(super::battle::BattleInputPush),
@@ -432,16 +430,6 @@ impl From<super::game::FashionWearResp> for MessageType {
         MessageType::GameFashionWearResp(v)
     }
 }
-impl From<super::game::ArmamentSyncReq> for MessageType {
-    fn from(v: super::game::ArmamentSyncReq) -> Self {
-        MessageType::GameArmamentSyncReq(v)
-    }
-}
-impl From<super::game::ArmamentSyncResp> for MessageType {
-    fn from(v: super::game::ArmamentSyncResp) -> Self {
-        MessageType::GameArmamentSyncResp(v)
-    }
-}
 impl From<super::game::SkillSlotsSyncReq> for MessageType {
     fn from(v: super::game::SkillSlotsSyncReq) -> Self {
         MessageType::GameSkillSlotsSyncReq(v)
@@ -492,14 +480,14 @@ impl From<super::game::StoryCompleteResp> for MessageType {
         MessageType::GameStoryCompleteResp(v)
     }
 }
-impl From<super::game::ArtifactSlotSyncReq> for MessageType {
-    fn from(v: super::game::ArtifactSlotSyncReq) -> Self {
-        MessageType::GameArtifactSlotSyncReq(v)
+impl From<super::game::WeaponSelectReq> for MessageType {
+    fn from(v: super::game::WeaponSelectReq) -> Self {
+        MessageType::GameWeaponSelectReq(v)
     }
 }
-impl From<super::game::ArtifactSlotSyncResp> for MessageType {
-    fn from(v: super::game::ArtifactSlotSyncResp) -> Self {
-        MessageType::GameArtifactSlotSyncResp(v)
+impl From<super::game::WeaponSelectResp> for MessageType {
+    fn from(v: super::game::WeaponSelectResp) -> Self {
+        MessageType::GameWeaponSelectResp(v)
     }
 }
 impl From<super::battle::BattleReadyReq> for MessageType {
@@ -824,8 +812,6 @@ pub fn get_message_id(message: &MessageType) -> Option<u32> {
         MessageType::GamePartyActionResultPush(_) => Some(1425u32),
         MessageType::GameFashionWearReq(_) => Some(1500u32),
         MessageType::GameFashionWearResp(_) => Some(1501u32),
-        MessageType::GameArmamentSyncReq(_) => Some(1502u32),
-        MessageType::GameArmamentSyncResp(_) => Some(1503u32),
         MessageType::GameSkillSlotsSyncReq(_) => Some(1504u32),
         MessageType::GameSkillSlotsSyncResp(_) => Some(1505u32),
         MessageType::GamePetSyncReq(_) => Some(1506u32),
@@ -836,8 +822,8 @@ pub fn get_message_id(message: &MessageType) -> Option<u32> {
         MessageType::GameSkillUpgradeResp(_) => Some(1511u32),
         MessageType::GameStoryCompleteReq(_) => Some(1512u32),
         MessageType::GameStoryCompleteResp(_) => Some(1513u32),
-        MessageType::GameArtifactSlotSyncReq(_) => Some(1514u32),
-        MessageType::GameArtifactSlotSyncResp(_) => Some(1515u32),
+        MessageType::GameWeaponSelectReq(_) => Some(1516u32),
+        MessageType::GameWeaponSelectResp(_) => Some(1517u32),
         MessageType::BattleBattleReadyReq(_) => Some(20010u32),
         MessageType::BattleBattleStartPush(_) => Some(20011u32),
         MessageType::BattleBattleInputPush(_) => Some(20012u32),
@@ -1132,14 +1118,6 @@ pub fn decode_message(message_id: u32, bytes: &[u8]) -> Result<MessageType, Deco
             Ok(message) => Ok(MessageType::GameFashionWearResp(message)),
             Err(err) => Err(err),
         },
-        1502u32 => match super::game::ArmamentSyncReq::decode(bytes) {
-            Ok(message) => Ok(MessageType::GameArmamentSyncReq(message)),
-            Err(err) => Err(err),
-        },
-        1503u32 => match super::game::ArmamentSyncResp::decode(bytes) {
-            Ok(message) => Ok(MessageType::GameArmamentSyncResp(message)),
-            Err(err) => Err(err),
-        },
         1504u32 => match super::game::SkillSlotsSyncReq::decode(bytes) {
             Ok(message) => Ok(MessageType::GameSkillSlotsSyncReq(message)),
             Err(err) => Err(err),
@@ -1180,12 +1158,12 @@ pub fn decode_message(message_id: u32, bytes: &[u8]) -> Result<MessageType, Deco
             Ok(message) => Ok(MessageType::GameStoryCompleteResp(message)),
             Err(err) => Err(err),
         },
-        1514u32 => match super::game::ArtifactSlotSyncReq::decode(bytes) {
-            Ok(message) => Ok(MessageType::GameArtifactSlotSyncReq(message)),
+        1516u32 => match super::game::WeaponSelectReq::decode(bytes) {
+            Ok(message) => Ok(MessageType::GameWeaponSelectReq(message)),
             Err(err) => Err(err),
         },
-        1515u32 => match super::game::ArtifactSlotSyncResp::decode(bytes) {
-            Ok(message) => Ok(MessageType::GameArtifactSlotSyncResp(message)),
+        1517u32 => match super::game::WeaponSelectResp::decode(bytes) {
+            Ok(message) => Ok(MessageType::GameWeaponSelectResp(message)),
             Err(err) => Err(err),
         },
         20010u32 => match super::battle::BattleReadyReq::decode(bytes) {
@@ -1461,8 +1439,6 @@ pub fn encode_message(message: &MessageType) -> Option<(u32, Vec<u8>)> {
         MessageType::GamePartyActionResultPush(msg) => Some((1425u32, msg.encode_to_vec())),
         MessageType::GameFashionWearReq(msg) => Some((1500u32, msg.encode_to_vec())),
         MessageType::GameFashionWearResp(msg) => Some((1501u32, msg.encode_to_vec())),
-        MessageType::GameArmamentSyncReq(msg) => Some((1502u32, msg.encode_to_vec())),
-        MessageType::GameArmamentSyncResp(msg) => Some((1503u32, msg.encode_to_vec())),
         MessageType::GameSkillSlotsSyncReq(msg) => Some((1504u32, msg.encode_to_vec())),
         MessageType::GameSkillSlotsSyncResp(msg) => Some((1505u32, msg.encode_to_vec())),
         MessageType::GamePetSyncReq(msg) => Some((1506u32, msg.encode_to_vec())),
@@ -1473,8 +1449,8 @@ pub fn encode_message(message: &MessageType) -> Option<(u32, Vec<u8>)> {
         MessageType::GameSkillUpgradeResp(msg) => Some((1511u32, msg.encode_to_vec())),
         MessageType::GameStoryCompleteReq(msg) => Some((1512u32, msg.encode_to_vec())),
         MessageType::GameStoryCompleteResp(msg) => Some((1513u32, msg.encode_to_vec())),
-        MessageType::GameArtifactSlotSyncReq(msg) => Some((1514u32, msg.encode_to_vec())),
-        MessageType::GameArtifactSlotSyncResp(msg) => Some((1515u32, msg.encode_to_vec())),
+        MessageType::GameWeaponSelectReq(msg) => Some((1516u32, msg.encode_to_vec())),
+        MessageType::GameWeaponSelectResp(msg) => Some((1517u32, msg.encode_to_vec())),
         MessageType::BattleBattleReadyReq(msg) => Some((20010u32, msg.encode_to_vec())),
         MessageType::BattleBattleStartPush(msg) => Some((20011u32, msg.encode_to_vec())),
         MessageType::BattleBattleInputPush(msg) => Some((20012u32, msg.encode_to_vec())),
@@ -1592,8 +1568,6 @@ pub fn get_message_size(message: &MessageType) -> usize {
         MessageType::GamePartyActionResultPush(msg) => msg.encoded_len(),
         MessageType::GameFashionWearReq(msg) => msg.encoded_len(),
         MessageType::GameFashionWearResp(msg) => msg.encoded_len(),
-        MessageType::GameArmamentSyncReq(msg) => msg.encoded_len(),
-        MessageType::GameArmamentSyncResp(msg) => msg.encoded_len(),
         MessageType::GameSkillSlotsSyncReq(msg) => msg.encoded_len(),
         MessageType::GameSkillSlotsSyncResp(msg) => msg.encoded_len(),
         MessageType::GamePetSyncReq(msg) => msg.encoded_len(),
@@ -1604,8 +1578,8 @@ pub fn get_message_size(message: &MessageType) -> usize {
         MessageType::GameSkillUpgradeResp(msg) => msg.encoded_len(),
         MessageType::GameStoryCompleteReq(msg) => msg.encoded_len(),
         MessageType::GameStoryCompleteResp(msg) => msg.encoded_len(),
-        MessageType::GameArtifactSlotSyncReq(msg) => msg.encoded_len(),
-        MessageType::GameArtifactSlotSyncResp(msg) => msg.encoded_len(),
+        MessageType::GameWeaponSelectReq(msg) => msg.encoded_len(),
+        MessageType::GameWeaponSelectResp(msg) => msg.encoded_len(),
         MessageType::BattleBattleReadyReq(msg) => msg.encoded_len(),
         MessageType::BattleBattleStartPush(msg) => msg.encoded_len(),
         MessageType::BattleBattleInputPush(msg) => msg.encoded_len(),
@@ -1723,8 +1697,6 @@ pub fn encode_raw_message(message: &MessageType, buf: &mut impl BufMut) {
         MessageType::GamePartyActionResultPush(msg) => msg.encode_raw(buf),
         MessageType::GameFashionWearReq(msg) => msg.encode_raw(buf),
         MessageType::GameFashionWearResp(msg) => msg.encode_raw(buf),
-        MessageType::GameArmamentSyncReq(msg) => msg.encode_raw(buf),
-        MessageType::GameArmamentSyncResp(msg) => msg.encode_raw(buf),
         MessageType::GameSkillSlotsSyncReq(msg) => msg.encode_raw(buf),
         MessageType::GameSkillSlotsSyncResp(msg) => msg.encode_raw(buf),
         MessageType::GamePetSyncReq(msg) => msg.encode_raw(buf),
@@ -1735,8 +1707,8 @@ pub fn encode_raw_message(message: &MessageType, buf: &mut impl BufMut) {
         MessageType::GameSkillUpgradeResp(msg) => msg.encode_raw(buf),
         MessageType::GameStoryCompleteReq(msg) => msg.encode_raw(buf),
         MessageType::GameStoryCompleteResp(msg) => msg.encode_raw(buf),
-        MessageType::GameArtifactSlotSyncReq(msg) => msg.encode_raw(buf),
-        MessageType::GameArtifactSlotSyncResp(msg) => msg.encode_raw(buf),
+        MessageType::GameWeaponSelectReq(msg) => msg.encode_raw(buf),
+        MessageType::GameWeaponSelectResp(msg) => msg.encode_raw(buf),
         MessageType::BattleBattleReadyReq(msg) => msg.encode_raw(buf),
         MessageType::BattleBattleStartPush(msg) => msg.encode_raw(buf),
         MessageType::BattleBattleInputPush(msg) => msg.encode_raw(buf),
@@ -1855,8 +1827,6 @@ pub fn serialize_to_json(message: &MessageType) -> serde_json::Result<String> {
         MessageType::GamePartyActionResultPush(msg) => serde_json::to_string(&msg),
         MessageType::GameFashionWearReq(msg) => serde_json::to_string(&msg),
         MessageType::GameFashionWearResp(msg) => serde_json::to_string(&msg),
-        MessageType::GameArmamentSyncReq(msg) => serde_json::to_string(&msg),
-        MessageType::GameArmamentSyncResp(msg) => serde_json::to_string(&msg),
         MessageType::GameSkillSlotsSyncReq(msg) => serde_json::to_string(&msg),
         MessageType::GameSkillSlotsSyncResp(msg) => serde_json::to_string(&msg),
         MessageType::GamePetSyncReq(msg) => serde_json::to_string(&msg),
@@ -1867,8 +1837,8 @@ pub fn serialize_to_json(message: &MessageType) -> serde_json::Result<String> {
         MessageType::GameSkillUpgradeResp(msg) => serde_json::to_string(&msg),
         MessageType::GameStoryCompleteReq(msg) => serde_json::to_string(&msg),
         MessageType::GameStoryCompleteResp(msg) => serde_json::to_string(&msg),
-        MessageType::GameArtifactSlotSyncReq(msg) => serde_json::to_string(&msg),
-        MessageType::GameArtifactSlotSyncResp(msg) => serde_json::to_string(&msg),
+        MessageType::GameWeaponSelectReq(msg) => serde_json::to_string(&msg),
+        MessageType::GameWeaponSelectResp(msg) => serde_json::to_string(&msg),
         MessageType::BattleBattleReadyReq(msg) => serde_json::to_string(&msg),
         MessageType::BattleBattleStartPush(msg) => serde_json::to_string(&msg),
         MessageType::BattleBattleInputPush(msg) => serde_json::to_string(&msg),

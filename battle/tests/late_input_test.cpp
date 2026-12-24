@@ -98,7 +98,7 @@ void commandAndRollback(const WorldSetup& config)
     const auto& cast = ecs.get<SkillCastComponent>(hero);
     expect(cast.skill != kNoSkill, "entirely late command starts a cast");
     if (cast.skill != kNoSkill)
-        expect(ecs.get<SkillBookComponent>(hero).skills[cast.skill].leafId == mugen::conf::SkillLeafId{11012},
+        expect(ecs.get<SkillBookComponent>(hero).binding(cast.skill).leafId == mugen::conf::SkillLeafId{11012},
                "late command selects leaf 11012");
     for (const auto& player : decoded.players)
         predicted.addConfirmedInput(6, player.slot, player);
@@ -112,8 +112,8 @@ void commandAndRollback(const WorldSetup& config)
     bytes.resetPosition();
     Replay restored;
     std::string error;
-    expect(kReplayVersion == 26, "replay format includes the sixteen-hotbar input domain");
-    expect(restored.deserialize(bytes, replay.configSchemaHash, error), "replay v26 roundtrip");
+    expect(kReplayVersion == 27, "replay format includes independent weapon input");
+    expect(restored.deserialize(bytes, replay.configSchemaHash, error), "replay v27 roundtrip");
     World replayed = worldFor(config);
     for (const auto& frame : restored.frames)
         replayed.tick(frame);
@@ -130,12 +130,12 @@ void commandAndRollback(const WorldSetup& config)
     expect(restoredRemoval.deserialize(removalBytes, removalReplay.configSchemaHash, error) &&
                restoredRemoval.frames.front().systemCommands.size() == 1 &&
                std::holds_alternative<RemoveParticipantCommand>(restoredRemoval.frames.front().systemCommands.front()),
-           "v26 replay preserves the authority-confirmed participant-removal command");
+           "v27 replay preserves the authority-confirmed participant-removal command");
     removalBytes.resetPosition(4);
-    removalBytes.writeUint32(25);
+    removalBytes.writeUint32(26);
     removalBytes.resetPosition();
     expect(!restoredRemoval.deserialize(removalBytes, removalReplay.configSchemaHash, error),
-           "replay v25 is rejected after the hotbar input domain expansion");
+           "replay v26 is rejected after the weapon input change");
 }
 
 // 扩展栏位必须完整经过网络、权威和回放边界，紧邻的未定义位仍被拒绝。
@@ -145,7 +145,8 @@ void expandedHotbarDomain(const WorldSetup& config)
     Replay replay;
     replay.configSchemaHash = 123;
     replay.setup = config;
-    const InputKey keys[] = {InputKey::Hotbar13, InputKey::Hotbar14, InputKey::Hotbar15, InputKey::Hotbar16};
+    const InputKey keys[] = {InputKey::Hotbar13, InputKey::Hotbar14, InputKey::Hotbar15, InputKey::Hotbar16,
+                             InputKey::WeaponSkill};
     uint64_t frame = 1;
     for (const auto key : keys)
     {
@@ -168,19 +169,30 @@ void expandedHotbarDomain(const WorldSetup& config)
     std::string error;
     const bool restoredSuccessfully = restored.deserialize(bytes, replay.configSchemaHash, error);
     expect(restoredSuccessfully && restored.frames.size() == replay.frames.size(),
-           "replay v26 restores expanded hotbar frames");
+           "replay v27 restores hotbar and weapon frames");
     if (restoredSuccessfully && restored.frames.size() == replay.frames.size())
         for (size_t i = 0; i < replay.frames.size(); ++i)
             expect(encodeFrameInput(restored.frames[i]) == encodeFrameInput(replay.frames[i]),
                    "replay preserves each expanded hotbar frame exactly");
 
-    const auto invalid = tap(InputDirection::Neutral, static_cast<InputKey>(1u << 24));
-    PlayerInput decoded;
-    expect(!decodePlayerInput(encodePlayerInput(invalid), decoded), "codec rejects the bit above Hotbar16");
+    authority.step();
     const auto before = authority.world().hash();
-    expect(!authority.submitInput(0, frame, invalid), "authority rejects the bit above Hotbar16");
-    expect(authority.world().hash() == before && authority.needsInput(0, frame),
-           "unknown hotbar bit leaves authority state and source frame unchanged");
+    for (const auto bit : {6u, 7u, 25u})
+    {
+        const auto invalid = tap(InputDirection::Neutral, static_cast<InputKey>(1u << bit));
+        PlayerInput decoded;
+        expect(!decodePlayerInput(encodePlayerInput(invalid), decoded), "codec rejects retired and unknown bits");
+        expect(!authority.submitInput(0, frame, invalid), "authority rejects retired and unknown bits");
+        expect(authority.world().hash() == before && authority.needsInput(0, frame),
+               "rejection preserves authority state and late source frame");
+    }
+    expect(authority.submitInput(0, frame, tap(InputDirection::Neutral, InputKey::WeaponSkill)),
+           "late weapon tap accepted on same source frame after rejection");
+    FrameInput carried;
+    expect(decodeFrameInput(encodeFrameInput(authority.step()), carried) && carried.players.size() == 2 &&
+               carried.players[0].lateSteps.size() == 1 && carried.players[0].lateSteps[0].pressed == InputKey::WeaponSkill &&
+               carried.players[0].lateSteps[0].released == InputKey::WeaponSkill,
+           "only the valid late weapon tap enters confirmation");
 }
 
 // 无效步骤不能进入编解码边界，也不能由客户端注入权威。

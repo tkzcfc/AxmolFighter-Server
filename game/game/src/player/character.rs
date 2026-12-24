@@ -139,11 +139,11 @@ impl PlayerSessionDelegate {
             return Ok(CreateOutcome::LimitReached);
         }
 
-        let (id, name, class_id, gender, level, exp, gold, hair_id, clothes_id, skin_id) =
-            sqlx::query_as::<_, (i64, String, i32, i32, i32, i64, i64, i32, i32, i32)>(
+        let (id, name, class_id, gender, level, exp, gold, hair_id, clothes_id, skin_id, current_weapon_id) =
+            sqlx::query_as::<_, (i64, String, i32, i32, i32, i64, i64, i32, i32, i32, i32)>(
                 "INSERT INTO characters (player_id, name, class_id, gender, hair_fashion_id, clothes_fashion_id, skin_fashion_id, profession_id) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
-                 RETURNING id, name, class_id, gender, level, exp, gold, hair_fashion_id, clothes_fashion_id, skin_fashion_id",
+                 RETURNING id, name, class_id, gender, level, exp, gold, hair_fashion_id, clothes_fashion_id, skin_fashion_id, current_weapon_id",
             )
             .bind(account_id)
             .bind(&req.name)
@@ -155,7 +155,10 @@ impl PlayerSessionDelegate {
             .bind(profession.0)
             .fetch_one(&mut *tx)
             .await?;
-
+        self.shared
+            .tables
+            .validate_weapon_selection(profession.0, current_weapon_id)
+            .map_err(|err| sqlx::Error::Protocol(err.to_string()))?;
         for slot in 0..6 {
             sqlx::query(
                 "INSERT INTO equipments (owner_character_id, config_id, enhance_level, refine_level, enchant_props_json, slot, in_bag) VALUES ($1, 0, 0, 0, '[]', $2, false)",
@@ -174,6 +177,8 @@ impl PlayerSessionDelegate {
             name,
             class_id,
             profession.0,
+            current_weapon_id,
+            0,
             gender,
             level,
             exp,

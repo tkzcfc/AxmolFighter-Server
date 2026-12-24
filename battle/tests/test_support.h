@@ -75,6 +75,13 @@ inline void expect(bool cond, const char* what)
     }
 }
 
+// 显式选择与外观投影一起冻结；0 不能由缺字段代替。
+inline void selectWeapon(battle::PlayerSlot& player, std::int32_t weaponId)
+{
+    player.currentWeaponId = weaponId;
+    player.appearance.set_current_weapon_id(weaponId);
+}
+
 // 按 classId 的默认角色写入默认装配，形状与游戏服下发的 spec 一致：只列出非空栏位，slot 为 HotbarSlotId。
 inline void setDefaultLoadout(battle::PlayerSlot& player)
 {
@@ -82,6 +89,10 @@ inline void setDefaultLoadout(battle::PlayerSlot& player)
     const auto setup  = mugen::loadout::defaultSetup(*roleId);
     const auto& slots = mugen::conf::Config::instance().table<mugen::conf::HotbarSlotConfig>();
     player.professionId = static_cast<std::int32_t>(setup.professionId);
+    player.appearance.set_class_id(player.classId);
+    player.appearance.set_name(player.name);
+    player.appearance.set_level(player.level);
+    selectWeapon(player, 0);
     player.hotbar.clear();
     for (std::size_t i = 0; i < setup.hotbarLeafIds.size(); ++i)
     {
@@ -150,6 +161,38 @@ inline battle::BattleRoomConfig makePartyDungeonConfig(std::uint32_t battleId, s
         battle_test::setDefaultLoadout(player);
     }
     return config;
+}
+
+// 按原始 presence 构造 Game 请求，供协议及建房联合测试。
+inline PB::BattleInternal::BattleCreateReq createRequest(const battle::BattleRoomConfig& config)
+{
+    PB::BattleInternal::BattleCreateReq request;
+    request.set_battle_id(config.battleId);
+    request.set_room_id(config.roomId);
+    request.set_random_seed(config.randomSeed);
+    request.set_copy_id(config.copyId);
+    request.set_party_dungeon_id(config.partyDungeonId);
+    request.set_pvp(config.mode == battle::BattleMode::Duel);
+    request.set_mode(request.pvp() ? PB::BattleInternal::BATTLE_MODE_DUEL : PB::BattleInternal::BATTLE_MODE_PARTY_DUNGEON);
+    for (const auto& slot : config.players)
+    {
+        auto* spec = request.add_players();
+        spec->set_session_id(slot.sessionId);
+        spec->set_player_id(slot.playerId);
+        spec->set_name(slot.name);
+        spec->set_class_id(slot.classId);
+        spec->set_slot(slot.slot);
+        spec->set_camp(slot.camp);
+        spec->set_level(slot.level);
+        spec->set_profession_id(slot.professionId);
+        spec->set_click_run_mode(slot.clickRunModeCode);
+        if (slot.currentWeaponId)
+            spec->set_current_weapon_id(*slot.currentWeaponId);
+        *spec->mutable_appearance() = slot.appearance;
+        for (const auto& entry : slot.hotbar)
+            *spec->add_hotbar() = entry;
+    }
+    return request;
 }
 
 }  // namespace battle_test

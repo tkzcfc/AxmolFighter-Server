@@ -124,11 +124,6 @@ pub(crate) fn replaced_401(msg: &MessageType) -> MessageType {
             message: MESSAGE.to_string(),
         }
         .into(),
-        MessageType::GameArmamentSyncReq(_) => ArmamentSyncResp {
-            code: 401,
-            message: MESSAGE.to_string(),
-        }
-        .into(),
         MessageType::GameSkillSlotsSyncReq(_) => SkillSlotsSyncResp {
             code: 401,
             message: MESSAGE.to_string(),
@@ -159,7 +154,7 @@ pub(crate) fn replaced_401(msg: &MessageType) -> MessageType {
             ..Default::default()
         }
         .into(),
-        MessageType::GameArtifactSlotSyncReq(_) => ArtifactSlotSyncResp {
+        MessageType::GameWeaponSelectReq(_) => WeaponSelectResp {
             code: 401,
             message: MESSAGE.to_string(),
             ..Default::default()

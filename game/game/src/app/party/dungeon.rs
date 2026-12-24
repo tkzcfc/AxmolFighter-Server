@@ -122,15 +122,17 @@ impl PlayerSessionDelegate {
                 self.finish_party_dungeon_reservation(&reservation);
                 return error(402, "party member has no selected character");
             };
-            let Some(player_info) = town_snapshot
+            // Town 只确认在场和回程位置，外观可能落后于已提交的选择。
+            let Some(movement) = town_snapshot
                 .players
                 .iter()
                 .find(|player| player.player_id == member.player_id)
+                .map(|player| player.movement.clone().unwrap_or_default())
             else {
                 self.finish_party_dungeon_reservation(&reservation);
                 return error(406, "party member is no longer in the same town scene");
             };
-            let mut spec = match battle_player_spec(
+            let spec = match battle_player_spec(
                 &self.shared.tables,
                 session_id,
                 member.player_id,
@@ -144,7 +146,6 @@ impl PlayerSessionDelegate {
                     return error(400, &message);
                 }
             };
-            spec.appearance = player_info.appearance.clone();
             players.push(spec);
             let Some(index) = town_snapshot
                 .player_ids
@@ -161,7 +162,7 @@ impl PlayerSessionDelegate {
                 enter_id: town_snapshot.enter_ids[index],
                 return_enter_id: 0,
                 scene: town_snapshot.scene.clone().unwrap(),
-                movement: player_info.movement.clone().unwrap_or_default(),
+                movement,
             });
         }
         let battle_id = match self.shared.next_battle_id().await {

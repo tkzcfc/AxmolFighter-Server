@@ -38,7 +38,7 @@ fn appearance(class_id: i32, name: &str) -> TownAppearance {
         fashions: vec![],
         pet_id: 0,
         base_skins: vec![],
-        armament_id: 0,
+        current_weapon_id: Some(0),
     }
 }
 
@@ -1110,6 +1110,59 @@ fn aoi_hysteresis_preserves_subscriptions_until_exit_and_requires_enter_to_resub
     assert_eq!(
         enter_pairs(&result.pushes),
         HashSet::from([(10, 101), (11, 100)])
+    );
+}
+
+#[test]
+fn invalid_weapon_does_not_replace_accepted_appearance_or_broadcast() {
+    let mut manager = SceneManager::new(aoi_config(), test_tables());
+    let mut enter = enter_map(10, 100, 1001, vec3(0, 0, 0));
+    enter.appearance.as_mut().unwrap().current_weapon_id = Some(3001);
+    assert_eq!(manager.enter_scene(7, 1, enter.clone()).response.code, 0);
+    manager.enter_scene(7, 1, enter_map(11, 101, 1001, vec3(0, 0, 1)));
+    for invalid in [
+        None,
+        Some(TownAppearance::default()),
+        Some(TownAppearance {
+            current_weapon_id: Some(-1),
+            ..Default::default()
+        }),
+    ] {
+        enter.enter_id += 1;
+        enter.appearance = invalid.clone();
+        assert_eq!(manager.enter_scene(7, 1, enter.clone()).response.code, 400);
+        let pushes = manager.update_appearance(
+            1,
+            TownUpdateAppearanceReq {
+                session_id: 10,
+                player_id: 100,
+                appearance: invalid,
+            },
+        );
+        assert!(pushes.player_appearance.is_empty());
+        assert_eq!(
+            manager.scenes[&manager.player_scenes[&100]].players[&100]
+                .appearance
+                .current_weapon_id,
+            Some(3001)
+        );
+    }
+    let pushes = manager.update_appearance(
+        1,
+        TownUpdateAppearanceReq {
+            session_id: 10,
+            player_id: 100,
+            appearance: Some(appearance(1, "p")),
+        },
+    );
+    assert_eq!(
+        pushes.player_appearance[0]
+            .1
+            .appearance
+            .as_ref()
+            .unwrap()
+            .current_weapon_id,
+        Some(0)
     );
 }
 

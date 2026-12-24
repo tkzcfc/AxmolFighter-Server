@@ -33,7 +33,7 @@ async fn hotbar_sixteen_slots_postgres_save_restore_and_profession_defaults() {
         let shared = GameShared::new(pool.clone(), Arc::new(tables), BackendSession::new(SERVICE_ID_GAME, 1));
         let restored = shared.load_character_by_id(character_id).await.unwrap().unwrap();
         assert_eq!(restored.skill_slots, saved);
-        let (_, defaults) = skills::change_profession_tx(&pool, &shared.tables, account_id, character_id, ProfessionId(12)).await
+        let (_, defaults) = skills::change_profession_tx(&pool, &shared.tables, account_id, character_id, restored.current_weapon_id, ProfessionId(12)).await
             .unwrap_or_else(|_| panic!("failed to change profession with sixteen slots"));
         assert_eq!(defaults.len(), 16);
         assert!(defaults.iter().filter(|entry| entry.slot >= 13).all(|entry| entry.leaf_id == 0));
@@ -66,7 +66,13 @@ async fn seed(pool: PgPool) -> (PlayerSessionDelegate, CharacterInfo) {
     sqlx::query("INSERT INTO character_skill_slots (character_id, slot, leaf_id) VALUES ($1, 1, 100), ($1, 2, 0), ($1, 3, 300)")
         .bind(character_id).execute(&pool).await.unwrap();
     let tables = Arc::new(crate::tables::tests::sample_tables());
+    sqlx::query("UPDATE characters SET current_weapon_id=3001 WHERE id=$1")
+        .bind(character_id)
+        .execute(&pool)
+        .await
+        .unwrap();
     let initial = CharacterInfo {
+        current_weapon_id: Some(3001),
         character_id,
         class_id: 1,
         profession_id: 1,
@@ -95,6 +101,82 @@ async fn seed(pool: PgPool) -> (PlayerSessionDelegate, CharacterInfo) {
     (player, initial)
 }
 
+#[tokio::test]
+#[ignore = "requires AXMOL_TEST_DATABASE_URL for a disposable PostgreSQL database with CREATE SCHEMA permission"]
+async fn weapon_postgres_rejects_invalid_records_and_preserves_manual_slots() {
+    isolated(async |player, mut expected| {
+        let id = expected.character_id;
+        let account = player.account_id().unwrap();
+        for weapon in [0, 3001, 3001] {
+            let response = player
+                .handle_weapon_select(protocol::game::WeaponSelectReq {
+                    character_id: id,
+                    profession_id: 1,
+                    current_weapon_id: Some(weapon),
+                })
+                .await;
+            assert_eq!(
+                (
+                    response.code,
+                    response.character_id,
+                    response.profession_id,
+                    response.current_weapon_id
+                ),
+                (0, id, 1, Some(weapon))
+            );
+            expected.current_weapon_id = Some(weapon);
+            assert_state(&player, &expected).await;
+            let loaded = player
+                .shared
+                .load_character_by_id(id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(loaded.current_weapon_id, Some(weapon));
+            assert_eq!(loaded.skill_slots, expected.skill_slots);
+            assert_eq!(
+                player
+                    .shared
+                    .load_characters_for_player(account)
+                    .await
+                    .unwrap()[0]
+                    .current_weapon_id,
+                Some(weapon)
+            );
+        }
+        sqlx::query("UPDATE characters SET current_weapon_id=$2 WHERE id=$1")
+            .bind(id)
+            .bind(i32::MAX)
+            .execute(&player.shared.pool)
+            .await
+            .unwrap();
+        assert!(player.shared.load_character_by_id(id).await.is_err());
+        assert!(
+            player
+                .shared
+                .load_characters_for_player(account)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            player
+                .handle_profession_change(ProfessionChangeReq { profession_id: 12 })
+                .await
+                .code,
+            9
+        );
+        assert_eq!(player.selected_character().unwrap(), expected);
+        let row: (i32, i32) =
+            sqlx::query_as("SELECT profession_id,current_weapon_id FROM characters WHERE id=$1")
+                .bind(id)
+                .fetch_one(&player.shared.pool)
+                .await
+                .unwrap();
+        assert_eq!(row, (1, i32::MAX));
+    })
+    .await;
+}
+
 async fn assert_state(player: &PlayerSessionDelegate, expected: &CharacterInfo) {
     let pool = &player.shared.pool;
     let profession: i32 = sqlx::query_scalar("SELECT profession_id FROM characters WHERE id = $1")
@@ -103,6 +185,12 @@ async fn assert_state(player: &PlayerSessionDelegate, expected: &CharacterInfo) 
         .await
         .unwrap();
     assert_eq!(profession, expected.profession_id);
+    let weapon: i32 = sqlx::query_scalar("SELECT current_weapon_id FROM characters WHERE id=$1")
+        .bind(expected.character_id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(Some(weapon), expected.current_weapon_id);
     let saved: Vec<(i32, i32)> = sqlx::query_as(
         "SELECT slot, leaf_id FROM character_skill_slots WHERE character_id = $1 ORDER BY slot",
     )

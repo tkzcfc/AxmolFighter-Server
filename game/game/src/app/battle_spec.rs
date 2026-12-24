@@ -1,8 +1,8 @@
 use protocol::types::{BattlePlayerSpec, CharacterInfo, SkillSlotInfo};
 use tracing::warn;
 
-use crate::mapping::town_appearance_from_character;
-use crate::tables::{CharacterClassId, GameTables, ProfessionId};
+use crate::mapping::appearance_from_character;
+use crate::tables::{GameTables, ProfessionId};
 
 /// 与属性导入使用的养成上限一致（other_level_limit.lv_max）。
 pub(super) const MAX_HERO_LEVEL: i32 = 150;
@@ -55,27 +55,10 @@ pub(super) fn battle_player_spec(
         return Err(format!("hero level must be in 1..={MAX_HERO_LEVEL}"));
     }
     let profession = ProfessionId(character.profession_id);
-    tables
-        .validate_profession(CharacterClassId(character.class_id), profession)
-        .map_err(|err| err.message().to_string())?;
-    crate::artifact_slots::validate_for_character(
-        tables,
-        CharacterClassId(character.class_id),
-        profession,
-        &character.artifact_slots,
-    )
-    .and_then(|()| {
-        crate::artifact_slots::validate_owned(
-            &character.artifact_slots,
-            &character
-                .armaments
-                .iter()
-                .map(|armament| armament.config_id)
-                .collect::<Vec<_>>(),
-        )
-    })
-    .map_err(|err| err.message())?;
+    let appearance =
+        appearance_from_character(tables, character).map_err(|(_, message)| message.to_string())?;
     Ok(BattlePlayerSpec {
+        current_weapon_id: character.current_weapon_id,
         session_id,
         player_id,
         character_id: character.character_id,
@@ -84,10 +67,7 @@ pub(super) fn battle_player_spec(
         slot,
         camp,
         level: character.level,
-        appearance: Some(
-            town_appearance_from_character(tables, character)
-                .map_err(|err| err.message().to_string())?,
-        ),
+        appearance: Some(appearance),
         profession_id: profession.0,
         hotbar: battle_hotbar(tables, profession, &character.skill_slots)?,
         click_run_mode: 0,
@@ -101,19 +81,76 @@ fn battle_hotbar(
     profession: crate::tables::ProfessionId,
     saved: &[SkillSlotInfo],
 ) -> Result<Vec<SkillSlotInfo>, String> {
-    if saved.is_empty() {
-        return tables
-            .default_hotbar(profession)
-            .map(<[SkillSlotInfo]>::to_vec)
-            .ok_or_else(|| format!("profession {} has no default loadout", profession.0));
-    }
-    Ok(saved.iter().filter(|s| s.leaf_id != 0).cloned().collect())
+    let defaults;
+    let slots = if saved.is_empty() {
+        defaults = tables
+            .default_hotbar_full(profession)
+            .ok_or_else(|| format!("profession {} has no default loadout", profession.0))?;
+        defaults.as_slice()
+    } else {
+        saved
+    };
+    // 默认栏含 PvP 禁用叶。普通栏按原装配进房，战斗端在施法时统一检查所有入口。
+    crate::repository::skills::validate_slots(tables, slots)
+        .map_err(|err| err.message().to_string())?;
+    Ok(slots.iter().filter(|s| s.leaf_id != 0).cloned().collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use protocol::types::{DefaultSkin, FashionInfo, TownFashionItem};
+
+    #[test]
+    fn save_preflight_and_room_specs_share_weapon_and_hotbar_access() {
+        use crate::repository::skills::validate_slots;
+        let tables = crate::tables::selection_tables();
+        let saved = vec![
+            SkillSlotInfo {
+                slot: 1,
+                leaf_id: 201,
+            },
+            SkillSlotInfo {
+                slot: 2,
+                leaf_id: 200,
+            },
+            SkillSlotInfo {
+                slot: 3,
+                leaf_id: 207,
+            },
+        ];
+        let mut hero = CharacterInfo {
+            current_weapon_id: Some(8),
+            class_id: 2,
+            profession_id: 2,
+            level: 10,
+            skill_slots: saved.clone(),
+            ..Default::default()
+        };
+        let other = CharacterInfo {
+            class_id: 1,
+            profession_id: 1,
+            ..hero.clone()
+        };
+        // 同一把武器的两个职业变体均可进房；其中一个禁用叶还出现在双方普通栏。
+        validate_slots(&tables, &saved).unwrap();
+        let duel = build_duel_player_specs(&tables, 42, 100, &hero, 43, 101, &other).unwrap();
+        hero.current_weapon_id = Some(0);
+        let next = battle_player_spec(&tables, 42, 100, &hero, 0, 2).unwrap();
+        assert_eq!(next.current_weapon_id, Some(0));
+        assert_eq!(next.hotbar, saved);
+        for frozen in duel {
+            assert_eq!(frozen.current_weapon_id, Some(8));
+            assert_eq!(frozen.appearance.unwrap().current_weapon_id, Some(8));
+            assert_eq!(frozen.hotbar, saved);
+        }
+        for leaf in [204, 205] {
+            hero.skill_slots[0].leaf_id = leaf;
+            assert!(validate_slots(&tables, &hero.skill_slots).is_err());
+            assert!(battle_player_spec(&tables, 42, 100, &hero, 0, 2).is_err());
+            assert!(build_duel_player_specs(&tables, 42, 100, &other, 43, 101, &hero).is_err());
+        }
+    }
 
     #[test]
     fn hotbar_sixteen_slots_battle_output_preserves_saved_last_four_bindings() {
@@ -124,6 +161,7 @@ mod tests {
         }
         assert_eq!(tables.validate_hotbar(&saved), Ok(()));
         let character = CharacterInfo {
+            current_weapon_id: Some(0),
             class_id: 1,
             profession_id: 1,
             level: 10,
@@ -151,6 +189,7 @@ mod tests {
     fn profession_appearance_is_shared_by_town_and_battle_output() {
         let tables = crate::tables::tests::sample_tables();
         let character = CharacterInfo {
+            current_weapon_id: Some(0),
             class_id: 1,
             profession_id: 12,
             level: 10,
@@ -166,7 +205,7 @@ mod tests {
             }],
             ..Default::default()
         };
-        let town = town_appearance_from_character(&tables, &character).unwrap();
+        let town = appearance_from_character(&tables, &character).unwrap();
         let battle = battle_player_spec(&tables, 42, 100, &character, 0, 2).unwrap();
         assert_eq!(battle.appearance.as_ref(), Some(&town));
         assert_eq!(
@@ -203,44 +242,27 @@ mod tests {
     }
 
     #[test]
-    fn artifact_slots_battle_use_rejects_cross_class_and_unowned_records() {
-        use protocol::types::{ArmamentInfo, ArtifactSlotInfo};
+    fn reject_missing_or_invalid_weapon_and_invalid_saved_hotbar() {
         let tables = crate::tables::tests::sample_tables();
-        let mut character = CharacterInfo {
+        let mut c = CharacterInfo {
             class_id: 1,
             profession_id: 12,
             level: 10,
-            armaments: vec![ArmamentInfo {
-                config_id: 3001,
-                ..Default::default()
-            }],
-            artifact_slots: vec![
-                ArtifactSlotInfo {
-                    slot: 1,
-                    armament_id: 3001,
-                    occupation: 1,
-                    star: 5,
-                },
-                ArtifactSlotInfo {
-                    slot: 2,
-                    armament_id: 3001,
-                    occupation: 1,
-                    star: 25,
-                },
-            ],
             ..Default::default()
         };
-        assert!(battle_player_spec(&tables, 42, 100, &character, 0, 2).is_ok());
-        character.artifact_slots[1].occupation = 2;
-        assert_eq!(
-            battle_player_spec(&tables, 42, 100, &character, 0, 2).unwrap_err(),
-            "artifact slot 2 occupation 2 does not match character class 1"
-        );
-        character.artifact_slots[1].occupation = 1;
-        character.artifact_slots[1].armament_id = 9999;
-        assert_eq!(
-            battle_player_spec(&tables, 42, 100, &character, 0, 2).unwrap_err(),
-            "armament 9999 is not owned by this character"
-        );
+        for weapon in [None, Some(-1), Some(i32::MAX)] {
+            c.current_weapon_id = weapon;
+            assert!(battle_player_spec(&tables, 42, 100, &c, 0, 2).is_err());
+        }
+        c.current_weapon_id = Some(3001);
+        let spec = battle_player_spec(&tables, 42, 100, &c, 0, 2).unwrap();
+        assert_eq!(spec.current_weapon_id, Some(3001));
+        assert_eq!(spec.appearance.unwrap().current_weapon_id, Some(3001));
+        c.skill_slots = tables.default_hotbar_full(ProfessionId(12)).unwrap();
+        c.skill_slots[0].leaf_id = i32::MAX;
+        assert!(battle_player_spec(&tables, 42, 100, &c, 0, 2).is_err());
+        c.skill_slots[0].leaf_id = 0;
+        c.skill_slots.pop();
+        assert!(battle_player_spec(&tables, 42, 100, &c, 0, 2).is_err());
     }
 }

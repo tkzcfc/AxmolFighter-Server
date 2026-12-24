@@ -546,7 +546,10 @@ void testBothWaitingSlotsRejoin()
 void testRejoinWithinGraceRestoresInput()
 {
     FakeSender sender;
-    auto room = battle::BattleRoom::create(sender, makeDuelConfig(11));
+    auto config = makeDuelConfig(11);
+    selectWeapon(config.players[1], 144001);
+    auto room = battle::BattleRoom::create(sender, config);
+    selectWeapon(config.players[1], 0);
     room->markReady(1001);
     room->markReady(1002);
     room->tick(0.016f);  // start
@@ -574,6 +577,14 @@ void testRejoinWithinGraceRestoresInput()
     if (!sender.snapshots.empty())
     {
         const auto& snap = sender.snapshots.back();
+        mugen::ByteBuffer bytes;
+        for (const char byte : snap.world())
+            bytes.writeByte(static_cast<std::uint8_t>(byte));
+        bytes.writeFinish();
+        mugen::sim::World restored;
+        expect(restored.deserialize(bytes) && restored.setup().players.size() == 2 &&
+                   restored.setup().players[1].currentWeaponId == mugen::conf::WeaponId{144001} &&
+                   restored.hash() == room->authority().world().hash(), "rejoin snapshot preserves frozen weapon and hash");
         expect(snap.frame() == room->authority().currentFrame(), "snapshot frame is the current frame");
         expect(!snap.world().empty() && snap.server_time_ms() != 0, "snapshot carries world and server time");
     }
@@ -581,6 +592,9 @@ void testRejoinWithinGraceRestoresInput()
     {
         const auto& start = sender.starts.back();
         expect(start.resume(), "re-sent start is flagged resume (snapshot follows)");
+        expect(start.setup() == sender.starts.front().setup() && start.players_size() == 2 &&
+                   start.players(1).appearance().current_weapon_id() == 144001,
+               "rejoin repeats original setup bytes and weapon appearance");
         expect(start.local_slot() == 1 && start.players_size() == 2, "re-sent start keeps slot and players");
         expect(start.players(0).name() == "Alice" && start.players(1).name() == "Bob",
                "re-sent start keeps player list");
@@ -671,11 +685,21 @@ void testStartCarriesAppearance()
 {
     FakeSender sender;
     auto config = makeDuelConfig(15);
-    config.players[0].appearance.set_class_id(2);
-    config.players[0].appearance.set_armament_id(55);
+    selectWeapon(config.players[0], 144001);
     config.players[0].appearance.add_fashions()->set_config_id(900);
     config.players[1].appearance.set_pet_id(17102);
-    auto room = battle::BattleRoom::create(sender, config);
+    auto request = createRequest(config);
+    request.clear_mode();
+    PB::BattleInternal::BattleCreateReq decoded;
+    expect(decoded.ParseFromString(request.SerializeAsString()), "default Duel request decodes");
+    const auto parsed = battle::battleRoomConfigFromRequest(decoded, 60.0f);
+    expect(parsed && parsed->mode == battle::BattleMode::Duel, "absent mode selects Duel");
+    if (!parsed)
+        return;
+    auto room = battle::BattleRoom::create(sender, *parsed);
+    expect(room != nullptr, "real weapon and explicit zero admitted together");
+    if (!room)
+        return;
     room->markReady(1001);
     room->markReady(1002);
     room->tick(0.016f);
@@ -687,16 +711,51 @@ void testStartCarriesAppearance()
     expect(start.players_size() == 2, "players carried");
     if (start.players_size() == 2)
     {
-        expect(start.players(0).appearance().armament_id() == 55 &&
+        expect(start.players(0).appearance().current_weapon_id() == 144001 &&
                    start.players(0).appearance().fashions_size() == 1 &&
                    start.players(0).appearance().fashions(0).config_id() == 900,
                "player 0 appearance forwarded to start push");
-        expect(start.players(1).appearance().pet_id() == 17102, "player 1 appearance forwarded to start push");
+        expect(start.players(1).appearance().has_current_weapon_id() &&
+                   start.players(1).appearance().current_weapon_id() == 0 && start.players(1).appearance().pet_id() == 17102,
+               "explicit zero survives appearance forwarding");
     }
     // 外观只是表现层数据：不进入 WorldSetup。
     mugen::sim::WorldSetup setup;
     expect(mugen::sim::net::decodeWorldSetup(start.setup(), setup), "setup decodes");
     expect(setup.copyId == 0, "room/PVP request does not infer a PvE copy");
+    expect(setup.pvp && setup.players.size() == 2 && setup.players[0].currentWeaponId == mugen::conf::WeaponId{144001} &&
+               mugen::loadout::weaponLeafId(setup.players[0]) == mugen::conf::SkillLeafId{90001} &&
+               setup.players[1].currentWeaponId == mugen::conf::WeaponId::None &&
+               mugen::loadout::weaponLeafId(setup.players[1]) == mugen::conf::SkillLeafId::None,
+           "Duel setup freezes real weapon and default without a weapon entry");
+}
+
+void testWeaponRequestBoundary()
+{
+    FakeSender sender;
+    battle::BattleRoomManager manager;
+    const auto config = makeDuelConfig(88);
+    const auto reject = [&](auto mutate, const char* reason) {
+        auto request = createRequest(config);
+        mutate(*request.mutable_players(0));
+        PB::BattleInternal::BattleCreateReq decoded;
+        expect(decoded.ParseFromString(request.SerializeAsString()), "malformed selection survives wire parse");
+        const auto parsed = battle::battleRoomConfigFromRequest(decoded, 60.0f);
+        expect(parsed && manager.createRoom(sender, *parsed) == battle::CreateRoomResult::Rejected, reason);
+        expect(!manager.findRoom(config.battleId) && !manager.findRoomBySession(1001) && !manager.findRoomBySession(1002),
+               "rejected selection publishes no room or routes");
+    };
+    reject([](auto& p) { p.clear_current_weapon_id(); }, "missing spec selection rejected");
+    reject([](auto& p) { p.clear_appearance(); }, "missing appearance rejected");
+    reject([](auto& p) { p.mutable_appearance()->clear_current_weapon_id(); }, "missing projection rejected");
+    for (const int id : {-1, 99999999})
+        reject([id](auto& p) {
+            p.set_current_weapon_id(id);
+            p.mutable_appearance()->set_current_weapon_id(id);
+        }, "negative or unknown selection rejected even when projections match");
+    reject([](auto& p) { p.mutable_appearance()->set_current_weapon_id(144001); }, "mismatched weapon rejected");
+    reject([](auto& p) { p.mutable_appearance()->set_class_id(4); }, "mismatched appearance class rejected");
+    reject([&](auto& p) { p.set_profession_id(config.players[1].professionId); }, "foreign profession rejected");
 }
 
 void testRejectsInvalidClass()
@@ -704,10 +763,12 @@ void testRejectsInvalidClass()
     FakeSender sender;
     auto retiredFighter = makeDuelConfig(16);
     retiredFighter.players[0].classId = 3;
+    retiredFighter.players[0].appearance.set_class_id(3);
     expect(battle::BattleRoom::create(sender, retiredFighter) == nullptr, "class 3 rejected");
 
     auto retiredPartner = makeDuelConfig(17);
     retiredPartner.players[1].classId = 5;
+    retiredPartner.players[1].appearance.set_class_id(5);
     expect(battle::BattleRoom::create(sender, retiredPartner) == nullptr, "class 5 rejected");
 }
 
@@ -735,6 +796,7 @@ void testAcceptsDefaultLoadout()
         const auto& player = setup.players[i];
         const auto expected = mugen::loadout::defaultSetup(player.roleId);
         expect(player.professionId == expected.professionId, "profession copied from spec");
+        expect(player.currentWeaponId == mugen::conf::WeaponId::None, "default Duel freezes zero weapon");
         expect(player.hotbarLeafIds.size() == slotCount, "hotbar is dense with hotbar_slot row count");
         expect(player.hotbarLeafIds == expected.hotbarLeafIds, "hotbar placed by HotbarSlotId");
     }
@@ -754,12 +816,16 @@ void testRejectsBadLoadout()
     expect(battle::BattleRoom::create(sender, mismatchedProfession) == nullptr,
            "profession of another class rejected");
 
-    // 法师的条目不在游侠的已学会条目中。
-    auto unlearnedLeaf = makeDuelConfig(21);
-    expect(!unlearnedLeaf.players[0].hotbar.empty() && !unlearnedLeaf.players[1].hotbar.empty(),
-           "default loadouts have hotbar entries");
-    unlearnedLeaf.players[0].hotbar[0].set_leaf_id(unlearnedLeaf.players[1].hotbar[0].leaf_id());
-    expect(battle::BattleRoom::create(sender, unlearnedLeaf) == nullptr, "unlearned leaf rejected");
+    auto ordinary = makeDuelConfig(21);
+    auto& entries = ordinary.players[0].hotbar;
+    entries.resize(1);
+    entries.front().set_slot(1);
+    entries.front().set_leaf_id(ordinary.players[1].hotbar.front().leaf_id());
+    expect(battle::BattleRoom::create(sender, ordinary) != nullptr, "foreign active leaf allowed in ordinary hotbar");
+    entries.front().set_leaf_id(10090);
+    expect(battle::BattleRoom::create(sender, ordinary) != nullptr, "ordinary PvP prohibition applies at cast, not seating");
+    entries.front().set_leaf_id(99999999);
+    expect(battle::BattleRoom::create(sender, ordinary) == nullptr, "unknown ordinary leaf rejected");
 
     auto duplicateSlot = makeDuelConfig(22);
     PB::Types::SkillSlotInfo repeated = duplicateSlot.players[0].hotbar[0];
@@ -1062,7 +1128,9 @@ void testDesyncResyncRebasesAcceptedFutureInputs()
     using namespace mugen::sim;
     using namespace mugen::sim::net;
     FakeSender sender;
-    auto room = battle::BattleRoom::create(sender, makeDuelConfig(64));
+    auto config = makeDuelConfig(64);
+    selectWeapon(config.players[0], 144001);
+    auto room = battle::BattleRoom::create(sender, config);
     room->markReady(1001);
     room->markReady(1002);
     room->tick(0.016f);
@@ -1104,6 +1172,8 @@ void testDesyncResyncRebasesAcceptedFutureInputs()
         snapshot.writeByte(static_cast<std::uint8_t>(byte));
     snapshot.writeFinish();
     expect(sync.resync(snapshotFrame, snapshot, sampler), "client resync resets sampler to snapshot held state");
+    expect(sync.session().world().setup().players[0].currentWeaponId == mugen::conf::WeaponId{144001} &&
+               sync.session().hash() == room->authority().world().hash(), "resync restores frozen weapon and hash");
     std::vector<std::pair<uint64_t, PlayerInput>> pending;
     sync.collectPendingInputs(pending);
     expect(pending.empty(), "client discards all pre-snapshot pending input");
@@ -1289,6 +1359,7 @@ void runBattleRoomTests()
     testRejoinRejectedAfterEnd();
     testLateReadySlotGetsStartAndSnapshot();
     testStartCarriesAppearance();
+    testWeaponRequestBoundary();
     testRejectsInvalidClass();
     testAcceptsDefaultLoadout();
     testRejectsBadLoadout();

@@ -10,6 +10,7 @@ use crate::tables::{
 pub(crate) struct LockedProfession {
     pub class_id: i32,
     pub profession_id: i32,
+    pub current_weapon_id: i32,
 }
 
 pub(crate) async fn lock_profession(
@@ -18,12 +19,25 @@ pub(crate) async fn lock_profession(
     account_id: i64,
 ) -> Result<Option<LockedProfession>, sqlx::Error> {
     sqlx::query_as::<_, LockedProfession>(
-        "SELECT class_id, profession_id FROM characters WHERE id = $1 AND player_id = $2 FOR UPDATE",
+        "SELECT class_id, profession_id, current_weapon_id FROM characters WHERE id = $1 AND player_id = $2 FOR UPDATE",
     )
     .bind(character_id)
     .bind(account_id)
     .fetch_optional(&mut **tx)
     .await
+}
+
+pub(crate) fn validate_slots(
+    tables: &GameTables,
+    slots: &[SkillSlotInfo],
+) -> Result<(), HotbarError> {
+    tables.validate_hotbar(slots)?;
+    for slot in slots.iter().filter(|slot| slot.leaf_id != 0) {
+        tables
+            .validate_hotbar_leaf(slot.leaf_id)
+            .map_err(|_| HotbarError::InvalidLeafId)?;
+    }
+    Ok(())
 }
 
 pub(crate) enum SkillSlotsReplaceError {
@@ -57,6 +71,7 @@ pub(crate) async fn replace_skill_slots(
 }
 
 pub(crate) enum ProfessionTxError {
+    InvalidWeapon,
     Rule(ProfessionError),
     Hotbar(HotbarError),
     CharacterNotOwned,
@@ -84,6 +99,7 @@ pub(crate) async fn change_profession_tx(
     tables: &GameTables,
     account_id: i64,
     character_id: i64,
+    expected_weapon: Option<i32>,
     target: ProfessionId,
 ) -> Result<(ProfessionId, Vec<SkillSlotInfo>), ProfessionTxError> {
     let mut tx = pool.begin().await?;
@@ -92,10 +108,17 @@ pub(crate) async fn change_profession_tx(
     };
 
     let class_id = CharacterClassId(current.class_id);
+    let weapon = current.current_weapon_id;
+    if expected_weapon != Some(weapon) {
+        return Err(ProfessionTxError::InvalidWeapon);
+    }
     let current = ProfessionId(current.profession_id);
     let action = tables
         .profession_change(class_id, current, target)
         .map_err(ProfessionTxError::Rule)?;
+    tables
+        .validate_weapon_selection(target.0, weapon)
+        .map_err(|_| ProfessionTxError::InvalidWeapon)?;
     let slots = match action {
         ProfessionChange::Unchanged => {
             let saved = sqlx::query_as::<_, SkillSlotRow>(
@@ -116,9 +139,6 @@ pub(crate) async fn change_profession_tx(
                     .default_hotbar_full(current)
                     .ok_or(ProfessionTxError::Rule(ProfessionError::MissingLoadout))?
             } else {
-                tables
-                    .validate_hotbar(&saved)
-                    .map_err(ProfessionTxError::Hotbar)?;
                 saved
             }
         }
@@ -135,6 +155,7 @@ pub(crate) async fn change_profession_tx(
         }
     };
 
+    validate_slots(tables, &slots).map_err(ProfessionTxError::Hotbar)?;
     tx.commit().await?;
     Ok((target, slots))
 }

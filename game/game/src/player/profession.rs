@@ -18,11 +18,11 @@ impl PlayerSessionDelegate {
         else {
             return Self::profession_error(401, "please log in first");
         };
-        let Some(character) = self.selected_character() else {
-            return Self::profession_error(2, "please select character first");
-        };
         let Some(_transition) = self.shared.account.try_begin_transition(&[self.session_id]) else {
             return Self::profession_error(409, "scene transition in progress");
+        };
+        let Some(character) = self.selected_character() else {
+            return Self::profession_error(2, "please select character first");
         };
         if self.shared.domain.battle.session_in_battle(self.session_id)
             || self
@@ -41,18 +41,13 @@ impl PlayerSessionDelegate {
             &self.shared.tables,
             account_id,
             character.character_id,
+            character.current_weapon_id,
             target,
         )
         .await;
         match result {
             Ok((profession_id, slots)) => {
-                if !self.confirm_profession_change(
-                    account_id,
-                    character.character_id,
-                    ProfessionId(character.profession_id),
-                    profession_id,
-                    &slots,
-                ) {
+                if !self.confirm_profession_change(account_id, &character, profession_id, &slots) {
                     return Self::profession_error(
                         409,
                         "character or session changed during profession update",
@@ -64,6 +59,9 @@ impl PlayerSessionDelegate {
                     profession_id: profession_id.0,
                     slots,
                 }
+            }
+            Err(ProfessionTxError::InvalidWeapon) => {
+                Self::profession_error(9, "invalid current weapon")
             }
             Err(ProfessionTxError::Rule(err)) => Self::profession_error(err.code(), err.message()),
             Err(ProfessionTxError::Hotbar(err)) => {
@@ -82,35 +80,20 @@ impl PlayerSessionDelegate {
     fn confirm_profession_change(
         &self,
         account_id: i64,
-        character_id: i64,
-        expected_profession: ProfessionId,
+        expected: &protocol::types::CharacterInfo,
         profession_id: ProfessionId,
         slots: &[SkillSlotInfo],
     ) -> bool {
-        let sessions = self.shared.account.account_sessions.lock().unwrap();
-        if sessions.get(&account_id) != Some(&self.session_id) {
+        if !self.confirm_loadout(account_id, expected, |character| {
+            character.profession_id = profession_id.0;
+            character.skill_slots = slots.to_vec();
+            character.skill_levels = self
+                .shared
+                .tables
+                .confirmed_skill_levels(profession_id, &character.skill_levels);
+        }) {
             return false;
         }
-        let mut guard = self.selected_character.lock().unwrap();
-        let Some(character) = guard.as_mut() else {
-            return false;
-        };
-        if character.character_id != character_id
-            || character.profession_id != expected_profession.0
-        {
-            return false;
-        }
-        character.profession_id = profession_id.0;
-        character.skill_slots = slots.to_vec();
-        character.skill_levels = self
-            .shared
-            .tables
-            .confirmed_skill_levels(profession_id, &character.skill_levels);
-        self.shared
-            .account
-            .set_selected_character_for_session(self.session_id, character.clone());
-        drop(guard);
-        drop(sessions);
         self.notify_town_appearance();
         true
     }
@@ -168,6 +151,7 @@ mod tests {
 
     fn select_character(player: &PlayerSessionDelegate) {
         *player.selected_character.lock().unwrap() = Some(protocol::types::CharacterInfo {
+            current_weapon_id: Some(0),
             character_id: 11,
             class_id: 1,
             profession_id: 1,
@@ -268,8 +252,7 @@ mod tests {
         }];
         assert!(!player.confirm_profession_change(
             100,
-            11,
-            ProfessionId(1),
+            &player.selected_character().unwrap(),
             ProfessionId(12),
             &slots
         ));
@@ -293,8 +276,7 @@ mod tests {
             .insert(100, 42);
         assert!(player.confirm_profession_change(
             100,
-            11,
-            ProfessionId(1),
+            &player.selected_character().unwrap(),
             ProfessionId(12),
             &slots
         ));
@@ -333,11 +315,21 @@ mod tests {
         player.shared.domain.town.bind_town_session(42, 7);
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         player.shared.session.set_gateway_tx(tx);
-        assert!(!player.confirm_profession_change(100, 99, ProfessionId(1), ProfessionId(12), &[]));
         assert!(!player.confirm_profession_change(
             100,
-            11,
-            ProfessionId(11),
+            &protocol::types::CharacterInfo {
+                character_id: 99,
+                ..initial.clone()
+            },
+            ProfessionId(12),
+            &[]
+        ));
+        assert!(!player.confirm_profession_change(
+            100,
+            &protocol::types::CharacterInfo {
+                profession_id: 11,
+                ..initial.clone()
+            },
             ProfessionId(12),
             &[]
         ));
@@ -350,7 +342,7 @@ mod tests {
         assert_ne!(rejected.code, 0);
         assert!(rx.try_recv().is_err());
 
-        assert!(player.confirm_profession_change(100, 11, ProfessionId(1), ProfessionId(12), &[]));
+        assert!(player.confirm_profession_change(100, &initial, ProfessionId(12), &[]));
         let confirmed = player.selected_character().unwrap();
         assert_eq!(confirmed.default_skins, initial.default_skins);
         assert_eq!(confirmed.fashions, initial.fashions);

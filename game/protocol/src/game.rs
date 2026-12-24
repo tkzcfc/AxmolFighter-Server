@@ -3388,111 +3388,6 @@ pub mod fashion_wear_resp {
         }
     }
 }
-/// 同步武装进度 + 外观。
-#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
-#[allow(clippy::derive_partial_eq_without_eq)]
-#[derive(Clone, PartialEq, ::prost::Message)]
-pub struct ArmamentSyncReq {
-    #[prost(message, repeated, tag = "1")]
-    pub armaments: ::prost::alloc::vec::Vec<super::types::ArmamentInfo>,
-    #[prost(int32, tag = "2")]
-    pub appearance_id: i32,
-}
-/// Nested message and enum types in `ArmamentSyncReq`.
-pub mod armament_sync_req {
-    #[cfg_attr(
-        feature = "serde-serialize",
-        derive(serde::Serialize, serde::Deserialize)
-    )]
-    #[derive(
-        Clone,
-        Copy,
-        Debug,
-        PartialEq,
-        Eq,
-        Hash,
-        PartialOrd,
-        Ord,
-        ::prost::Enumeration
-    )]
-    #[repr(i32)]
-    pub enum MsgId {
-        None = 0,
-        Id = 1502,
-    }
-    impl MsgId {
-        /// String value of the enum field names used in the ProtoBuf definition.
-        ///
-        /// The values are not transformed in any way and thus are considered stable
-        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
-        pub fn as_str_name(&self) -> &'static str {
-            match self {
-                MsgId::None => "None",
-                MsgId::Id => "Id",
-            }
-        }
-        /// Creates an enum from field names used in the ProtoBuf definition.
-        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
-            match value {
-                "None" => Some(Self::None),
-                "Id" => Some(Self::Id),
-                _ => None,
-            }
-        }
-    }
-}
-#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
-#[allow(clippy::derive_partial_eq_without_eq)]
-#[derive(Clone, PartialEq, ::prost::Message)]
-pub struct ArmamentSyncResp {
-    #[prost(int32, tag = "1")]
-    pub code: i32,
-    #[prost(string, tag = "2")]
-    pub message: ::prost::alloc::string::String,
-}
-/// Nested message and enum types in `ArmamentSyncResp`.
-pub mod armament_sync_resp {
-    #[cfg_attr(
-        feature = "serde-serialize",
-        derive(serde::Serialize, serde::Deserialize)
-    )]
-    #[derive(
-        Clone,
-        Copy,
-        Debug,
-        PartialEq,
-        Eq,
-        Hash,
-        PartialOrd,
-        Ord,
-        ::prost::Enumeration
-    )]
-    #[repr(i32)]
-    pub enum MsgId {
-        None = 0,
-        Id = 1503,
-    }
-    impl MsgId {
-        /// String value of the enum field names used in the ProtoBuf definition.
-        ///
-        /// The values are not transformed in any way and thus are considered stable
-        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
-        pub fn as_str_name(&self) -> &'static str {
-            match self {
-                MsgId::None => "None",
-                MsgId::Id => "Id",
-            }
-        }
-        /// Creates an enum from field names used in the ProtoBuf definition.
-        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
-            match value {
-                "None" => Some(Self::None),
-                "Id" => Some(Self::Id),
-                _ => None,
-            }
-        }
-    }
-}
 /// 同步技能槽绑定。
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
 #[allow(clippy::derive_partial_eq_without_eq)]
@@ -4046,19 +3941,21 @@ pub mod story_complete_resp {
         }
     }
 }
-/// Persist the confirmed artifact slots of the selected character.
-/// Slots carry their explicit 1-based position; an empty slot entry is all zeros
-/// and clears that position, a missing position is left empty.
+/// 请求身份必须匹配当前选角及预期职业。
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
 #[allow(clippy::derive_partial_eq_without_eq)]
 #[derive(Clone, PartialEq, ::prost::Message)]
-pub struct ArtifactSlotSyncReq {
-    /// At most two entries, one per position, each position may appear once.
-    #[prost(message, repeated, tag = "1")]
-    pub slots: ::prost::alloc::vec::Vec<super::types::ArtifactSlotInfo>,
+pub struct WeaponSelectReq {
+    #[prost(int64, tag = "1")]
+    pub character_id: i64,
+    #[prost(int32, tag = "2")]
+    pub profession_id: i32,
+    /// 显式 0 选择默认武器，缺失无效。
+    #[prost(int32, optional, tag = "3")]
+    pub current_weapon_id: ::core::option::Option<i32>,
 }
-/// Nested message and enum types in `ArtifactSlotSyncReq`.
-pub mod artifact_slot_sync_req {
+/// Nested message and enum types in `WeaponSelectReq`.
+pub mod weapon_select_req {
     #[cfg_attr(
         feature = "serde-serialize",
         derive(serde::Serialize, serde::Deserialize)
@@ -4077,7 +3974,7 @@ pub mod artifact_slot_sync_req {
     #[repr(i32)]
     pub enum MsgId {
         None = 0,
-        Id = 1514,
+        Id = 1516,
     }
     impl MsgId {
         /// String value of the enum field names used in the ProtoBuf definition.
@@ -4100,31 +3997,25 @@ pub mod artifact_slot_sync_req {
         }
     }
 }
-/// Artifact slot save acknowledgement. The client only treats code 0 as
-/// confirmed state and must not write any local store on failure.
+/// 仅成功且身份匹配时更新角色选择，失败不覆盖。
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
 #[allow(clippy::derive_partial_eq_without_eq)]
 #[derive(Clone, PartialEq, ::prost::Message)]
-pub struct ArtifactSlotSyncResp {
-    /// 0=success (idempotent re-save of the same set), 2=no selected/unowned
-    /// character, 3=invalid slot shape, 4=duplicate occupation between two
-    /// occupied slots, 5=armament not owned by this character,
-    /// 401=not logged in, 405=in battle, 409=scene transition, -1=internal error.
+pub struct WeaponSelectResp {
     #[prost(int32, tag = "1")]
     pub code: i32,
-    /// English human-readable result text.
     #[prost(string, tag = "2")]
     pub message: ::prost::alloc::string::String,
-    /// Server-confirmed occupied slots, sorted by slot; empty when all slots
-    /// were cleared. Absent positions are empty and are never padded.
-    #[prost(message, repeated, tag = "3")]
-    pub confirmed_slots: ::prost::alloc::vec::Vec<super::types::ArtifactSlotInfo>,
-    /// Server-confirmed character id; 0 when no character was selected.
-    #[prost(int64, tag = "4")]
+    #[prost(int64, tag = "3")]
     pub character_id: i64,
+    #[prost(int32, tag = "4")]
+    pub profession_id: i32,
+    /// code=0 时必须明确返回确认值，包括默认选择 0。
+    #[prost(int32, optional, tag = "5")]
+    pub current_weapon_id: ::core::option::Option<i32>,
 }
-/// Nested message and enum types in `ArtifactSlotSyncResp`.
-pub mod artifact_slot_sync_resp {
+/// Nested message and enum types in `WeaponSelectResp`.
+pub mod weapon_select_resp {
     #[cfg_attr(
         feature = "serde-serialize",
         derive(serde::Serialize, serde::Deserialize)
@@ -4143,7 +4034,7 @@ pub mod artifact_slot_sync_resp {
     #[repr(i32)]
     pub enum MsgId {
         None = 0,
-        Id = 1515,
+        Id = 1517,
     }
     impl MsgId {
         /// String value of the enum field names used in the ProtoBuf definition.

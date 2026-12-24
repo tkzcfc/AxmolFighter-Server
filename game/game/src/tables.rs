@@ -1,7 +1,12 @@
 //! 游戏服读取的配置表（`AxmolFighter-Config/table/*.lua` 源表）。
 //!
-//! 加载装配栏位、职业、默认装配及技能树/叶子的养成规则，启动时一次性校验。
-//! 战斗装配与施放规则仍由 battle 服负责；这里不读取技能伤害或消耗公式。
+//! 加载职业、武器、普通装配及技能树/叶子的养成规则，启动时一次性校验。
+//! battle 服独立复核装配并负责施放；这里不读取技能伤害或消耗公式。
+
+mod selection;
+use selection::SelectionRules;
+#[cfg(test)]
+pub(crate) use selection::tests::selection_tables;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
@@ -80,6 +85,7 @@ pub struct DefaultLoadoutRow {
 
 #[derive(Debug)]
 pub struct GameTables {
+    selection: SelectionRules,
     hotbar_slots: Vec<HotbarSlotId>,
     professions: HashMap<ProfessionId, ProfessionRow>,
     base_professions: HashMap<CharacterClassId, ProfessionId>,
@@ -131,7 +137,8 @@ impl GameTables {
             })
             .collect::<anyhow::Result<Vec<_>>>()
             .context("skill_tree")?;
-        let skill_leaves = eval_rows(&lua, dir, "skill_leaf")?
+        let leaf_rows = eval_rows(&lua, dir, "skill_leaf")?;
+        let skill_leaves = leaf_rows
             .iter()
             .map(|row| {
                 Ok(SkillUpgradeRow {
@@ -144,7 +151,7 @@ impl GameTables {
             .collect::<anyhow::Result<Vec<_>>>()
             .context("skill_leaf")?;
 
-        let tables = Self::from_rows(
+        let mut tables = Self::from_rows(
             hotbar_slots,
             professions,
             loadouts,
@@ -153,11 +160,22 @@ impl GameTables {
         )
         .with_context(|| format!("invalid config tables in {}", dir.display()))?;
         tables.validate_appearance_resources(&load_appearance_resources(&lua, dir)?)?;
+        tables.selection = SelectionRules::load(&lua, dir, &leaf_rows, &tables)
+            .with_context(|| format!("invalid selection tables in {}", dir.display()))?;
+        for (profession, entries) in &tables.default_loadouts {
+            for entry in entries {
+                tables
+                    .validate_hotbar_leaf(entry.leaf_id)
+                    .with_context(|| {
+                        format!("default_loadout {} slot {}", profession.0, entry.slot)
+                    })?;
+            }
+        }
         Ok(tables)
     }
 
     /// 由已解析的表行构建并校验。
-    pub fn from_rows(
+    fn from_rows(
         hotbar_slots: Vec<HotbarSlotId>,
         professions: Vec<ProfessionRow>,
         loadouts: Vec<DefaultLoadoutRow>,
@@ -324,6 +342,7 @@ impl GameTables {
         }
 
         Ok(Self {
+            selection: SelectionRules::default(),
             hotbar_slots,
             professions: by_id,
             base_professions,
@@ -486,7 +505,7 @@ impl GameTables {
             .collect()
     }
 
-    /// 校验客户端上报的装配栏绑定；必须覆盖全部栏位（空栏位写 leaf_id=0）。
+    /// 校验栏位结构和重复叶；保存与进房通过 validate_slots 一并检查非空叶资格。
     pub fn validate_hotbar(&self, entries: &[SkillSlotInfo]) -> Result<(), HotbarError> {
         validate_hotbar_entries(&self.hotbar_slots, entries)?;
         if entries.len() != self.hotbar_slots.len() {
@@ -678,24 +697,12 @@ pub(crate) mod tests {
 
     pub(crate) fn repository_profession_tables() -> GameTables {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../AxmolFighter-Config/table");
-        let lua = Lua::new();
-        let tables = GameTables::from_rows(
-            vec![HotbarSlotId(1)],
-            load_professions(&lua, &dir).unwrap(),
-            vec![],
-            vec![],
-            vec![],
-        )
-        .unwrap();
-        tables
-            .validate_appearance_resources(&load_appearance_resources(&lua, &dir).unwrap())
-            .unwrap();
-        tables
+        GameTables::load(&dir).unwrap()
     }
 
     /// 测试用的小表：3 个栏位；基础职业 1/2/4，职业 11 缺少默认装配。
     pub(crate) fn sample_tables() -> GameTables {
-        GameTables::from_rows(
+        let mut tables = GameTables::from_rows(
             vec![HotbarSlotId(1), HotbarSlotId(2), HotbarSlotId(3)],
             vec![
                 ProfessionRow {
@@ -799,7 +806,9 @@ pub(crate) mod tests {
                 },
             ],
         )
-        .unwrap()
+        .unwrap();
+        tables.selection = SelectionRules::sample();
+        tables
     }
 
     fn slot(slot: i32, leaf_id: i32) -> SkillSlotInfo {

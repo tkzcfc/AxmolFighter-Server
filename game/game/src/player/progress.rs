@@ -1,6 +1,5 @@
 use protocol::game::{
-    ArmamentSyncReq, ArmamentSyncResp, FashionWearReq, FashionWearResp, PetSyncReq, PetSyncResp,
-    SkillSlotsSyncReq, SkillSlotsSyncResp,
+    FashionWearReq, FashionWearResp, PetSyncReq, PetSyncResp, SkillSlotsSyncReq, SkillSlotsSyncResp,
 };
 use protocol::types::FashionInfo;
 use tracing::warn;
@@ -82,120 +81,14 @@ impl PlayerSessionDelegate {
         }
     }
 
-    pub(crate) async fn handle_armament_sync(&self, req: ArmamentSyncReq) -> ArmamentSyncResp {
-        let character_id = match self.require_selected_character_id() {
-            Ok(id) => id,
-            Err((code, message)) => {
-                return ArmamentSyncResp { code, message };
-            }
-        };
-        if let Err((code, message)) =
-            validation::validate_armament_sync(&req.armaments, req.appearance_id)
-        {
-            return ArmamentSyncResp { code, message };
-        }
-        let account_id = self.account_id().unwrap();
-
-        let mut tx = match self.shared.pool.begin().await {
-            Ok(tx) => tx,
-            Err(e) => {
-                warn!("armament sync begin failed: {}", e);
-                return ArmamentSyncResp {
-                    code: -1,
-                    message: "internal server error".to_string(),
-                };
-            }
-        };
-
-        // 角色行是存档锁点，与槽位保存同一所有权行锁与顺序；槽位引用必须在 DELETE 前读权威表。
-        let owned = match progress::lock_armament_owner(&mut tx, character_id, account_id).await {
-            Ok(owned) => owned,
-            Err(e) => {
-                warn!("armament sync lock failed: {}", e);
-                return ArmamentSyncResp {
-                    code: -1,
-                    message: "internal server error".to_string(),
-                };
-            }
-        };
-        if owned.is_none() {
-            return ArmamentSyncResp {
-                code: 2,
-                message: "character not found or not owned by this account".to_string(),
-            };
-        }
-
-        let referenced = match progress::armament_references(&mut tx, character_id).await {
-            Ok(ids) => ids,
-            Err(e) => {
-                warn!("armament sync slot refs failed: {}", e);
-                return ArmamentSyncResp {
-                    code: -1,
-                    message: "internal server error".to_string(),
-                };
-            }
-        };
-        if let Err((code, message)) =
-            validation::validate_armament_refs_preserved(&req.armaments, &referenced)
-        {
-            return ArmamentSyncResp { code, message };
-        }
-
-        if progress::replace_armaments(&mut tx, character_id, &req.armaments, req.appearance_id)
-            .await
-            .is_err()
-        {
-            return ArmamentSyncResp {
-                code: -1,
-                message: "internal server error".to_string(),
-            };
-        }
-
-        if let Err(e) = tx.commit().await {
-            warn!("armament sync commit failed: {}", e);
-            return ArmamentSyncResp {
-                code: -1,
-                message: "internal server error".to_string(),
-            };
-        }
-
-        if self
-            .account_id()
-            .filter(|&id| self.shared.account.session_for_player(id) == Some(self.session_id))
-            .is_some()
-        {
-            let mut guard = self.selected_character.lock().unwrap();
-            if let Some(c) = guard.as_mut() {
-                c.armaments = req.armaments.clone();
-                c.armament_appearance_id = req.appearance_id;
-            }
-            if let Some(c) = guard.clone() {
-                self.shared
-                    .account
-                    .set_selected_character_for_session(self.session_id, c);
-            }
-        }
-
-        self.notify_town_appearance();
-
-        ArmamentSyncResp {
-            code: 0,
-            message: String::new(),
-        }
-    }
-
     pub(crate) async fn handle_skill_slots_sync(
         &self,
         req: SkillSlotsSyncReq,
     ) -> SkillSlotsSyncResp {
-        let character_id = match self.require_selected_character_id() {
-            Ok(id) => id,
-            Err((code, message)) => {
-                return SkillSlotsSyncResp { code, message };
-            }
-        };
-
-        let Some(account_id) = self.account_id() else {
+        let Some(account_id) = self
+            .account_id()
+            .filter(|&id| self.live_on_this_session(id))
+        else {
             return SkillSlotsSyncResp {
                 code: 401,
                 message: "please log in first".to_string(),
@@ -207,6 +100,13 @@ impl PlayerSessionDelegate {
                 message: "scene transition in progress".to_string(),
             };
         };
+        let Some(character) = self.selected_character() else {
+            return SkillSlotsSyncResp {
+                code: 2,
+                message: "please select character first".into(),
+            };
+        };
+        let character_id = character.character_id;
         if self.shared.domain.battle.session_in_battle(self.session_id)
             || self
                 .shared
@@ -221,8 +121,7 @@ impl PlayerSessionDelegate {
             };
         }
 
-        // 条目是否学会、是否主动由 battle 服建房时校验；这里校验栏位覆盖、重复与空栏位。
-        if let Err(err) = self.shared.tables.validate_hotbar(&req.slots) {
+        if let Err(err) = skills::validate_slots(&self.shared.tables, &req.slots) {
             return SkillSlotsSyncResp {
                 code: err.code(),
                 message: err.message().to_string(),
@@ -257,6 +156,8 @@ impl PlayerSessionDelegate {
             }
         };
         if current.profession_id != req.profession_id
+            || current.profession_id != character.profession_id
+            || current.class_id != character.class_id
             || self
                 .shared
                 .tables
@@ -295,16 +196,13 @@ impl PlayerSessionDelegate {
             };
         }
 
-        if self.shared.account.session_for_player(account_id) == Some(self.session_id) {
-            let mut guard = self.selected_character.lock().unwrap();
-            if let Some(c) = guard.as_mut() {
-                c.skill_slots = req.slots.clone();
-            }
-            if let Some(c) = guard.clone() {
-                self.shared
-                    .account
-                    .set_selected_character_for_session(self.session_id, c);
-            }
+        if !self.confirm_loadout(account_id, &character, |c| {
+            c.skill_slots.clone_from(&req.slots)
+        }) {
+            return SkillSlotsSyncResp {
+                code: 409,
+                message: "character or session changed; reload character".into(),
+            };
         }
 
         SkillSlotsSyncResp {
@@ -366,19 +264,19 @@ impl PlayerSessionDelegate {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::sync::Arc;
 
     use backend_framework::connection_identity::ConnectionIdentity;
     use backend_framework::service_id::SERVICE_ID_GAME;
     use backend_framework::session::BackendSession;
-    use protocol::types::{ArmamentInfo, CharacterInfo, FashionInfo, PetInfo, SkillSlotInfo};
+    use protocol::types::{CharacterInfo, FashionInfo, PetInfo, SkillSlotInfo};
     use sqlx::postgres::PgPoolOptions;
 
     use super::*;
     use crate::game_shared::GameShared;
 
-    async fn delegate() -> PlayerSessionDelegate {
+    pub(in crate::player) async fn delegate() -> PlayerSessionDelegate {
         let pool = PgPoolOptions::new()
             .connect_lazy("postgres://test:test@127.0.0.1/test")
             .unwrap();
@@ -401,6 +299,7 @@ mod tests {
             .unwrap()
             .insert(100, 42);
         *player.selected_character.lock().unwrap() = Some(CharacterInfo {
+            current_weapon_id: Some(0),
             character_id: 11,
             class_id: 1,
             profession_id: 12,
@@ -412,13 +311,6 @@ mod tests {
     fn fashion_req() -> FashionWearReq {
         FashionWearReq {
             fashions: Vec::new(),
-        }
-    }
-
-    fn armament_req() -> ArmamentSyncReq {
-        ArmamentSyncReq {
-            armaments: Vec::new(),
-            appearance_id: 0,
         }
     }
 
@@ -465,7 +357,6 @@ mod tests {
             .insert(100, 99);
 
         assert_eq!(player.handle_fashion_wear(fashion_req()).await.code, 401);
-        assert_eq!(player.handle_armament_sync(armament_req()).await.code, 401);
         assert_eq!(player.handle_pet_sync(pet_req()).await.code, 401);
         assert_eq!(
             player
@@ -484,7 +375,6 @@ mod tests {
         *player.account_id.lock().unwrap() = Some(100);
         *player.selected_character.lock().unwrap() = None;
         assert_eq!(player.handle_fashion_wear(fashion_req()).await.code, 2);
-        assert_eq!(player.handle_armament_sync(armament_req()).await.code, 2);
         assert_eq!(player.handle_pet_sync(pet_req()).await.code, 2);
         assert_eq!(
             player
@@ -495,6 +385,7 @@ mod tests {
         );
 
         *player.selected_character.lock().unwrap() = Some(CharacterInfo {
+            current_weapon_id: Some(0),
             character_id: 11,
             class_id: 1,
             profession_id: 12,
@@ -509,11 +400,6 @@ mod tests {
         let fashion = player.handle_fashion_wear(fashion_req()).await;
         assert_eq!(
             (fashion.code, fashion.message.as_str()),
-            (-1, "internal server error")
-        );
-        let armament = player.handle_armament_sync(armament_req()).await;
-        assert_eq!(
-            (armament.code, armament.message.as_str()),
             (-1, "internal server error")
         );
         let pet = player.handle_pet_sync(pet_req()).await;
@@ -604,14 +490,6 @@ mod tests {
             worn: true,
             ..Default::default()
         };
-        let original_armament = ArmamentInfo {
-            config_id: 7,
-            level: 1,
-            star: 0,
-            grade: 0,
-            skin_id: 0,
-            skill_id: 0,
-        };
         let original_pet = PetInfo {
             config_id: 3,
             level: 1,
@@ -621,8 +499,6 @@ mod tests {
             let mut guard = player.selected_character.lock().unwrap();
             let character = guard.as_mut().unwrap();
             character.fashions = vec![original_fashion.clone()];
-            character.armaments = vec![original_armament.clone()];
-            character.armament_appearance_id = 7;
             character.pets = vec![original_pet.clone()];
             character.active_pet_id = 3;
         }
@@ -648,23 +524,6 @@ mod tests {
             (fashion.code, fashion.message.as_str()),
             (3, "fashion config_id must be positive")
         );
-        let armament = player
-            .handle_armament_sync(ArmamentSyncReq {
-                armaments: vec![ArmamentInfo {
-                    config_id: 8,
-                    level: 0,
-                    star: 0,
-                    grade: 0,
-                    skin_id: 0,
-                    skill_id: 0,
-                }],
-                appearance_id: 0,
-            })
-            .await;
-        assert_eq!(
-            (armament.code, armament.message.as_str()),
-            (3, "armament level is below 1")
-        );
         let pet = player
             .handle_pet_sync(PetSyncReq {
                 pets: vec![PetInfo {
@@ -682,14 +541,10 @@ mod tests {
 
         let cached = player.selected_character().unwrap();
         assert_eq!(cached.fashions, vec![original_fashion.clone()]);
-        assert_eq!(cached.armaments, vec![original_armament.clone()]);
-        assert_eq!(cached.armament_appearance_id, 7);
         assert_eq!(cached.pets, vec![original_pet.clone()]);
         assert_eq!(cached.active_pet_id, 3);
         let shared = player.shared.account.character_for_session(42).unwrap();
         assert_eq!(shared.fashions, vec![original_fashion]);
-        assert_eq!(shared.armaments, vec![original_armament]);
-        assert_eq!(shared.armament_appearance_id, 7);
         assert_eq!(shared.pets, vec![original_pet]);
         assert_eq!(shared.active_pet_id, 3);
         assert_eq!(
@@ -701,10 +556,9 @@ mod tests {
         assert_eq!(
             (
                 player.handle_fashion_wear(fashion_req()).await.code,
-                player.handle_armament_sync(armament_req()).await.code,
                 player.handle_pet_sync(pet_req()).await.code
             ),
-            (-1, -1, -1)
+            (-1, -1)
         );
         assert_eq!(
             gateway_rx.try_recv(),
