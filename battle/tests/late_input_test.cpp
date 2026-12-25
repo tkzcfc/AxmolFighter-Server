@@ -112,8 +112,8 @@ void commandAndRollback(const WorldSetup& config)
     bytes.resetPosition();
     Replay restored;
     std::string error;
-    expect(kReplayVersion == 27, "replay format includes independent weapon input");
-    expect(restored.deserialize(bytes, replay.configSchemaHash, error), "replay v27 roundtrip");
+    expect(kReplayVersion == 28, "replay v28 uses the world hash after the atomic migration of legacy identities");
+    expect(restored.deserialize(bytes, replay.configSchemaHash, error), "replay v28 roundtrip");
     World replayed = worldFor(config);
     for (const auto& frame : restored.frames)
         replayed.tick(frame);
@@ -130,12 +130,12 @@ void commandAndRollback(const WorldSetup& config)
     expect(restoredRemoval.deserialize(removalBytes, removalReplay.configSchemaHash, error) &&
                restoredRemoval.frames.front().systemCommands.size() == 1 &&
                std::holds_alternative<RemoveParticipantCommand>(restoredRemoval.frames.front().systemCommands.front()),
-           "v27 replay preserves the authority-confirmed participant-removal command");
+           "replay v28 preserves the authority-confirmed participant-removal command");
     removalBytes.resetPosition(4);
-    removalBytes.writeUint32(26);
+    removalBytes.writeUint32(27);
     removalBytes.resetPosition();
     expect(!restoredRemoval.deserialize(removalBytes, removalReplay.configSchemaHash, error),
-           "replay v26 is rejected after the weapon input change");
+           "replay v27 is rejected after the atomic migration of legacy identities");
 }
 
 // 扩展栏位必须完整经过网络、权威和回放边界，紧邻的未定义位仍被拒绝。
@@ -169,7 +169,7 @@ void expandedHotbarDomain(const WorldSetup& config)
     std::string error;
     const bool restoredSuccessfully = restored.deserialize(bytes, replay.configSchemaHash, error);
     expect(restoredSuccessfully && restored.frames.size() == replay.frames.size(),
-           "replay v27 restores hotbar and weapon frames");
+           "replay v28 restores hotbar and weapon frames");
     if (restoredSuccessfully && restored.frames.size() == replay.frames.size())
         for (size_t i = 0; i < replay.frames.size(); ++i)
             expect(encodeFrameInput(restored.frames[i]) == encodeFrameInput(replay.frames[i]),
