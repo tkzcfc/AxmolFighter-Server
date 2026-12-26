@@ -15,6 +15,11 @@ class BattleRoomManager
 {
 public:
     explicit BattleRoomManager(std::uint32_t maxRooms = 100, std::uint32_t maxSessions = 200);
+    // 独占的房间在结束回调中引用本管理器，管理器地址必须固定。
+    BattleRoomManager(const BattleRoomManager&) = delete;
+    BattleRoomManager& operator=(const BattleRoomManager&) = delete;
+    BattleRoomManager(BattleRoomManager&&) = delete;
+    BattleRoomManager& operator=(BattleRoomManager&&) = delete;
 
     // 创建房间并登记会话路由。battle_id 为 0 / 已存在、房间数或会话数超容量、会话已在其他战斗中、
     // 或参数未通过 BattleRoom::create 校验时不创建，返回对应原因。
@@ -43,10 +48,14 @@ public:
     bool canAcceptSession() const;
 
 private:
+    void releaseRoomRoutes(std::uint32_t battleId);
+    void releaseSessionRoute(std::uint32_t battleId, std::uint32_t sessionId);
+
     std::uint32_t m_maxRooms;
     std::uint32_t m_maxSessions;
-    std::unordered_map<std::uint32_t, std::unique_ptr<BattleRoom>> m_rooms;
+    // 仅活跃路由占用会话容量；结束宽限期内房间仍占用 battle_id 和房间容量。
     std::unordered_map<std::uint32_t, std::uint32_t> m_sessionToRoom;
+    std::unordered_map<std::uint32_t, std::unique_ptr<BattleRoom>> m_rooms;
 };
 
 }  // namespace battle

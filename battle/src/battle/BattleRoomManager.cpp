@@ -54,7 +54,9 @@ CreateRoomResult BattleRoomManager::createRoom(IBattleSender& sender, const Batt
         }
     }
 
-    auto room = BattleRoom::create(sender, config);
+    auto room = BattleRoom::create(sender, config, [this](std::uint32_t battleId) {
+        releaseRoomRoutes(battleId);
+    });
     if (!room)
         return CreateRoomResult::Rejected;
 
@@ -66,6 +68,19 @@ CreateRoomResult BattleRoomManager::createRoom(IBattleSender& sender, const Batt
     return CreateRoomResult::Ok;
 }
 
+void BattleRoomManager::releaseRoomRoutes(std::uint32_t battleId)
+{
+    // 以当前路由归属为准，初始名单中的会话可能已离场并加入其他房间。
+    std::erase_if(m_sessionToRoom, [battleId](const auto& route) { return route.second == battleId; });
+}
+
+void BattleRoomManager::releaseSessionRoute(std::uint32_t battleId, std::uint32_t sessionId)
+{
+    const auto route = m_sessionToRoom.find(sessionId);
+    if (route != m_sessionToRoom.end() && route->second == battleId)
+        m_sessionToRoom.erase(route);
+}
+
 CancelRoomResult BattleRoomManager::cancelRoom(std::uint32_t battleId)
 {
     const auto room = m_rooms.find(battleId);
@@ -74,13 +89,7 @@ CancelRoomResult BattleRoomManager::cancelRoom(std::uint32_t battleId)
     if (!room->second->waitingReady())
         return CancelRoomResult::NotWaitingReady;
 
-    for (auto it = m_sessionToRoom.begin(); it != m_sessionToRoom.end();)
-    {
-        if (it->second == battleId)
-            it = m_sessionToRoom.erase(it);
-        else
-            ++it;
-    }
+    releaseRoomRoutes(battleId);
     m_rooms.erase(room);
     spdlog::info("BattleRoomManager: room {} cancelled", battleId);
     return CancelRoomResult::Ok;
@@ -110,30 +119,19 @@ PartyMemberRemovalCode BattleRoomManager::removePartyMember(std::uint32_t battle
 
     const auto result = room->removePartyMember(partyDungeonId, playerId, originalSessionId);
     if (result == PartyMemberRemovalCode::Accepted)
-    {
-        const auto route = m_sessionToRoom.find(originalSessionId);
-        if (route != m_sessionToRoom.end() && route->second == battleId)
-            m_sessionToRoom.erase(route);
-    }
+        releaseSessionRoute(battleId, originalSessionId);
     return result;
 }
 
 void BattleRoomManager::setSessionOnline(std::uint32_t sessionId, bool online)
 {
-    const auto route = m_sessionToRoom.find(sessionId);
-    if (route == m_sessionToRoom.end())
-        return;
-    auto* room = findRoom(route->second);
+    auto* room = findRoomBySession(sessionId);
     if (!room)
         return;
 
     room->setSessionOnline(sessionId, online);
     if (!online && room->partyMemberDeparted(sessionId))
-    {
-        const auto current = m_sessionToRoom.find(sessionId);
-        if (current != m_sessionToRoom.end() && current->second == room->battleId())
-            m_sessionToRoom.erase(current);
-    }
+        releaseSessionRoute(room->battleId(), sessionId);
 }
 
 RejoinResult BattleRoomManager::rejoin(std::uint32_t battleId, std::int64_t playerId, std::uint32_t newSessionId)
@@ -149,7 +147,7 @@ RejoinResult BattleRoomManager::rejoin(std::uint32_t battleId, std::int64_t play
 
     // 旧会话的路由移除：之后它迟到的离线通知不再影响该槽位。
     if (oldSessionId != newSessionId)
-        m_sessionToRoom.erase(oldSessionId);
+        releaseSessionRoute(battleId, oldSessionId);
     m_sessionToRoom[newSessionId] = battleId;
     return result;
 }
@@ -169,13 +167,6 @@ void BattleRoomManager::collectGarbage()
 
     for (const auto battleId : toErase)
     {
-        for (auto it = m_sessionToRoom.begin(); it != m_sessionToRoom.end();)
-        {
-            if (it->second == battleId)
-                it = m_sessionToRoom.erase(it);
-            else
-                ++it;
-        }
         m_rooms.erase(battleId);
         spdlog::info("BattleRoomManager: room {} destroyed", battleId);
     }

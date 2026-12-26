@@ -6,6 +6,7 @@
 #include "mugen/sim/net/LockstepAuthority.h"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -30,9 +31,13 @@ enum class PartyMemberRemovalCode : std::int32_t
 class BattleRoom
 {
 public:
+    // 进入 Ended 后、对外通知前同步调用；持有者只释放路由，不在回调中销毁房间。
+    using EndCallback = std::function<void(std::uint32_t battleId)>;
+
     // 以解析后的创建参数构造权威世界。这是建房的校验边界：玩家为空、槽位越界或重复、会话 / 玩家重复、
     // 阵营非法、职业 / 等级 / 装配非法、房间配置缺失或世界引导失败时记录错误并返回 nullptr。
-    static std::unique_ptr<BattleRoom> create(IBattleSender& sender, const BattleRoomConfig& config);
+    static std::unique_ptr<BattleRoom> create(IBattleSender& sender, const BattleRoomConfig& config,
+                                              EndCallback onEnded = {});
 
     ~BattleRoom();
 
@@ -120,6 +125,7 @@ private:
 private:
     IBattleSender& m_sender;
     BattleRoomConfig m_config;
+    EndCallback m_onEnded;
     // 随开始广播下发的世界配置（含 seed/room/mapKey/玩家）。
     mugen::sim::WorldSetup m_setup;
     std::unique_ptr<mugen::sim::net::LockstepAuthority> m_authority;

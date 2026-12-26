@@ -180,17 +180,26 @@ void tickDuelCallbacks(battle::BattleRoomManager& manager, int count)
 void testNoReadyAbort()
 {
     FakeSender sender;
-    battle::BattleRoomManager manager;
-    manager.createRoom(sender, makeDuelConfig(3));
+    battle::BattleRoomManager manager(2, 2);
+    expect(manager.createRoom(sender, makeDuelConfig(3)) == battle::CreateRoomResult::Ok, "no-ready duel created");
     auto* room = manager.findRoom(3);
+    expect(room != nullptr, "no-ready duel registered");
+    if (!room)
+        return;
     manager.setSessionOnline(1002, false);
 
     tickDuelCallbacks(manager, 599);
     expect(room->waitingReady() && sender.results.empty(), "no-ready duel waits through callback 599 despite offline");
+    expect(manager.activeSessionCount() == 2 && !manager.canAcceptSession(),
+           "waiting duel reserves both sessions even with one offline");
     manager.tickAll(kDuelCallbackDt);
 
     expect(sender.starts.empty(), "no start without any ready");
-    expect(room->finished() && sender.results.size() == 1, "no-ready duel aborts on waiting callback 600");
+    expect(manager.findRoom(3) == room && room->finished() && sender.results.size() == 1,
+           "no-ready duel aborts on waiting callback 600");
+    expect(!manager.findRoomBySession(1001) && !manager.findRoomBySession(1002) &&
+               manager.activeSessionCount() == 0 && manager.canAcceptSession(),
+           "ready timeout releases both sessions and capacity on the aborting tick");
     if (!sender.results.empty())
         expect(sender.results[0].reason() == static_cast<int32_t>(battle::BattleEndReason::Abort),
                "reason=Abort");
@@ -302,24 +311,79 @@ void testWaitingOfflineThenLastCallbackRejoin()
 void testManagerRouting()
 {
     FakeSender sender;
-    battle::BattleRoomManager manager(10, 20);
+    battle::BattleRoomManager manager(1, 4);
 
     expect(manager.createRoom(sender, makeDuelConfig(5)) == battle::CreateRoomResult::Ok, "manager created room");
     auto* room = manager.findRoom(5);
     expect(room != nullptr, "find by battle id");
+    if (!room)
+        return;
     expect(manager.findRoomBySession(1001) == room, "find challenger by session");
     expect(manager.findRoomBySession(1002) == room, "find target by session");
 
-    // 结束并超过宽限后回收。
+    // 会话先释放，物理房间直到宽限期结束才腾出。
     room->handleLeave(1001, makeLeave(5));
-    manager.tickAll(0.0f);
+    expect(manager.activeSessionCount() == 0 && !manager.canAcceptSession(),
+           "ended waiting duel still occupies the only room slot");
     manager.collectGarbage();
     expect(manager.findRoom(5) == room, "room retained within destroy grace");
 
     manager.tickAll(battle::kEndDestroySeconds + 0.1f);
     manager.collectGarbage();
-    expect(manager.findRoom(5) == nullptr, "room destroyed after grace");
+    expect(manager.findRoom(5) == nullptr && manager.canAcceptSession(), "room slot available after grace");
     expect(manager.findRoomBySession(1001) == nullptr, "session routing cleared after destroy");
+}
+
+void testDuelToPartySessionHandoff()
+{
+    FakeSender sender;
+    // 留足第三间房的配额，避免容量检查掩盖活跃会话冲突。
+    battle::BattleRoomManager manager(3, 4);
+    expect(manager.createRoom(sender, makeDuelConfig(5)) == battle::CreateRoomResult::Ok, "handoff duel created");
+    auto* room = manager.findRoom(5);
+    expect(room != nullptr, "handoff duel registered");
+    if (!room)
+        return;
+    room->markReady(1001);
+    room->markReady(1002);
+    manager.tickAll(kDuelCallbackDt);
+    expect(!room->waitingReady() && !room->finished(), "duel running before session handoff");
+    room->handleLeave(1001, makeLeave(5));
+
+    // 投降和副本建房可能在同一次调度间隔内到达，不能依赖下一次 tick 或回收。
+    expect(manager.createRoom(sender, makePartyDungeonConfig(6)) == battle::CreateRoomResult::Ok,
+           "both duel sessions can enter a party dungeon immediately after surrender");
+    auto* party = manager.findRoom(6);
+    expect(party != nullptr && manager.roomCount() == 2 && manager.findRoom(5) == room,
+           "party dungeon coexists with the retained duel");
+    if (!party)
+        return;
+    expect(manager.findRoomBySession(1001) == party && manager.findRoomBySession(1002) == party &&
+               manager.activeSessionCount() == 2,
+           "both sessions route exclusively to the party dungeon");
+    expect(manager.createRoom(sender, makeDuelConfig(7)) == battle::CreateRoomResult::SessionInUse &&
+               !manager.findRoom(7),
+           "active party sessions still block another duel");
+
+    expect(party->markReady(1001) && party->markReady(1002), "both reused sessions ready in the party dungeon");
+    manager.tickAll(kDuelCallbackDt);
+    manager.collectGarbage();
+    expect(manager.findRoom(5) == room, "duel retained while the party dungeon starts");
+
+    manager.tickAll(battle::kEndDestroySeconds);
+    manager.collectGarbage();
+    expect(!manager.findRoom(5) && manager.roomCount() == 1, "only the ended duel is collected after grace");
+    expect(manager.findRoom(6) == party && manager.findRoomBySession(1001) == party &&
+               manager.findRoomBySession(1002) == party && manager.activeSessionCount() == 2,
+           "collecting the old duel preserves both party routes");
+    if (manager.findRoom(6) != party)
+        return;
+    const auto frame = party->authority().currentFrame();
+    manager.tickAll(kDuelCallbackDt);
+    expect(!party->finished() && party->authority().currentFrame() > frame,
+           "party dungeon continues advancing after duel collection");
+    expect(sender.results.size() == 1 && sender.results.front().battle_id() == 5,
+           "session handoff and collection leave exactly one duel result");
 }
 
 // 帮助：按槽位构造一帧输入（经 InputSampler 采样跑动方向）。
@@ -996,23 +1060,40 @@ void testCancelWaitingRoomRemovesRoutesWithoutResult()
 void testCancelRejectsRunningAndEndedRooms()
 {
     FakeSender sender;
-    battle::BattleRoomManager manager;
-    manager.createRoom(sender, makeDuelConfig(73));
+    battle::BattleRoomManager manager(2, 2);
+    expect(manager.createRoom(sender, makeDuelConfig(73)) == battle::CreateRoomResult::Ok, "cancel test duel created");
     auto* room = manager.findRoom(73);
+    expect(room != nullptr, "cancel test duel registered");
+    if (!room)
+        return;
     room->markReady(1001);
     room->markReady(1002);
     manager.tickAll(0.016f);
 
     expect(manager.cancelRoom(73) == battle::CancelRoomResult::NotWaitingReady, "running room rejects cancellation");
-    expect(manager.findRoom(73) == room && manager.activeSessionCount() == 2, "running room and routes remain");
+    expect(manager.findRoom(73) == room && manager.activeSessionCount() == 2 && !manager.canAcceptSession(),
+           "running room retains both routes and fills the session limit");
     expect(sender.results.empty(), "rejected cancellation sends no battle result");
+    if (manager.findRoom(73) != room)
+        return;
 
     room->handleLeave(1001, makeLeave(73));
-    expect(room->finished() && sender.results.size() == 1, "surrender ends room normally");
+    expect(manager.findRoom(73) == room && room->finished() && sender.results.size() == 1,
+           "surrender ends the duel without destroying its room");
+    expect(!manager.findRoomBySession(1001) && !manager.findRoomBySession(1002) &&
+               manager.activeSessionCount() == 0 && manager.canAcceptSession(),
+           "surrender immediately releases both routes and session capacity without a tick");
+    expect(manager.rejoin(73, 22, 3002) == battle::RejoinResult::Ended && !manager.findRoomBySession(3002),
+           "retained duel rejects rejoin without reserving a session");
+    expect(manager.createRoom(sender, makeDuelConfig(73)) == battle::CreateRoomResult::DuplicateBattle,
+           "retained duel still reserves its battle id");
     expect(manager.cancelRoom(73) == battle::CancelRoomResult::NotWaitingReady, "ended room rejects cancellation");
-    expect(manager.findRoom(73) == room && manager.findRoomBySession(1002) == room,
-           "ended room remains until normal garbage collection");
+    expect(manager.findRoom(73) == room && manager.roomCount() == 1 && manager.activeSessionCount() == 0,
+           "ended room remains without routes until normal garbage collection");
     expect(sender.results.size() == 1, "rejected cancellation does not duplicate results");
+    expect(manager.createRoom(sender, makePartyDungeonConfig(76)) == battle::CreateRoomResult::Ok &&
+               manager.roomCount() == 2 && manager.activeSessionCount() == 2,
+           "two session slots suffice for a new party dungeon while the ended duel is retained");
 }
 
 // 同一槽位冷却期内的重同步请求只下发一次快照；battle_id 不匹配的请求忽略。
@@ -1351,6 +1432,7 @@ void runBattleRoomTests()
     testSimultaneousDuelDisconnects();
     testWaitingOfflineThenLastCallbackRejoin();
     testManagerRouting();
+    testDuelToPartySessionHandoff();
     testOfflineKeepsBattleRunningAndStandsStill();
     testRejoinWhileWaitingRequiresNewReady();
     testBothWaitingSlotsRejoin();

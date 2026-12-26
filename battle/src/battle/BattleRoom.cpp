@@ -190,7 +190,8 @@ bool validateSeating(const BattleRoomConfig& config)
 
 }  // namespace
 
-std::unique_ptr<BattleRoom> BattleRoom::create(IBattleSender& sender, const BattleRoomConfig& config)
+std::unique_ptr<BattleRoom> BattleRoom::create(IBattleSender& sender, const BattleRoomConfig& config,
+                                               EndCallback onEnded)
 {
     if (!validateBattleModeAndCopy(config) || !validateSeating(config))
         return nullptr;
@@ -292,6 +293,7 @@ std::unique_ptr<BattleRoom> BattleRoom::create(IBattleSender& sender, const Batt
     }
 
     auto instance = std::unique_ptr<BattleRoom>(new BattleRoom(sender, config));
+    instance->m_onEnded   = std::move(onEnded);
     instance->m_setup     = setup;
     instance->m_authority = std::move(authority);
 
@@ -798,6 +800,8 @@ void BattleRoom::end(BattleEndReason reason, int32_t winnerCamp, PveResult pveRe
         return;
     m_state        = State::Ended;
     m_endedSeconds = 0.0f;
+    if (m_onEnded)
+        m_onEnded(battleId());
     pushEnd(reason, winnerCamp, pveResult);
     spdlog::info("BattleRoom {} ended reason={} winner_camp={}",
                  m_config.battleId,
