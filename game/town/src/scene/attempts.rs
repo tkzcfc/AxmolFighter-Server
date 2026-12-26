@@ -5,6 +5,8 @@ pub(super) struct EnterAttempt {
     pub(super) enter_id: u64,
     // 无在场玩家时仍需按来源授权查询、回收高水位。
     pub(super) game_instance_id: u32,
+    // 离场后仅保留本会话最近离开的角色水位，供返城延续序号；随会话一起回收。
+    departed_motion: Option<(i64, u64)>,
 }
 
 #[derive(Default)]
@@ -31,11 +33,13 @@ impl SceneManager {
             .session_presence_game_instance(session_id)
             .or_else(|| previous.map(|attempt| attempt.game_instance_id))
             .unwrap_or(game_instance_id);
+        let departed_motion = previous.and_then(|attempt| attempt.departed_motion);
         self.attempts.by_session.insert(
             session_id,
             EnterAttempt {
                 enter_id,
                 game_instance_id: source,
+                departed_motion,
             },
         );
         Ok(())
@@ -43,6 +47,19 @@ impl SceneManager {
 }
 
 impl EntryAttempts {
+    pub(super) fn record_departure(&mut self, session_id: u32, player_id: i64, seq: u64) {
+        if let Some(attempt) = self.by_session.get_mut(&session_id) {
+            attempt.departed_motion = Some((player_id, seq));
+        }
+    }
+
+    pub(super) fn departed_seq(&self, session_id: u32, player_id: i64) -> u64 {
+        self.latest(session_id)
+            .and_then(|attempt| attempt.departed_motion)
+            .filter(|(id, _)| *id == player_id)
+            .map_or(0, |(_, seq)| seq)
+    }
+
     pub(super) fn accept(&mut self, session_id: u32, game_instance_id: u32) {
         self.by_session
             .get_mut(&session_id)

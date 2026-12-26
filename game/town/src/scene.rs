@@ -1,12 +1,14 @@
 mod aoi;
 mod attempts;
 mod membership;
+mod motion;
 mod presence;
 #[cfg(test)]
 mod tests;
 
 use attempts::EntryAttempts;
 use membership::Admission;
+use motion::{MotionStream, StatePacket};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -37,8 +39,7 @@ struct Player {
     game_instance_id: u32,
     appearance: TownAppearance,
     movement: AcceptedMovement,
-    /// 自上次广播后是否发生变化（send-on-change）。
-    dirty: bool,
+    motion: MotionStream,
     /// 当前 AOI 邻居（开启 AOI 时维护）。
     neighbors: HashSet<i64>,
     /// 上次接受移动上报的时刻（用于位移预算的时间间隔累积）。
@@ -55,6 +56,7 @@ impl Player {
             player_id,
             appearance: Some(self.appearance.clone()),
             movement: Some(self.movement.to_proto()),
+            motion_seq: self.motion.seq,
         }
     }
 }
@@ -195,13 +197,23 @@ impl SceneManager {
         let Some(appearance) = valid_appearance(req.appearance) else {
             return reject(400, "missing or invalid current weapon");
         };
+        // 在移除原角色、切房或转移来源归属前预留基线，序号耗尽时保留原场景及订阅。
+        let previous_seq = match self.player_scenes.get(&req.player_id) {
+            Some(scene_id) => self.scenes[scene_id].players[&req.player_id].motion.seq,
+            None => self.attempts.departed_seq(req.session_id, req.player_id),
+        };
+        let movement = movement.into();
+        let Some(motion) = MotionStream::enter(req.player_id, previous_seq, &movement) else {
+            return reject(409, "motion sequence exhausted");
+        };
         let entry = Admission {
             key,
             session_id: req.session_id,
             player_id: req.player_id,
             enter_id: req.enter_id,
             game_instance_id,
-            movement: movement.into(),
+            movement,
+            motion,
             appearance,
         };
         self.attempts.accept(req.session_id, game_instance_id);
@@ -302,7 +314,9 @@ impl SceneManager {
             return result;
         };
 
-        let reported = report.movement.unwrap_or_default();
+        let Some(reported) = report.movement.filter(|movement| movement.pos.is_some()) else {
+            return result;
+        };
         if let Err(message) = self.config.check_movement_fields(&reported) {
             warn!(
                 "dropped town move report seq={} session {}: {}",
@@ -312,7 +326,7 @@ impl SceneManager {
         }
         let reported: AcceptedMovement = reported.into();
 
-        let (accepted, corrected) = {
+        {
             let Some(scene) = self.scenes.get_mut(&scene_id) else {
                 return result;
             };
@@ -325,44 +339,57 @@ impl SceneManager {
 
             // 校正确认：若上一份校正尚未被客户端确认，丢弃中间在途上报，
             // 既不校验也不更新权威状态，同时不推进预算累积时间（时间继续累积预算）。
-            if let Some(pending) = player.pending_correction_seq {
-                if report.ack_correction_seq < pending {
-                    warn!(
-                        "dropped town move report seq={} ack={} while correction seq={} pending",
-                        report.client_seq, report.ack_correction_seq, pending
-                    );
-                    return result;
-                }
-                player.pending_correction_seq = None;
+            if let Some(pending) = player.pending_correction_seq
+                && report.ack_correction_seq != pending
+            {
+                return result;
             }
 
-            // 预算恢复：按服务端接收时间间隔累积，再 cap 到突发上限。
-            let budget = self.config.replenished_budget_px(
-                player.move_budget_px,
-                now.saturating_duration_since(player.last_report_at),
-            );
+            let elapsed = now.saturating_duration_since(player.last_report_at);
+            let Some((next_seq, frames)) = player.motion.accept_report(
+                report.client_seq,
+                report.sample_frame,
+                elapsed,
+                player.movement.moving,
+                player.pending_correction_seq.is_some()
+                    || (player.movement.moving && !reported.moving),
+            ) else {
+                return result;
+            };
+            let budget = self
+                .config
+                .replenished_budget_px(player.move_budget_px, elapsed);
             let validate =
                 validate_movement(&player.movement, &reported, budget, self.config.bounds);
             player.move_budget_px = validate.remaining_budget_px;
+            player.last_report_at = now;
+            player.pending_correction_seq = validate.corrected.then_some(report.client_seq);
+
+            // 原地移动帧和转向仍有表现意义；相同的静止 ACK 只提交水位与预算。
+            if !validate.corrected
+                && !validate.accepted.moving
+                && validate.accepted == player.movement
+            {
+                return result;
+            }
 
             if let Some(grid) = &mut scene.grid {
                 grid.move_player(player_id, &player.movement.pos, &validate.accepted.pos);
             }
-            player.movement = validate.accepted.clone();
-            player.last_report_at = now;
+            player.movement = validate.accepted;
+            player.motion.enqueue(
+                player_id,
+                &player.movement,
+                next_seq,
+                if validate.corrected { 0 } else { frames },
+            );
             if validate.corrected {
-                player.pending_correction_seq = Some(report.client_seq);
+                result.correction = Some(TownPositionCorrectionPush {
+                    enter_id: report.enter_id,
+                    client_seq: report.client_seq,
+                    pos: Some(player.movement.pos.clone()),
+                });
             }
-            player.dirty = true;
-            (validate.accepted, validate.corrected)
-        };
-
-        if corrected {
-            result.correction = Some(TownPositionCorrectionPush {
-                enter_id: report.enter_id,
-                client_seq: report.client_seq,
-                pos: Some(accepted.pos),
-            });
         }
 
         if let Some(aoi) = self.aoi {
@@ -428,39 +455,38 @@ impl SceneManager {
     fn tick(&mut self, server_time_ms: u64) -> PushBatch {
         let mut pushes = PushBatch::default();
 
-        let mut by_receiver: HashMap<(u32, u64), Vec<TownStateEntry>> = HashMap::new();
+        let mut by_receiver: HashMap<(u32, u64), StatePacket> = HashMap::new();
         for scene in self.scenes.values_mut() {
-            let dirty: Vec<i64> = scene
+            let ready: Vec<i64> = scene
                 .players
                 .iter()
-                .filter(|(_, player)| player.dirty)
+                .filter(|(_, player)| !player.motion.pending.is_empty())
                 .map(|(id, _)| *id)
                 .collect();
-            for player_id in dirty {
-                let player = &scene.players[&player_id];
-                let entry = TownStateEntry {
-                    player_id,
-                    server_time_ms,
-                    movement: Some(player.movement.to_proto()),
-                };
+            for player_id in ready {
+                let player = scene.players.get_mut(&player_id).unwrap();
+                let size = player.motion.stamp_batch(server_time_ms);
+                let entries = &scene.players[&player_id].motion.pending;
                 for (_, other) in scene.interested_players(player_id) {
-                    by_receiver
+                    let batch = by_receiver
                         .entry((other.session_id, other.enter_id))
-                        .or_default()
-                        .push(entry.clone());
+                        .or_insert_with(|| StatePacket::new(other.enter_id, self.config.tick_ms));
+                    if let Some(full) = batch.append(entries, size) {
+                        pushes.player_states.push((other.session_id, full));
+                    }
                 }
-                scene.players.get_mut(&player_id).unwrap().dirty = false;
+                scene
+                    .players
+                    .get_mut(&player_id)
+                    .unwrap()
+                    .motion
+                    .pending
+                    .clear();
             }
         }
 
-        for ((session_id, enter_id), entries) in by_receiver {
-            pushes.player_states.push((
-                session_id,
-                ScenePlayerStatesPush {
-                    enter_id,
-                    players: entries,
-                },
-            ));
+        for ((session_id, _), batch) in by_receiver {
+            pushes.player_states.push((session_id, batch.push));
         }
         pushes
     }

@@ -19,6 +19,9 @@ pub struct TownMoveReport {
     /// 本次运动所属的入场编号，必须匹配发送者当前已接受的入场。
     #[prost(uint64, tag = "5")]
     pub enter_id: u64,
+    /// 发送者采样时已成功推进的逻辑帧号（30 Hz，正数）。仅用帧差表示采样间隔，不作服务端权威计时。
+    #[prost(uint64, tag = "6")]
+    pub sample_frame: u64,
 }
 /// Nested message and enum types in `TownMoveReport`.
 pub mod town_move_report {
@@ -239,24 +242,36 @@ pub struct TownStateEntry {
     /// 玩家 id。
     #[prost(int64, tag = "1")]
     pub player_id: i64,
-    /// 服务端本 tick 时间戳（Unix 毫秒），客户端据此做缓冲插值。
+    /// 服务端广播时间（Unix 毫秒），同批条目共享，不表示各次采样的时间。
     #[prost(uint64, tag = "2")]
     pub server_time_ms: u64,
     /// 权威运动状态。
     #[prost(message, optional, tag = "3")]
     pub movement: ::core::option::Option<super::types::TownMovement>,
+    /// 与该玩家快照共用的服务端运动序号，按此序号区分同批采样。
+    #[prost(uint64, tag = "4")]
+    pub motion_seq: u64,
+    /// 该玩家从上次采样到本次的逻辑帧数（30 Hz，1..30）；建立或重置基线时为 0。
+    #[prost(uint32, tag = "5")]
+    pub elapsed_frames: u32,
+    /// 入场、校正、采样缺口或缓冲溢出时，以本条为新基线，不从旧状态插值。
+    #[prost(bool, tag = "6")]
+    pub reset_motion: bool,
 }
 /// town 服按固定 tick 广播：本 tick 内状态发生变化的玩家（send-on-change）。
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
 #[allow(clippy::derive_partial_eq_without_eq)]
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ScenePlayerStatesPush {
-    /// 状态变化的玩家条目；已剔除接收者自身。
+    /// 不含接收者自身；同一玩家可有多条采样，按该玩家的 motion_seq 严格递增排列。
     #[prost(message, repeated, tag = "1")]
     pub players: ::prost::alloc::vec::Vec<TownStateEntry>,
     /// 接收者的入场编号，整批状态仅用于这次入场。
     #[prost(uint64, tag = "2")]
     pub enter_id: u64,
+    /// 服务端批量广播周期（毫秒），不是相邻运动采样的间隔。
+    #[prost(uint64, tag = "3")]
+    pub tick_ms: u64,
 }
 /// Nested message and enum types in `ScenePlayerStatesPush`.
 pub mod scene_player_states_push {

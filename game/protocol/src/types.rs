@@ -214,7 +214,7 @@ pub struct TownVec3 {
     #[prost(int32, tag = "3")]
     pub z: i32,
 }
-/// 三维速度（像素/秒，浮点）。仅用于远端斜向外推，不做权威校验。
+/// 三维速度（像素/秒，浮点）。服务端校验分量有限且速度不超限。
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
 #[allow(clippy::derive_partial_eq_without_eq)]
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -240,7 +240,7 @@ pub struct TownMovement {
     /// 是否仍在主动移动（有移动意图/速度）。远端据此保持 walk，避免到点误切 idle。
     #[prost(bool, tag = "3")]
     pub moving: bool,
-    /// 当前水平速度（像素/秒），用于远端斜向外推。
+    /// 采样时的速度；远端不得仅凭速度外推未收到的位置。
     #[prost(message, optional, tag = "4")]
     pub vel: ::core::option::Option<TownVel>,
     /// 当前状态（当前播放的 motion 名，如 idle/walk）。
@@ -300,6 +300,9 @@ pub struct TownPlayerInfo {
     /// 运动状态（权威位置 + 表现状态）。
     #[prost(message, optional, tag = "3")]
     pub movement: ::core::option::Option<TownMovement>,
+    /// 快照对应的服务端运动序号。同一玩家在场期间单调递增，重入时的新基线也沿用该序列。
+    #[prost(uint64, tag = "4")]
+    pub motion_seq: u64,
 }
 /// 下发给客户端的场景公开信息，不包含服务器内部 SceneId。
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]

@@ -43,7 +43,7 @@ impl Default for SyncConfig {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct AcceptedMovement {
     pub pos: TownVec3,
     pub facing: i32,

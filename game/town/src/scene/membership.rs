@@ -1,4 +1,4 @@
-use super::{Player, PushBatch, Scene, SceneManager};
+use super::{MotionStream, Player, PushBatch, Scene, SceneManager};
 use crate::rules::{AcceptedMovement, SceneKey};
 use crate::spatial_grid::SpatialGrid;
 use protocol::types::TownAppearance;
@@ -13,6 +13,7 @@ pub(super) struct Admission {
     pub(super) game_instance_id: u32,
     pub(super) appearance: TownAppearance,
     pub(super) movement: AcceptedMovement,
+    pub(super) motion: MotionStream,
 }
 
 impl SceneManager {
@@ -48,8 +49,8 @@ impl SceneManager {
                     enter_id: entry.enter_id,
                     game_instance_id: entry.game_instance_id,
                     appearance: entry.appearance,
+                    motion: entry.motion,
                     movement: entry.movement,
-                    dirty: true,
                     neighbors: HashSet::new(),
                     last_report_at: Instant::now(),
                     move_budget_px: self.config.budget_cap_px(),
@@ -92,6 +93,7 @@ impl SceneManager {
             game_instance_id,
             appearance,
             movement,
+            motion,
             ..
         } = entry;
         let scene = self
@@ -110,8 +112,8 @@ impl SceneManager {
         player.enter_id = enter_id;
         player.game_instance_id = game_instance_id;
         player.appearance = appearance;
+        player.motion = motion;
         player.movement = movement;
-        player.dirty = true;
         player.last_report_at = Instant::now();
         player.move_budget_px = self.config.budget_cap_px();
         player.pending_correction_seq = None;
@@ -131,6 +133,8 @@ impl SceneManager {
         };
 
         self.session_players.remove(&player.session_id);
+        self.attempts
+            .record_departure(player.session_id, player_id, player.motion.seq);
         scene.unsubscribe(player_id, &player, pushes);
         // 空场景立即回收：场景键来自客户端（地图 / 家园主人），不回收会无限增长。
         if scene.players.is_empty() {

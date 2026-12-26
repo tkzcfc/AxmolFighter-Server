@@ -3,6 +3,8 @@ use crate::rules::{MAX_STATE_BYTES, POSITION_SCALE, SceneBounds};
 use crate::tables::TownMapId;
 use protocol::types::{SceneEnterType, TownMovement, TownVec3, TownVel};
 
+mod motion_samples;
+
 fn test_tables() -> Arc<TownTables> {
     Arc::new(TownTables::from_ids([TownMapId(1001), TownMapId(1002)]).unwrap())
 }
@@ -81,6 +83,7 @@ fn report_with_ack(pos: TownVec3, seq: u32, ack_correction_seq: u32) -> TownMove
     TownMoveReport {
         enter_id: 1,
         client_seq: seq,
+        sample_frame: u64::from(seq),
         client_time_ms: 0,
         ack_correction_seq,
         movement: Some(TownMovement {
@@ -461,7 +464,7 @@ fn move_report_drops_stale_ack_and_processes_acked() {
     assert!(r2.correction.is_none());
     assert_eq!(player_pos(&manager, 100), vec3(500, 0, 0));
 
-    // 1 秒后 ack>=pending 的报告被正常处理（预算已恢复，小位移直接接受）。
+    // 1 秒后 ack 匹配 pending 的报告被正常处理（预算已恢复，小位移直接接受）。
     let r3 = manager.move_report_at(
         10,
         report_with_ack(vec3(600, 0, 0), 3, 1),
@@ -479,7 +482,7 @@ fn tick_batches_only_changed_players() {
     manager.enter_scene(7, 1, enter_map(10, 100, 1001, vec3(0, 0, 0)));
     manager.enter_scene(7, 1, enter_map(11, 101, 1001, vec3(0, 0, 0)));
 
-    // 首次 tick：两者都刚进入（dirty），应各自广播给对方。
+    // 首次 tick：两者都刚进入，应各自广播基线给对方。
     let pushes = manager.tick(1_000);
     // 玩家 100 与 101 各自收到一条 states 批次。
     assert_eq!(pushes.player_states.len(), 2);
@@ -650,7 +653,8 @@ fn same_scene_retry_rejects_old_moves_before_budget_ack_or_state_changes() {
         assert_eq!(after.last_report_at, before.last_report_at);
         assert_eq!(after.move_budget_px, before.move_budget_px);
         assert_eq!(after.pending_correction_seq, before.pending_correction_seq);
-        assert!(!after.dirty);
+        assert!(after.motion.pending.is_empty());
+        assert_eq!(after.motion.seq, before.motion.seq);
     }
     let current = manager
         .move_report_at(
@@ -752,7 +756,7 @@ fn corrected_aoi_crossing_sends_enter_then_leave_before_appearance_and_tick_stat
         );
         assert_eq!(response.code, 0);
     }
-    // Flush initial subscriptions and dirty entries before the measured interval.
+    // Flush initial subscriptions and baselines before the measured interval.
     shared.tick();
     while rx.try_recv().is_ok() {}
 
@@ -808,8 +812,12 @@ fn corrected_aoi_crossing_sends_enter_then_leave_before_appearance_and_tick_stat
         panic!("expected states");
     };
     assert_eq!(push.enter_id, 3);
+    assert_eq!(push.tick_ms, aoi_config().tick_ms);
     assert_eq!(push.players.len(), 1);
     assert_eq!(push.players[0].player_id, 100);
+    assert_eq!(push.players[0].motion_seq, 2);
+    assert!(push.players[0].reset_motion);
+    assert_eq!(push.players[0].elapsed_frames, 0);
     assert_eq!(
         push.players[0].movement.as_ref().unwrap().pos,
         correction.pos
@@ -845,6 +853,15 @@ fn concurrent_moves_appearance_and_ticks_preserve_subscription_order_on_the_wire
             scope.spawn(move || {
                 start.wait();
                 for seq in 1..=256 {
+                    // 每 30 个采样模拟经过一秒，保持并发压力并让全部上报通过速率门禁。
+                    if seq % 30 == 1 {
+                        let mut manager = shared.manager.lock().unwrap();
+                        set_player_last_report(
+                            &mut manager,
+                            player_id,
+                            Instant::now() - std::time::Duration::from_secs(1),
+                        );
+                    }
                     let x = if seq % 2 == 0 { 0 } else { 20 } + offset;
                     shared.move_report(session_id, report(vec3(x, 0, 0), seq));
                     if seq % 8 == 0 {
@@ -916,6 +933,14 @@ fn concurrent_moves_appearance_and_ticks_preserve_subscription_order_on_the_wire
     }
     assert!(crossings > 0);
     let manager = shared.manager.lock().unwrap();
+    for id in [100, 101] {
+        assert_eq!(
+            manager.scenes[&manager.player_scenes[&id]].players[&id]
+                .motion
+                .seq,
+            257
+        );
+    }
     assert_eq!(visible[&10], *player_neighbors(&manager, 100));
     assert_eq!(visible[&11], *player_neighbors(&manager, 101));
 }

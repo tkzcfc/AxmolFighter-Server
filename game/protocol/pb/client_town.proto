@@ -30,6 +30,8 @@ message TownMoveReport {
     uint32 ack_correction_seq = 4;
     // 本次运动所属的入场编号，必须匹配发送者当前已接受的入场。
     uint64 enter_id = 5;
+    // 发送者采样时已成功推进的逻辑帧号（30 Hz，正数）。仅用帧差表示采样间隔，不作服务端权威计时。
+    uint64 sample_frame = 6;
 }
 
 // town 服通知客户端：同场景（AOI 内）有玩家进入。进入者快照携带外观 + 运动状态。
@@ -68,20 +70,28 @@ message ScenePlayerAppearancePush {
 message TownStateEntry {
     // 玩家 id。
     int64 player_id = 1;
-    // 服务端本 tick 时间戳（Unix 毫秒），客户端据此做缓冲插值。
+    // 服务端广播时间（Unix 毫秒），同批条目共享，不表示各次采样的时间。
     uint64 server_time_ms = 2;
     // 权威运动状态。
     PB.Types.TownMovement movement = 3;
+    // 与该玩家快照共用的服务端运动序号，按此序号区分同批采样。
+    uint64 motion_seq = 4;
+    // 该玩家从上次采样到本次的逻辑帧数（30 Hz，1..30）；建立或重置基线时为 0。
+    uint32 elapsed_frames = 5;
+    // 入场、校正、采样缺口或缓冲溢出时，以本条为新基线，不从旧状态插值。
+    bool reset_motion = 6;
 }
 
 // town 服按固定 tick 广播：本 tick 内状态发生变化的玩家（send-on-change）。
 message ScenePlayerStatesPush {
     enum MsgId { None = 0; Id = 30004; }
 
-    // 状态变化的玩家条目；已剔除接收者自身。
+    // 不含接收者自身；同一玩家可有多条采样，按该玩家的 motion_seq 严格递增排列。
     repeated TownStateEntry players = 1;
     // 接收者的入场编号，整批状态仅用于这次入场。
     uint64 enter_id = 2;
+    // 服务端批量广播周期（毫秒），不是相邻运动采样的间隔。
+    uint64 tick_ms = 3;
 }
 
 // town 服只发给发送者：位置校正（违规被 clamp/拒绝后的权威位置 + 序号）。
