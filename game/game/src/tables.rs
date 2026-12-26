@@ -1,6 +1,6 @@
 //! 游戏服读取的配置表（`AxmolFighter-Config/table/*.lua` 源表）。
 //!
-//! 加载职业、武器、普通装配及技能树/叶子的养成规则，启动时一次性校验。
+//! 加载职业、武器及普通装配规则，启动时一次性校验技能叶子引用。
 //! battle 服独立复核装配并负责施放；这里不读取技能伤害或消耗公式。
 
 mod selection;
@@ -8,16 +8,19 @@ use selection::SelectionRules;
 #[cfg(test)]
 pub(crate) use selection::tests::selection_tables;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::{Context, bail, ensure};
-use mlua::{Lua, Table};
-use protocol::types::{SkillLevelInfo, SkillSlotInfo};
+use mlua::{Lua, Table, Value};
+use protocol::types::SkillSlotInfo;
 
 /// 装配栏位 id（hotbar_slot 表 id）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct HotbarSlotId(pub i32);
+
+// 对应战斗端 kHotbarKeyCount；槽位主键不等于 Lua 行号。
+const HOTBAR_KEY_COUNT: i32 = 16;
 
 /// 职业 id（profession 表 id），与创角职业 class_id 是不同的概念。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -26,6 +29,10 @@ pub struct ProfessionId(pub i32);
 /// 创角职业 id（characters.class_id）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CharacterClassId(pub i32);
+
+/// skill_leaf 表条目 id；用于校验装配技能与武器映射。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SkillLeafId(pub i32);
 
 /// res_fashion 表资源 id；0 表示保留创建角色时选择的资源。
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
@@ -42,28 +49,6 @@ impl ProfessionBaseSkins {
     pub fn entries(self) -> [(i32, ResFashionId); 3] {
         [(4, self.hair), (2, self.clothes), (7, self.skin)]
     }
-}
-
-/// skill_leaf 表的条目 id，与 skillId 不同。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct SkillLeafId(pub i32);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct SkillTreeId(pub i32);
-
-#[derive(Debug, Clone)]
-pub struct SkillTreeRow {
-    pub id: SkillTreeId,
-    pub profession_id: ProfessionId,
-    pub leaf_ids: Vec<SkillLeafId>,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct SkillUpgradeRow {
-    pub id: SkillLeafId,
-    pub upgrade_level_limit: i32,
-    pub unlock_role_level: i32,
-    pub upgrade_level_step: i32,
 }
 
 /// profession 表的一行。
@@ -91,18 +76,16 @@ pub struct GameTables {
     base_professions: HashMap<CharacterClassId, ProfessionId>,
     /// 职业 → 默认装配（只含非空栏位，按栏位顺序）。
     default_loadouts: HashMap<ProfessionId, Vec<SkillSlotInfo>>,
-    skill_leaves: HashMap<SkillLeafId, SkillUpgradeRow>,
-    profession_leaves: HashMap<ProfessionId, Vec<SkillLeafId>>,
 }
 
 impl GameTables {
-    /// 从源表加载装配与养成必需字段；保留门槛及上限的有符号原值。
+    /// 从源表加载装配与职业规则。
     pub fn load(dir: &Path) -> anyhow::Result<Self> {
         let lua = Lua::new();
 
         let hotbar_slots = eval_rows(&lua, dir, "hotbar_slot")?
             .iter()
-            .map(|row| Ok(HotbarSlotId(row.get::<i32>("id")?)))
+            .map(|row| number(row, "id").map(HotbarSlotId))
             .collect::<anyhow::Result<Vec<_>>>()
             .context("hotbar_slot")?;
 
@@ -110,57 +93,23 @@ impl GameTables {
 
         let loadouts = eval_rows(&lua, dir, "default_loadout")?
             .iter()
-            .map(|row| {
-                let leaf_ids: Table = row.get("hotbarLeafIds")?;
-                Ok(DefaultLoadoutRow {
-                    profession_id: ProfessionId(row.get::<i32>("id")?),
-                    hotbar_leaf_ids: leaf_ids
-                        .sequence_values::<i32>()
-                        .collect::<mlua::Result<Vec<_>>>()?,
-                })
-            })
+            .map(parse_loadout)
             .collect::<anyhow::Result<Vec<_>>>()
             .context("default_loadout")?;
-
-        let skill_trees = eval_rows(&lua, dir, "skill_tree")?
-            .iter()
-            .map(|row| {
-                let leaves: Table = row.get("leafIds")?;
-                Ok(SkillTreeRow {
-                    id: SkillTreeId(row.get("id")?),
-                    profession_id: ProfessionId(row.get("professionId")?),
-                    leaf_ids: leaves
-                        .sequence_values::<i32>()
-                        .map(|id| id.map(SkillLeafId))
-                        .collect::<mlua::Result<Vec<_>>>()?,
-                })
-            })
-            .collect::<anyhow::Result<Vec<_>>>()
-            .context("skill_tree")?;
-        let leaf_rows = eval_rows(&lua, dir, "skill_leaf")?;
-        let skill_leaves = leaf_rows
-            .iter()
-            .map(|row| {
-                Ok(SkillUpgradeRow {
-                    id: SkillLeafId(row.get("id")?),
-                    upgrade_level_limit: row.get("upgradeLevelLimit")?,
-                    unlock_role_level: row.get("unlockRoleLevel")?,
-                    upgrade_level_step: row.get("upgradeLevelStep")?,
-                })
-            })
-            .collect::<anyhow::Result<Vec<_>>>()
-            .context("skill_leaf")?;
 
         let mut tables = Self::from_rows(
             hotbar_slots,
             professions,
             loadouts,
-            skill_trees,
-            skill_leaves,
         )
         .with_context(|| format!("invalid config tables in {}", dir.display()))?;
         tables.validate_appearance_resources(&load_appearance_resources(&lua, dir)?)?;
-        tables.selection = SelectionRules::load(&lua, dir, &leaf_rows, &tables)
+        tables.selection = SelectionRules::load(
+            &lua,
+            dir,
+            &eval_rows(&lua, dir, "skill_leaf")?,
+            &tables,
+        )
             .with_context(|| format!("invalid selection tables in {}", dir.display()))?;
         for (profession, entries) in &tables.default_loadouts {
             for entry in entries {
@@ -179,15 +128,17 @@ impl GameTables {
         hotbar_slots: Vec<HotbarSlotId>,
         professions: Vec<ProfessionRow>,
         loadouts: Vec<DefaultLoadoutRow>,
-        skill_trees: Vec<SkillTreeRow>,
-        skill_leaves: Vec<SkillUpgradeRow>,
     ) -> anyhow::Result<Self> {
         ensure!(!hotbar_slots.is_empty(), "hotbar_slot table is empty");
         let mut hotbar_slots = hotbar_slots;
         hotbar_slots.sort_by_key(|slot| slot.0);
         let mut seen_slots = HashSet::new();
         for slot in &hotbar_slots {
-            ensure!(slot.0 > 0, "hotbar_slot id {} must be positive", slot.0);
+            ensure!(
+                (1..=HOTBAR_KEY_COUNT).contains(&slot.0),
+                "hotbar_slot id {} must be in 1..={HOTBAR_KEY_COUNT}",
+                slot.0
+            );
             ensure!(
                 seen_slots.insert(*slot),
                 "duplicate hotbar_slot id {}",
@@ -283,72 +234,12 @@ impl GameTables {
             }
         }
 
-        let leaves_by_id: HashMap<_, _> = skill_leaves.iter().map(|row| (row.id, *row)).collect();
-        ensure!(
-            leaves_by_id.len() == skill_leaves.len(),
-            "duplicate skill_leaf id"
-        );
-        let mut trees_by_profession: HashMap<ProfessionId, Vec<SkillLeafId>> = HashMap::new();
-        let mut tree_ids = HashSet::new();
-        for tree in skill_trees {
-            ensure!(
-                tree_ids.insert(tree.id),
-                "duplicate skill_tree id {}",
-                tree.id.0
-            );
-            ensure!(
-                by_id.contains_key(&tree.profession_id),
-                "skill_tree {} has unknown profession",
-                tree.id.0
-            );
-            let entries = trees_by_profession.entry(tree.profession_id).or_default();
-            for leaf in tree.leaf_ids {
-                ensure!(
-                    leaf.0 > 0 && leaves_by_id.contains_key(&leaf),
-                    "skill_tree {} has invalid leaf {}",
-                    tree.id.0,
-                    leaf.0
-                );
-                ensure!(
-                    !entries.contains(&leaf),
-                    "profession {} has duplicate leaf {}",
-                    tree.profession_id.0,
-                    leaf.0
-                );
-                entries.push(leaf);
-            }
-        }
-        let mut profession_leaves = HashMap::new();
-        for p in &professions {
-            let mut chain = Vec::new();
-            let mut current = Some(p.id);
-            while let Some(id) = current {
-                chain.push(id);
-                current = by_id[&id].parent;
-            }
-            let mut leaves = Vec::new();
-            for id in chain.into_iter().rev() {
-                for &leaf in trees_by_profession.get(&id).into_iter().flatten() {
-                    ensure!(
-                        !leaves.contains(&leaf),
-                        "profession {} has repeated chain leaf {}",
-                        p.id.0,
-                        leaf.0
-                    );
-                    leaves.push(leaf);
-                }
-            }
-            profession_leaves.insert(p.id, leaves);
-        }
-
         Ok(Self {
             selection: SelectionRules::default(),
             hotbar_slots,
             professions: by_id,
             base_professions,
             default_loadouts,
-            skill_leaves: leaves_by_id,
-            profession_leaves,
         })
     }
 
@@ -383,67 +274,6 @@ impl GameTables {
 
     pub fn profession(&self, profession_id: ProfessionId) -> Option<&ProfessionRow> {
         self.professions.get(&profession_id)
-    }
-
-    /// 开发态：当前职业及祖先职业树中的全部叶子已学 Lv1；保留跨职业已有存档。
-    pub fn confirmed_skill_levels(
-        &self,
-        profession_id: ProfessionId,
-        saved: &[SkillLevelInfo],
-    ) -> Vec<SkillLevelInfo> {
-        let mut levels: BTreeMap<i32, i32> = saved.iter().map(|s| (s.leaf_id, s.level)).collect();
-        for leaf in self
-            .profession_leaves
-            .get(&profession_id)
-            .into_iter()
-            .flatten()
-        {
-            levels.entry(leaf.0).or_insert(1);
-        }
-        levels
-            .into_iter()
-            .map(|(leaf_id, level)| SkillLevelInfo { leaf_id, level })
-            .collect()
-    }
-
-    /// 每次只升一级；step 是角色等级门槛间隔，-1 等负值按配置原值参与计算。
-    pub fn skill_upgrade(
-        &self,
-        class_id: CharacterClassId,
-        current_profession: ProfessionId,
-        expected_profession: ProfessionId,
-        leaf_id: SkillLeafId,
-        role_level: i32,
-        current_level: i32,
-        expected_level: i32,
-    ) -> Result<i32, SkillUpgradeError> {
-        if current_profession != expected_profession
-            || self
-                .validate_profession(class_id, current_profession)
-                .is_err()
-        {
-            return Err(SkillUpgradeError::ProfessionMismatch);
-        }
-        let leaf = self
-            .skill_leaves
-            .get(&leaf_id)
-            .ok_or(SkillUpgradeError::UnknownLeaf)?;
-        if !self.profession_leaves[&current_profession].contains(&leaf_id) {
-            return Err(SkillUpgradeError::NotLearned);
-        }
-        if current_level != expected_level || current_level < 1 {
-            return Err(SkillUpgradeError::ExpectedLevelMismatch);
-        }
-        if current_level >= leaf.upgrade_level_limit {
-            return Err(SkillUpgradeError::LevelLimit);
-        }
-        let required = i64::from(leaf.unlock_role_level)
-            + i64::from(current_level) * i64::from(leaf.upgrade_level_step);
-        if i64::from(role_level) < required {
-            return Err(SkillUpgradeError::RoleLevel);
-        }
-        // current_level 小于 i32 配置上限，故加一不会溢出。
-        Ok(current_level + 1)
     }
 
     pub fn validate_profession(
@@ -512,40 +342,6 @@ impl GameTables {
             return Err(HotbarError::IncompleteCoverage);
         }
         Ok(())
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SkillUpgradeError {
-    UnknownLeaf,
-    NotLearned,
-    LevelLimit,
-    RoleLevel,
-    ExpectedLevelMismatch,
-    ProfessionMismatch,
-}
-
-impl SkillUpgradeError {
-    pub const fn code(self) -> i32 {
-        match self {
-            Self::UnknownLeaf => 3,
-            Self::NotLearned => 4,
-            Self::LevelLimit => 5,
-            Self::RoleLevel => 6,
-            Self::ExpectedLevelMismatch => 7,
-            Self::ProfessionMismatch => 8,
-        }
-    }
-
-    pub const fn message(self) -> &'static str {
-        match self {
-            Self::UnknownLeaf => "unknown skill leaf",
-            Self::NotLearned => "skill is not learned in current profession chain",
-            Self::LevelLimit => "skill level limit reached",
-            Self::RoleLevel => "character level is too low",
-            Self::ExpectedLevelMismatch => "skill level changed; retry with confirmed level",
-            Self::ProfessionMismatch => "profession changed; reload character",
-        }
     }
 }
 
@@ -648,19 +444,36 @@ fn validate_hotbar_entries(
     Ok(())
 }
 
+fn parse_loadout(row: &Table) -> anyhow::Result<DefaultLoadoutRow> {
+    let profession_id = ProfessionId(number(row, "id")?);
+    let leaves: Table = row
+        .raw_get("hotbarLeafIds")
+        .context("expected hotbarLeafIds array")?;
+    let count = dense_len(&leaves).context("hotbarLeafIds")?;
+    let hotbar_leaf_ids = (1..=count)
+        .map(|index| {
+            integer(leaves.raw_get(index)?).with_context(|| format!("hotbarLeafIds[{index}]"))
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    Ok(DefaultLoadoutRow {
+        profession_id,
+        hotbar_leaf_ids,
+    })
+}
+
 fn load_professions(lua: &Lua, dir: &Path) -> anyhow::Result<Vec<ProfessionRow>> {
     eval_rows(lua, dir, "profession")?
         .iter()
         .map(|row| {
-            let parent = row.get::<i32>("parentProfessionId")?;
+            let parent = number(row, "parentProfessionId")?;
             Ok(ProfessionRow {
-                id: ProfessionId(row.get::<i32>("id")?),
-                base_class_id: CharacterClassId(row.get::<i32>("baseClassId")?),
+                id: ProfessionId(number(row, "id")?),
+                base_class_id: CharacterClassId(number(row, "baseClassId")?),
                 parent: (parent != 0).then_some(ProfessionId(parent)),
                 base_skins: ProfessionBaseSkins {
-                    hair: ResFashionId(row.get("defaultHair")?),
-                    clothes: ResFashionId(row.get("defaultClothes")?),
-                    skin: ResFashionId(row.get("defaultSkin")?),
+                    hair: ResFashionId(number(row, "defaultHair")?),
+                    clothes: ResFashionId(number(row, "defaultClothes")?),
+                    skin: ResFashionId(number(row, "defaultSkin")?),
                 },
             })
         })
@@ -671,9 +484,57 @@ fn load_professions(lua: &Lua, dir: &Path) -> anyhow::Result<Vec<ProfessionRow>>
 fn load_appearance_resources(lua: &Lua, dir: &Path) -> anyhow::Result<Vec<ResFashionId>> {
     eval_rows(lua, dir, "res_fashion")?
         .iter()
-        .map(|row| Ok(ResFashionId(row.get("id")?)))
+        .map(|row| number(row, "id").map(ResFashionId))
         .collect::<anyhow::Result<Vec<_>>>()
         .context("res_fashion")
+}
+
+fn integer(value: Value) -> anyhow::Result<i32> {
+    let Value::Integer(value) = value else {
+        bail!("expected integer, got {}", value.type_name());
+    };
+    i32::try_from(value).with_context(|| format!("{value} is outside int32"))
+}
+
+fn number(row: &Table, name: &str) -> anyhow::Result<i32> {
+    integer(row.raw_get(name)?).with_context(|| format!("invalid field {name}"))
+}
+
+// Lua 的长度只保证给出一个边界；所有键均为正整数且最大键等于键数才无空洞。
+fn dense_len(array: &Table) -> anyhow::Result<usize> {
+    let mut count = 0;
+    let mut max = 0;
+    for pair in array.pairs::<Value, Value>() {
+        let (Value::Integer(index), _) = pair? else {
+            bail!("expected integer array index");
+        };
+        ensure!(index > 0, "invalid array index {index}");
+        max = max.max(usize::try_from(index)?);
+        count += 1;
+    }
+    ensure!(
+        max == count,
+        "sparse array: {count} entries through index {max}"
+    );
+    Ok(count)
+}
+
+fn read_rows(array: &Table) -> anyhow::Result<Vec<Table>> {
+    let count = dense_len(array)?;
+    (1..=count)
+        .map(|index| {
+            let row: Table = array
+                .raw_get(index)
+                .with_context(|| format!("expected table at row {index}"))?;
+            for pair in row.pairs::<Value, Value>() {
+                ensure!(
+                    matches!(pair?.0, Value::String(_)),
+                    "expected string field name at row {index}"
+                );
+            }
+            Ok(row)
+        })
+        .collect()
 }
 
 fn eval_rows(lua: &Lua, dir: &Path, name: &str) -> anyhow::Result<Vec<Table>> {
@@ -685,15 +546,63 @@ fn eval_rows(lua: &Lua, dir: &Path, name: &str) -> anyhow::Result<Vec<Table>> {
         .set_name(format!("@{}", path.display()))
         .eval()
         .with_context(|| format!("failed to evaluate {}", path.display()))?;
-    table
-        .sequence_values::<Table>()
-        .collect::<mlua::Result<Vec<_>>>()
-        .with_context(|| format!("{} must return an array of rows", path.display()))
+    read_rows(&table).with_context(|| format!("invalid row array in {}", path.display()))
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn malformed_lua_rows_reject_holes_mixed_keys_and_non_records() {
+        let lua = Lua::new();
+        for source in [
+            "{{id=1}, [3]={id=2}}",
+            "{[2]={id=2}}",
+            "{{id=1}, [0]={id=2}}",
+            "{{id=1}, [-1]={id=2}}",
+            "{{id=1}, ['2']={id=2}}",
+            "{{id=1}, [1.5]={id=2}}",
+            "{{id=1}, hidden={id=2}}",
+            "{{id=1}, false}",
+            "{{id=1, [1]=2}}",
+        ] {
+            let array = lua.load(source).eval::<Table>().unwrap();
+            assert!(read_rows(&array).is_err(), "accepted {source}");
+        }
+        let array = lua.load("{[2]={id=10}, [1]={id=20}}").eval().unwrap();
+        let rows = read_rows(&array).unwrap();
+        assert_eq!(number(&rows[0], "id").unwrap(), 20);
+        assert_eq!(number(&rows[1], "id").unwrap(), 10);
+    }
+
+    #[test]
+    fn malformed_lua_loadout_rejects_coercion_missing_fields_and_hidden_slots() {
+        let lua = Lua::new();
+        for source in [
+            "{hotbarLeafIds={0}}",
+            "{id=1}",
+            "{id='1', hotbarLeafIds={0}}",
+            "{id=1.5, hotbarLeafIds={0}}",
+            "{id=2147483648, hotbarLeafIds={0}}",
+            "{id=1, hotbarLeafIds={0, [3]=1}}",
+            "{id=1, hotbarLeafIds={0, hidden=1}}",
+            "{id=1, hotbarLeafIds={0, '2'}}",
+            "{id=1, hotbarLeafIds={0, 2.5}}",
+            "{id=1, hotbarLeafIds={0, false}}",
+            "{id=1, hotbarLeafIds={0, 2147483648}}",
+            "setmetatable({hotbarLeafIds={0}}, {__index={id=1}})",
+        ] {
+            let row = lua.load(source).eval::<Table>().unwrap();
+            assert!(parse_loadout(&row).is_err(), "accepted {source}");
+        }
+        let row = lua
+            .load("{id=1, hotbarLeafIds={[2]=0, [1]=7}}")
+            .eval()
+            .unwrap();
+        assert_eq!(parse_loadout(&row).unwrap().hotbar_leaf_ids, [7, 0]);
+        assert!(GameTables::from_rows(vec![HotbarSlotId(17)], vec![], vec![]).is_err());
+    }
 
     pub(crate) fn repository_profession_tables() -> GameTables {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../AxmolFighter-Config/table");
@@ -762,49 +671,6 @@ pub(crate) mod tests {
                     hotbar_leaf_ids: vec![400, 401, 402],
                 },
             ],
-            vec![
-                SkillTreeRow {
-                    id: SkillTreeId(70),
-                    profession_id: ProfessionId(1),
-                    leaf_ids: vec![SkillLeafId(100), SkillLeafId(300)],
-                },
-                SkillTreeRow {
-                    id: SkillTreeId(80),
-                    profession_id: ProfessionId(12),
-                    leaf_ids: vec![SkillLeafId(1200)],
-                },
-                SkillTreeRow {
-                    id: SkillTreeId(90),
-                    profession_id: ProfessionId(2),
-                    leaf_ids: vec![SkillLeafId(200)],
-                },
-            ],
-            vec![
-                SkillUpgradeRow {
-                    id: SkillLeafId(100),
-                    upgrade_level_limit: 3,
-                    unlock_role_level: 5,
-                    upgrade_level_step: 2,
-                },
-                SkillUpgradeRow {
-                    id: SkillLeafId(300),
-                    upgrade_level_limit: 1,
-                    unlock_role_level: 1,
-                    upgrade_level_step: -1,
-                },
-                SkillUpgradeRow {
-                    id: SkillLeafId(1200),
-                    upgrade_level_limit: 4,
-                    unlock_role_level: -1,
-                    upgrade_level_step: -1,
-                },
-                SkillUpgradeRow {
-                    id: SkillLeafId(200),
-                    upgrade_level_limit: -1,
-                    unlock_role_level: 1,
-                    upgrade_level_step: 1,
-                },
-            ],
         )
         .unwrap();
         tables.selection = SelectionRules::sample();
@@ -834,8 +700,6 @@ pub(crate) mod tests {
                 profession_id: ProfessionId(1),
                 hotbar_leaf_ids: defaults,
             }],
-            vec![],
-            vec![],
         )
         .unwrap();
         assert_eq!(
@@ -911,147 +775,9 @@ pub(crate) mod tests {
                 vec![*base, row]
             };
             assert!(
-                GameTables::from_rows(vec![HotbarSlotId(1)], rows, vec![], vec![], vec![]).is_err()
+                GameTables::from_rows(vec![HotbarSlotId(1)], rows, vec![]).is_err()
             );
         }
-    }
-
-    #[test]
-    fn skill_upgrade_adds_one_at_role_level_threshold_and_respects_cap() {
-        let t = sample_tables();
-        let upgrade = |role, current, expected| {
-            t.skill_upgrade(
-                CharacterClassId(1),
-                ProfessionId(12),
-                ProfessionId(12),
-                SkillLeafId(100),
-                role,
-                current,
-                expected,
-            )
-        };
-        assert_eq!(upgrade(6, 1, 1), Err(SkillUpgradeError::RoleLevel));
-        assert_eq!(upgrade(7, 1, 1), Ok(2));
-        assert_eq!(upgrade(8, 2, 2), Err(SkillUpgradeError::RoleLevel));
-        assert_eq!(upgrade(9, 2, 2), Ok(3));
-        assert_eq!(upgrade(100, 3, 3), Err(SkillUpgradeError::LevelLimit));
-        assert_eq!(
-            upgrade(100, 2, 1),
-            Err(SkillUpgradeError::ExpectedLevelMismatch)
-        );
-        assert_eq!(
-            upgrade(100, 1, 0),
-            Err(SkillUpgradeError::ExpectedLevelMismatch)
-        );
-    }
-
-    #[test]
-    fn skill_upgrade_rejects_unknown_foreign_and_mismatched_profession() {
-        let t = sample_tables();
-        let upgrade = |profession, expected_profession, leaf| {
-            t.skill_upgrade(
-                CharacterClassId(1),
-                ProfessionId(profession),
-                ProfessionId(expected_profession),
-                SkillLeafId(leaf),
-                100,
-                1,
-                1,
-            )
-        };
-        assert_eq!(upgrade(1, 1, 999), Err(SkillUpgradeError::UnknownLeaf));
-        assert_eq!(upgrade(1, 1, 1200), Err(SkillUpgradeError::NotLearned));
-        assert_eq!(upgrade(12, 12, 200), Err(SkillUpgradeError::NotLearned));
-        assert_eq!(
-            upgrade(12, 1, 100),
-            Err(SkillUpgradeError::ProfessionMismatch)
-        );
-        assert_eq!(
-            upgrade(2, 2, 200),
-            Err(SkillUpgradeError::ProfessionMismatch)
-        );
-        assert_eq!(
-            upgrade(999, 999, 100),
-            Err(SkillUpgradeError::ProfessionMismatch)
-        );
-    }
-
-    #[test]
-    fn skill_upgrade_uses_signed_config_values_without_sentinel_reinterpretation() {
-        let t = sample_tables();
-        assert_eq!(
-            t.skill_upgrade(
-                CharacterClassId(1),
-                ProfessionId(12),
-                ProfessionId(12),
-                SkillLeafId(1200),
-                1,
-                1,
-                1
-            ),
-            Ok(2)
-        );
-        assert_eq!(
-            t.skill_upgrade(
-                CharacterClassId(2),
-                ProfessionId(2),
-                ProfessionId(2),
-                SkillLeafId(200),
-                100,
-                1,
-                1
-            ),
-            Err(SkillUpgradeError::LevelLimit)
-        );
-        assert_eq!(
-            t.skill_upgrade(
-                CharacterClassId(1),
-                ProfessionId(1),
-                ProfessionId(1),
-                SkillLeafId(300),
-                100,
-                1,
-                1
-            ),
-            Err(SkillUpgradeError::LevelLimit)
-        );
-    }
-
-    #[test]
-    fn confirmed_skill_levels_default_chain_to_one_and_preserve_other_professions() {
-        let t = sample_tables();
-        let saved = [
-            SkillLevelInfo {
-                leaf_id: 100,
-                level: 3,
-            },
-            SkillLevelInfo {
-                leaf_id: 200,
-                level: 2,
-            },
-        ];
-        let levels = t.confirmed_skill_levels(ProfessionId(12), &saved);
-        assert_eq!(
-            levels,
-            vec![
-                SkillLevelInfo {
-                    leaf_id: 100,
-                    level: 3
-                },
-                SkillLevelInfo {
-                    leaf_id: 200,
-                    level: 2
-                },
-                SkillLevelInfo {
-                    leaf_id: 300,
-                    level: 1
-                },
-                SkillLevelInfo {
-                    leaf_id: 1200,
-                    level: 1
-                },
-            ]
-        );
     }
 
     #[test]
@@ -1147,8 +873,6 @@ pub(crate) mod tests {
                 profession_id: ProfessionId(1),
                 hotbar_leaf_ids: vec![100, 200],
             }],
-            vec![],
-            vec![],
         )
         .unwrap();
         assert_eq!(t.hotbar_slots(), &[HotbarSlotId(1), HotbarSlotId(2)]);
@@ -1192,12 +916,10 @@ pub(crate) mod tests {
             base_skins: ProfessionBaseSkins::default(),
         };
         let slots = || vec![HotbarSlotId(1), HotbarSlotId(2)];
-        assert!(GameTables::from_rows(vec![], vec![], vec![], vec![], vec![]).is_err());
+        assert!(GameTables::from_rows(vec![], vec![], vec![]).is_err());
         assert!(
             GameTables::from_rows(
                 vec![HotbarSlotId(1), HotbarSlotId(1)],
-                vec![],
-                vec![],
                 vec![],
                 vec![]
             )
@@ -1207,8 +929,6 @@ pub(crate) mod tests {
             GameTables::from_rows(
                 slots(),
                 vec![base(1, 1), base(2, 1)],
-                vec![],
-                vec![],
                 vec![]
             )
             .is_err()
@@ -1218,7 +938,7 @@ pub(crate) mod tests {
             ..base(11, 1)
         };
         assert!(
-            GameTables::from_rows(slots(), vec![base(1, 1), orphan], vec![], vec![], vec![])
+            GameTables::from_rows(slots(), vec![base(1, 1), orphan], vec![])
                 .is_err()
         );
         let wrong_len = DefaultLoadoutRow {
@@ -1226,7 +946,7 @@ pub(crate) mod tests {
             hotbar_leaf_ids: vec![100],
         };
         assert!(
-            GameTables::from_rows(slots(), vec![base(1, 1)], vec![wrong_len], vec![], vec![])
+            GameTables::from_rows(slots(), vec![base(1, 1)], vec![wrong_len])
                 .is_err()
         );
         let dup_leaf = DefaultLoadoutRow {
@@ -1234,7 +954,7 @@ pub(crate) mod tests {
             hotbar_leaf_ids: vec![100, 100],
         };
         assert!(
-            GameTables::from_rows(slots(), vec![base(1, 1)], vec![dup_leaf], vec![], vec![])
+            GameTables::from_rows(slots(), vec![base(1, 1)], vec![dup_leaf])
                 .is_err()
         );
     }
@@ -1263,24 +983,6 @@ pub(crate) mod tests {
                 .base_profession(CharacterClassId(class_id))
                 .unwrap_or_else(|| panic!("class {class_id} has no base profession"));
             assert!(t.default_hotbar(profession).is_some());
-            let levels = t.confirmed_skill_levels(profession, &[]);
-            assert!(!levels.is_empty());
-            assert!(levels.iter().all(|entry| entry.level == 1));
         }
-        // 当前项目统一上限为 99，固定动作与其他已学技能使用相同规则。
-        let upgrade = |level| {
-            t.skill_upgrade(
-                CharacterClassId(1),
-                ProfessionId(1),
-                ProfessionId(1),
-                SkillLeafId(10010),
-                100,
-                level,
-                level,
-            )
-        };
-        assert_eq!(upgrade(1), Ok(2));
-        assert_eq!(upgrade(98), Ok(99));
-        assert_eq!(upgrade(99), Err(SkillUpgradeError::LevelLimit));
     }
 }

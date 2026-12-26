@@ -78,7 +78,6 @@ async fn seed(pool: PgPool) -> (PlayerSessionDelegate, CharacterInfo) {
         profession_id: 1,
         level: 100,
         skill_slots: slots([100, 0, 300]),
-        skill_levels: tables.confirmed_skill_levels(ProfessionId(1), &[]),
         ..Default::default()
     };
     let shared = GameShared::new(pool, tables, BackendSession::new(SERVICE_ID_GAME, 1));
@@ -245,10 +244,6 @@ async fn profession_postgres_retry_preserves_manual_slots_and_rejects_stale_save
         assert_eq!((transfer.code, transfer.profession_id), (0, 12));
         expected.profession_id = 12;
         expected.skill_slots = slots([0, 1200, 0]);
-        expected.skill_levels = player
-            .shared
-            .tables
-            .confirmed_skill_levels(ProfessionId(12), &expected.skill_levels);
         assert_eq!(transfer.slots, expected.skill_slots);
         assert_state(&player, &expected).await;
 

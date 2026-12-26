@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
 use protocol::types::{
-    CharacterInfo, EquipmentInfo, FashionInfo, PetInfo, SkillLevelInfo, SkillSlotInfo,
+    CharacterInfo, EquipmentInfo, FashionInfo, PetInfo, SkillSlotInfo,
 };
 
 use super::GameShared;
@@ -42,14 +42,6 @@ impl GameShared {
         character_id: i64,
     ) -> Result<CharacterProgress, sqlx::Error> {
         let rows = progress::load_progress(&self.pool, character_id).await?;
-        let skill_levels = rows
-            .skill_levels
-            .into_iter()
-            .map(|row| SkillLevelInfo {
-                leaf_id: row.leaf_id,
-                level: row.level,
-            })
-            .collect();
         Ok(CharacterProgress {
             skill_slots: rows
                 .skill_slots
@@ -59,7 +51,6 @@ impl GameShared {
                     leaf_id: row.leaf_id,
                 })
                 .collect(),
-            skill_levels,
             story_seen: rows.story_seen,
             pets: rows
                 .pets
@@ -84,16 +75,13 @@ impl GameShared {
         self.validate_character_loadout(&row)?;
 
         let (fashions, equipments) = self.load_character_lists(character_id).await?;
-        let mut progress = self.load_character_progress(character_id).await?;
+        let progress = self.load_character_progress(character_id).await?;
         if !progress.skill_slots.is_empty() {
             crate::repository::skills::validate_slots(&self.tables, &progress.skill_slots)
                 .map_err(|err| {
                     sqlx::Error::Protocol(format!("character {character_id}: {}", err.message()))
                 })?;
         }
-        progress.skill_levels = self
-            .tables
-            .confirmed_skill_levels(ProfessionId(row.profession_id), &progress.skill_levels);
         Ok(Some(row_to_character(row, fashions, equipments, progress)))
     }
 
@@ -105,33 +93,15 @@ impl GameShared {
 
         let ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
         let mut lists = self.load_lists_for_ids(&ids).await?;
-        let mut levels: HashMap<i64, Vec<SkillLevelInfo>> = HashMap::new();
-        for row in character::load_skill_levels(&self.pool, &ids).await? {
-            levels
-                .entry(row.character_id)
-                .or_default()
-                .push(SkillLevelInfo {
-                    leaf_id: row.leaf_id,
-                    level: row.level,
-                });
-        }
         let mut out = Vec::with_capacity(rows.len());
         for row in rows {
             self.validate_character_loadout(&row)?;
             let (fashions, equipments) = lists.remove(&row.id).unwrap_or_default();
-            let skill_levels = self.tables.confirmed_skill_levels(
-                ProfessionId(row.profession_id),
-                &levels.remove(&row.id).unwrap_or_default(),
-            );
-            // 列表也返回确认的养成等级，其余重进度由选角加载。
             out.push(row_to_character(
                 row,
                 fashions,
                 equipments,
-                CharacterProgress {
-                    skill_levels,
-                    ..Default::default()
-                },
+                CharacterProgress::default(),
             ));
         }
         Ok(out)

@@ -188,10 +188,7 @@ impl PlayerSessionDelegate {
             skin_id,
             fashions,
             equipments,
-            crate::values::CharacterProgress {
-                skill_levels: self.shared.tables.confirmed_skill_levels(profession, &[]),
-                ..Default::default()
-            },
+            crate::values::CharacterProgress::default(),
         )))
     }
 

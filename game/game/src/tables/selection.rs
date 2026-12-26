@@ -1,4 +1,4 @@
-use super::{CharacterClassId, GameTables, ProfessionId, SkillLeafId, eval_rows};
+use super::{CharacterClassId, GameTables, ProfessionId, SkillLeafId, eval_rows, number};
 use anyhow::{Context, bail, ensure};
 use mlua::{Lua, Table, Value};
 use std::collections::{HashMap, HashSet};
@@ -63,17 +63,10 @@ impl GameTables {
 
 // mlua 的 bool 转换沿用 Lua 真值规则，缺字段和数字不得被当成有效开关。
 fn flag(row: &Table, name: &str) -> anyhow::Result<bool> {
-    let Value::Boolean(value) = row.get(name)? else {
+    let Value::Boolean(value) = row.raw_get(name)? else {
         bail!("expected boolean {name}")
     };
     Ok(value)
-}
-
-fn number(row: &Table, name: &str) -> anyhow::Result<i32> {
-    let Value::Integer(value) = row.get(name)? else {
-        bail!("expected integer {name}")
-    };
-    i32::try_from(value).with_context(|| format!("{name} is outside int32"))
 }
 
 impl SelectionRules {
@@ -101,22 +94,25 @@ impl SelectionRules {
                 id.0
             );
         }
+        // 叶 id 是全表主键，不能只在可装配的主动叶索引中判重。
+        let mut leaf_ids = HashSet::with_capacity(leaves.len());
         for row in leaves {
             let id = SkillLeafId(number(row, "id")?);
+            ensure!(leaf_ids.insert(id), "duplicate skill_leaf id {}", id.0);
             let activation = number(row, "activation")?;
             let basic = number(row, "basicAction")?;
+            let skill = SkillId(number(row, "skillId")?);
             // 仍校验源字段，但禁用只由战斗端在施放时按共享实例判定。
             flag(row, "pvpForbidden")?;
             ensure!(
-                id.0 >= 0 && matches!(activation, 1 | 2),
-                "invalid skill_leaf {} or activation",
+                id.0 >= 0 && matches!(activation, 1 | 2) && (0..=4).contains(&basic),
+                "invalid skill_leaf {} id, activation or basicAction",
                 id.0
             );
             // 0 是空槽，即使源表保留同号资料也不是一个可绑定的入口。
             if id.0 == 0 || activation != 1 || basic != 0 {
                 continue;
             }
-            let skill = SkillId(number(row, "skillId")?);
             ensure!(
                 skills.contains(&skill),
                 "skill_leaf {} has unknown skill {}",
@@ -129,8 +125,11 @@ impl SelectionRules {
         let mut spines = HashSet::new();
         for row in rows("res_spine")? {
             let id = SpineId(number(&row, "id")?);
+            let Value::String(file_name) = row.raw_get("fileName")? else {
+                bail!("expected string fileName for res_spine {}", id.0);
+            };
             ensure!(
-                id.0 > 0 && spines.insert(id) && !row.get::<String>("fileName")?.trim().is_empty(),
+                id.0 > 0 && spines.insert(id) && !file_name.to_str()?.trim().is_empty(),
                 "invalid or duplicate res_spine {}",
                 id.0
             );
@@ -153,9 +152,10 @@ impl SelectionRules {
                 "invalid or duplicate create_role {}",
                 class.0
             );
+            let role_id = number(&row, "roleId")?;
             if flag(&row, "enabled")? {
                 ensure!(
-                    tables.base_profession(class).is_some() && number(&row, "roleId")? > 0,
+                    tables.base_profession(class).is_some() && role_id > 0,
                     "invalid enabled create_role {}",
                     class.0
                 );
@@ -186,7 +186,7 @@ impl SelectionRules {
             // 资料职业只豁免资源表命中，挂件资料和主动叶仍须完整。零仅表示玩家默认选择。
             ensure!(
                 spine.0 > 0
-                    && matches!(row.get::<Value>("spineAnim")?, Value::String(anim) if !anim.as_bytes().is_empty()),
+                    && matches!(row.raw_get::<Value>("spineAnim")?, Value::String(anim) if !anim.as_bytes().is_empty()),
                 "weapon ({}, {}) requires positive spineId and nonempty spineAnim",
                 weapon.0,
                 class.0
@@ -234,7 +234,7 @@ impl SelectionRules {
 
 #[cfg(test)]
 pub(super) mod tests {
-    use super::super::{SkillUpgradeError, tests::sample_tables};
+    use super::super::tests::sample_tables;
     use super::*;
 
     const SOURCE: &str = r#"
@@ -270,7 +270,7 @@ pub(super) mod tests {
     fn fixture(source: &str) -> anyhow::Result<GameTables> {
         let lua = Lua::new();
         let data: Table = lua.load(source).eval()?;
-        let rows = |name: &str| -> anyhow::Result<Vec<Table>> { Ok(data.get(name)?) };
+        let rows = |name: &str| super::super::read_rows(&data.raw_get(name)?);
         let mut tables = sample_tables();
         tables.selection = SelectionRules::build(&rows, &rows("skill_leaf")?, &tables)?;
         Ok(tables)
@@ -278,6 +278,55 @@ pub(super) mod tests {
 
     pub(crate) fn selection_tables() -> GameTables {
         fixture(SOURCE).unwrap()
+    }
+
+    fn assert_duplicate_leaf(source: &str, id: i32) {
+        let err = fixture(source).expect_err(&format!("accepted duplicate skill_leaf id {id}"));
+        assert_eq!(err.to_string(), format!("duplicate skill_leaf id {id}"));
+    }
+
+    #[test]
+    fn leaf_identity_rejects_identical_active_rows() {
+        let row = "{id=200, activation=1, basicAction=0, skillId=90, pvpForbidden=false},";
+        assert_duplicate_leaf(&SOURCE.replace(row, &row.repeat(2)), 200);
+    }
+
+    #[test]
+    fn leaf_identity_rejects_active_rows_with_different_skills() {
+        assert_duplicate_leaf(&SOURCE.replace("id=207,", "id=200,"), 200);
+    }
+
+    #[test]
+    fn leaf_identity_rejects_filtered_rows_before_active() {
+        for filtered in [202, 203] {
+            assert_duplicate_leaf(&SOURCE.replace(&format!("id={filtered},"), "id=207,"), 207);
+        }
+    }
+
+    #[test]
+    fn leaf_identity_rejects_filtered_rows_after_active() {
+        for filtered in [202, 203] {
+            assert_duplicate_leaf(&SOURCE.replace(&format!("id={filtered},"), "id=200,"), 200);
+        }
+    }
+
+    #[test]
+    fn leaf_identity_rejects_duplicates_between_passive_and_basic() {
+        assert_duplicate_leaf(&SOURCE.replace("id=203,", "id=202,"), 202);
+    }
+
+    #[test]
+    fn leaf_identity_rejects_duplicate_zero() {
+        assert_duplicate_leaf(&SOURCE.replace("id=207,", "id=0,"), 0);
+    }
+
+    #[test]
+    fn leaf_identity_allows_distinct_leaves_for_one_skill() {
+        let tables = fixture(SOURCE).unwrap();
+        for id in [201, 206] {
+            assert_eq!(tables.selection.active[&SkillLeafId(id)], SkillId(91));
+            tables.validate_hotbar_leaf(id).unwrap();
+        }
     }
 
     #[test]
@@ -314,18 +363,6 @@ pub(super) mod tests {
         for leaf in [-1, 0, 202, 203, 999] {
             assert!(t.validate_hotbar_leaf(leaf).is_err());
         }
-        assert_eq!(
-            t.skill_upgrade(
-                CharacterClassId(1),
-                ProfessionId(1),
-                ProfessionId(1),
-                SkillLeafId(200),
-                100,
-                1,
-                1
-            ),
-            Err(SkillUpgradeError::NotLearned)
-        );
     }
 
     #[test]
@@ -419,6 +456,16 @@ pub(super) mod tests {
     #[test]
     fn malformed_lua_selection_fails_at_load() {
         for (field, replacement) in [
+            ("{id=93}", "{id=93}, [6]={id=94}"),
+            ("skill_leaf = {", "skill_leaf = {hidden={},"),
+            ("id=202,", "id='202',"),
+            ("id=203,", "id=203.5,"),
+            ("skillId=0", "skillId=nil"),
+            ("basicAction=1", "basicAction=99"),
+            ("roleId=40", "roleId=nil"),
+            ("fileName='/a'", "fileName=123"),
+            ("defaultWeapon=0", "defaultWeapon='0'"),
+            ("id=8, baseClassId=1", "id=8, baseClassId=1.5"),
             ("id=9, baseClassId=2", "id=8, baseClassId=2"),
             ("id=8, baseClassId=1", "id=0, baseClassId=1"),
             ("activeLeafId=200", "activeLeafId=999"),

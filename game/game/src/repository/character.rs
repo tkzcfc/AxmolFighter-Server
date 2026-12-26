@@ -110,22 +110,3 @@ pub(crate) async fn load_equipments(
     .fetch_all(pool)
     .await
 }
-
-#[derive(sqlx::FromRow)]
-pub(crate) struct CharacterSkillLevelRow {
-    pub character_id: i64,
-    pub leaf_id: i32,
-    pub level: i32,
-}
-
-pub(crate) async fn load_skill_levels(
-    pool: &PgPool,
-    ids: &[i64],
-) -> Result<Vec<CharacterSkillLevelRow>, sqlx::Error> {
-    sqlx::query_as::<_, CharacterSkillLevelRow>(
-        "SELECT character_id, leaf_id, level FROM character_skill_levels WHERE character_id = ANY($1) ORDER BY leaf_id ASC",
-    )
-    .bind(ids)
-    .fetch_all(pool)
-    .await
-}

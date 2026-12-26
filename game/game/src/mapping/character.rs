@@ -88,7 +88,6 @@ pub(crate) fn character_to_proto(
         fashions,
         equipments,
         skill_slots: progress.skill_slots,
-        skill_levels: progress.skill_levels,
         story_seen: progress.story_seen,
         pets: progress.pets,
         active_pet_id,

@@ -69,8 +69,6 @@ pub enum MessageType {
     GamePetSyncResp(super::game::PetSyncResp),
     GameProfessionChangeReq(super::game::ProfessionChangeReq),
     GameProfessionChangeResp(super::game::ProfessionChangeResp),
-    GameSkillUpgradeReq(super::game::SkillUpgradeReq),
-    GameSkillUpgradeResp(super::game::SkillUpgradeResp),
     GameStoryCompleteReq(super::game::StoryCompleteReq),
     GameStoryCompleteResp(super::game::StoryCompleteResp),
     GameWeaponSelectReq(super::game::WeaponSelectReq),
@@ -460,16 +458,6 @@ impl From<super::game::ProfessionChangeResp> for MessageType {
         MessageType::GameProfessionChangeResp(v)
     }
 }
-impl From<super::game::SkillUpgradeReq> for MessageType {
-    fn from(v: super::game::SkillUpgradeReq) -> Self {
-        MessageType::GameSkillUpgradeReq(v)
-    }
-}
-impl From<super::game::SkillUpgradeResp> for MessageType {
-    fn from(v: super::game::SkillUpgradeResp) -> Self {
-        MessageType::GameSkillUpgradeResp(v)
-    }
-}
 impl From<super::game::StoryCompleteReq> for MessageType {
     fn from(v: super::game::StoryCompleteReq) -> Self {
         MessageType::GameStoryCompleteReq(v)
@@ -818,8 +806,6 @@ pub fn get_message_id(message: &MessageType) -> Option<u32> {
         MessageType::GamePetSyncResp(_) => Some(1507u32),
         MessageType::GameProfessionChangeReq(_) => Some(1508u32),
         MessageType::GameProfessionChangeResp(_) => Some(1509u32),
-        MessageType::GameSkillUpgradeReq(_) => Some(1510u32),
-        MessageType::GameSkillUpgradeResp(_) => Some(1511u32),
         MessageType::GameStoryCompleteReq(_) => Some(1512u32),
         MessageType::GameStoryCompleteResp(_) => Some(1513u32),
         MessageType::GameWeaponSelectReq(_) => Some(1516u32),
@@ -1142,14 +1128,6 @@ pub fn decode_message(message_id: u32, bytes: &[u8]) -> Result<MessageType, Deco
             Ok(message) => Ok(MessageType::GameProfessionChangeResp(message)),
             Err(err) => Err(err),
         },
-        1510u32 => match super::game::SkillUpgradeReq::decode(bytes) {
-            Ok(message) => Ok(MessageType::GameSkillUpgradeReq(message)),
-            Err(err) => Err(err),
-        },
-        1511u32 => match super::game::SkillUpgradeResp::decode(bytes) {
-            Ok(message) => Ok(MessageType::GameSkillUpgradeResp(message)),
-            Err(err) => Err(err),
-        },
         1512u32 => match super::game::StoryCompleteReq::decode(bytes) {
             Ok(message) => Ok(MessageType::GameStoryCompleteReq(message)),
             Err(err) => Err(err),
@@ -1445,8 +1423,6 @@ pub fn encode_message(message: &MessageType) -> Option<(u32, Vec<u8>)> {
         MessageType::GamePetSyncResp(msg) => Some((1507u32, msg.encode_to_vec())),
         MessageType::GameProfessionChangeReq(msg) => Some((1508u32, msg.encode_to_vec())),
         MessageType::GameProfessionChangeResp(msg) => Some((1509u32, msg.encode_to_vec())),
-        MessageType::GameSkillUpgradeReq(msg) => Some((1510u32, msg.encode_to_vec())),
-        MessageType::GameSkillUpgradeResp(msg) => Some((1511u32, msg.encode_to_vec())),
         MessageType::GameStoryCompleteReq(msg) => Some((1512u32, msg.encode_to_vec())),
         MessageType::GameStoryCompleteResp(msg) => Some((1513u32, msg.encode_to_vec())),
         MessageType::GameWeaponSelectReq(msg) => Some((1516u32, msg.encode_to_vec())),
@@ -1574,8 +1550,6 @@ pub fn get_message_size(message: &MessageType) -> usize {
         MessageType::GamePetSyncResp(msg) => msg.encoded_len(),
         MessageType::GameProfessionChangeReq(msg) => msg.encoded_len(),
         MessageType::GameProfessionChangeResp(msg) => msg.encoded_len(),
-        MessageType::GameSkillUpgradeReq(msg) => msg.encoded_len(),
-        MessageType::GameSkillUpgradeResp(msg) => msg.encoded_len(),
         MessageType::GameStoryCompleteReq(msg) => msg.encoded_len(),
         MessageType::GameStoryCompleteResp(msg) => msg.encoded_len(),
         MessageType::GameWeaponSelectReq(msg) => msg.encoded_len(),
@@ -1703,8 +1677,6 @@ pub fn encode_raw_message(message: &MessageType, buf: &mut impl BufMut) {
         MessageType::GamePetSyncResp(msg) => msg.encode_raw(buf),
         MessageType::GameProfessionChangeReq(msg) => msg.encode_raw(buf),
         MessageType::GameProfessionChangeResp(msg) => msg.encode_raw(buf),
-        MessageType::GameSkillUpgradeReq(msg) => msg.encode_raw(buf),
-        MessageType::GameSkillUpgradeResp(msg) => msg.encode_raw(buf),
         MessageType::GameStoryCompleteReq(msg) => msg.encode_raw(buf),
         MessageType::GameStoryCompleteResp(msg) => msg.encode_raw(buf),
         MessageType::GameWeaponSelectReq(msg) => msg.encode_raw(buf),
@@ -1833,8 +1805,6 @@ pub fn serialize_to_json(message: &MessageType) -> serde_json::Result<String> {
         MessageType::GamePetSyncResp(msg) => serde_json::to_string(&msg),
         MessageType::GameProfessionChangeReq(msg) => serde_json::to_string(&msg),
         MessageType::GameProfessionChangeResp(msg) => serde_json::to_string(&msg),
-        MessageType::GameSkillUpgradeReq(msg) => serde_json::to_string(&msg),
-        MessageType::GameSkillUpgradeResp(msg) => serde_json::to_string(&msg),
         MessageType::GameStoryCompleteReq(msg) => serde_json::to_string(&msg),
         MessageType::GameStoryCompleteResp(msg) => serde_json::to_string(&msg),
         MessageType::GameWeaponSelectReq(msg) => serde_json::to_string(&msg),

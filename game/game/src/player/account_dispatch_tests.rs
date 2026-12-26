@@ -182,7 +182,6 @@ fn handled_requests() -> Vec<MessageType> {
         MessageType::GameSkillSlotsSyncReq(SkillSlotsSyncReq::default()),
         MessageType::GamePetSyncReq(PetSyncReq::default()),
         MessageType::GameProfessionChangeReq(ProfessionChangeReq::default()),
-        MessageType::GameSkillUpgradeReq(SkillUpgradeReq::default()),
         MessageType::GameStoryCompleteReq(StoryCompleteReq::default()),
     ]
 }
@@ -197,7 +196,6 @@ fn nine_write_list_select() -> Vec<MessageType> {
         MessageType::GameSkillSlotsSyncReq(SkillSlotsSyncReq::default()),
         MessageType::GamePetSyncReq(PetSyncReq::default()),
         MessageType::GameProfessionChangeReq(ProfessionChangeReq::default()),
-        MessageType::GameSkillUpgradeReq(SkillUpgradeReq::default()),
     ]
 }
 
@@ -227,7 +225,6 @@ fn resp_code(msg: &MessageType) -> i32 {
         MessageType::GameSkillSlotsSyncResp(r) => r.code,
         MessageType::GamePetSyncResp(r) => r.code,
         MessageType::GameProfessionChangeResp(r) => r.code,
-        MessageType::GameSkillUpgradeResp(r) => r.code,
         MessageType::GameStoryCompleteResp(r) => r.code,
         _ => panic!("unexpected response variant"),
     }
@@ -241,7 +238,7 @@ async fn abort_join(join: tokio::task::JoinHandle<anyhow::Result<MessageType>>) 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn queued_all_handled_non_login_register_requests_cannot_dispatch_while_permit_held() {
     let requests = handled_requests();
-    assert_eq!(requests.len(), 26);
+    assert_eq!(requests.len(), 25);
     let shared = closed_pool_shared().await;
     let delegate = Arc::new(player(SESSION, shared.clone()));
     occupy(&delegate, ACCOUNT, SESSION, &character(11));
@@ -254,7 +251,7 @@ async fn queued_all_handled_non_login_register_requests_cannot_dispatch_while_pe
     shared
         .account
         .account_gate
-        .wait_until_waiting(ACCOUNT, 26)
+        .wait_until_waiting(ACCOUNT, 25)
         .await;
     assert_eq!(delegate.handler_entries(), 0);
     for join in joins {
@@ -289,7 +286,7 @@ async fn queued_all_handled_non_login_register_requests_cannot_dispatch_while_pe
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn queued_nine_writes_list_select_return_replaced_401_without_sql_on_closed_pool() {
     let requests = nine_write_list_select();
-    assert_eq!(requests.len(), 9);
+    assert_eq!(requests.len(), 8);
     let shared = closed_pool_shared().await;
     let delegate = Arc::new(player(SESSION, shared.clone()));
     occupy(&delegate, ACCOUNT, SESSION, &character(11));
@@ -302,7 +299,7 @@ async fn queued_nine_writes_list_select_return_replaced_401_without_sql_on_close
     shared
         .account
         .account_gate
-        .wait_until_waiting(ACCOUNT, 9)
+        .wait_until_waiting(ACCOUNT, 8)
         .await;
     shared
         .account

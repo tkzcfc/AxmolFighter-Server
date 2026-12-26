@@ -9,7 +9,6 @@ mod fashion_defaults;
 mod pg_test_support;
 mod profession;
 mod progress;
-mod skill_upgrade;
 mod story;
 mod weapon;
 
@@ -299,7 +298,6 @@ impl PlayerSessionDelegate {
             MessageType::GameProfessionChangeReq(req) => {
                 self.handle_profession_change(req).await.into()
             }
-            MessageType::GameSkillUpgradeReq(req) => self.handle_skill_upgrade(req).await.into(),
             MessageType::GameStoryCompleteReq(req) => self.handle_story_complete(req).await.into(),
             MessageType::GameWeaponSelectReq(req) => self.handle_weapon_select(req).await.into(),
             other => {

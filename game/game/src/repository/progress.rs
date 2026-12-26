@@ -1,5 +1,5 @@
 use protocol::types::{FashionInfo, PetInfo};
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::PgPool;
 use tracing::warn;
 
 // 保持按调用方模块筛选日志时，事务各阶段的告警仍在同一目标下。
@@ -11,16 +11,9 @@ pub(crate) struct SkillSlotRow {
     pub leaf_id: i32,
 }
 
-#[derive(sqlx::FromRow)]
-pub(crate) struct SkillLevelRow {
-    pub leaf_id: i32,
-    pub level: i32,
-}
-
 pub(crate) struct ProgressRows {
     pub skill_slots: Vec<SkillSlotRow>,
     pub pets: Vec<(i32, i32, i32)>,
-    pub skill_levels: Vec<SkillLevelRow>,
     pub story_seen: Vec<i64>,
 }
 
@@ -42,13 +35,6 @@ pub(crate) async fn load_progress(
     .fetch_all(pool)
     .await?;
 
-    let skill_levels = sqlx::query_as::<_, SkillLevelRow>(
-        "SELECT leaf_id, level FROM character_skill_levels WHERE character_id = $1 ORDER BY leaf_id ASC",
-    )
-    .bind(character_id)
-    .fetch_all(pool)
-    .await?;
-
     let story_seen = sqlx::query_scalar::<_, i64>(
         "SELECT story_id FROM character_story_seen WHERE character_id = $1 ORDER BY story_id ASC",
     )
@@ -59,7 +45,6 @@ pub(crate) async fn load_progress(
     Ok(ProgressRows {
         skill_slots,
         pets,
-        skill_levels,
         story_seen,
     })
 }

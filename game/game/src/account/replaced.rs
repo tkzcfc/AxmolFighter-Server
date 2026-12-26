@@ -140,13 +140,6 @@ pub(crate) fn replaced_401(msg: &MessageType) -> MessageType {
             ..Default::default()
         }
         .into(),
-        MessageType::GameSkillUpgradeReq(req) => SkillUpgradeResp {
-            code: 401,
-            message: MESSAGE.to_string(),
-            leaf_id: req.leaf_id,
-            ..Default::default()
-        }
-        .into(),
         MessageType::GameStoryCompleteReq(req) => StoryCompleteResp {
             code: 401,
             message: MESSAGE.to_string(),
