@@ -10,20 +10,21 @@
 #include "mugen/sim/BattleBootstrap.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/input/InputSampler.h"
-#include <optional>
 #include "mugen/sim/net/NetBattleSync.h"
 #include "mugen/sim/net/NetCodec.h"
 #include "mugen/sim/view/WorldView.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <deque>
 #include <map>
-#include <set>
 #include <memory>
+#include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -200,20 +201,18 @@ double elapsedMs(std::chrono::steady_clock::time_point begin)
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
 }
 
-// 测试客户端使用的本地输入延迟模式：默认自动；对比实验里切到 Off 以复现「没有本地输入延迟」的旧行为。
-mugen::sim::net::LocalDelayMode g_localDelayMode = mugen::sim::net::LocalDelayMode::Auto;
-// 测试客户端对端英雄表现层轨迹的纠正平滑档位：默认与 WorldPresenter 一致（对端用 Remote）；对比实验里切回 Local。
-mugen::CorrectionProfile g_remoteProfile = mugen::CorrectionProfile::Remote;
-
 // 复刻 NetBattleMode 的网络与预测逻辑（不含引擎表现层）。
 class TestClient
 {
 public:
     // 断线重连的新客户端收到 resume=true 的开始参数：它只引导帧 0 的世界，
     // 必须等快照复位后才允许推进，绝不能从帧 0 重新模拟到当前帧。
-    TestClient(std::uint32_t session, std::int64_t clockDomainOffsetMs)
-        : m_session(session), m_domainOffsetMs(clockDomainOffsetMs)
+    TestClient(std::uint32_t session, std::int64_t clockDomainOffsetMs,
+               mugen::sim::net::LocalDelayMode mode = mugen::sim::net::LocalDelayMode::Auto,
+               mugen::CorrectionProfile profile = mugen::CorrectionProfile::Remote)
+        : m_session(session), m_domainOffsetMs(clockDomainOffsetMs), m_localDelayMode(mode)
     {
+        remoteTrack.setProfile(profile);
     }
 
     // 本地单调时钟（毫秒），与服务器时钟域相差固定偏移。
@@ -222,11 +221,42 @@ public:
         return static_cast<std::uint64_t>(static_cast<std::int64_t>(kClockBaseMs) + m_domainOffsetMs + now / 1000);
     }
 
-    void onStart(const PB::Battle::BattleStartPush& push, Micros now)
+    // 正常线路只交付有序的房间推送。乱序、重发探针直接走同一个 onFrames 入口。
+    [[nodiscard]] bool deliver(const Message& message, Micros now)
     {
+        if (message.kind == Message::Kind::Start)
+        {
+            PB::Battle::BattleStartPush push;
+            if (!push.ParseFromString(message.bytes))
+                return fail("client parses start push");
+            return onStart(push, now);
+        }
+        if (message.kind == Message::Kind::Snapshot)
+        {
+            PB::Battle::BattleSnapshotPush push;
+            if (!push.ParseFromString(message.bytes))
+                return fail("client parses snapshot push");
+            return onSnapshot(push, now);
+        }
+        PB::Battle::BattleFramesPush push;
+        if (message.kind != Message::Kind::Frames || !push.ParseFromString(message.bytes))
+            return fail("client parses frames push");
+        if (!onFrames(push, now))
+            return false;
+        if (m_sync->authoritativeThrough() < push.server_frame())
+            return fail("ordered room pushes confirm every frame through the server frontier");
+        return true;
+    }
+
+    [[nodiscard]] bool onStart(const PB::Battle::BattleStartPush& push, Micros now)
+    {
+        if (m_started)
+            return true;  // 重复开始包不得重挂世界或清空确认基线。
         mugen::sim::WorldSetup setup;
         const bool decoded = mugen::sim::net::decodeWorldSetup(push.setup(), setup);
         expect(decoded, "client decodes WorldSetup");
+        if (!decoded)
+            return false;
         m_battleId  = push.battle_id();
         m_awaitSnapshot = push.resume();
         m_localSlot = push.local_slot();
@@ -235,38 +265,49 @@ public:
         mugen::sim::World world;
         const auto heroes = mugen::sim::bootstrapBattle(world, setup);
         expect(!heroes.empty(), "client bootstraps battle world");
+        if (heroes.empty())
+            return false;
 
         mugen::sim::net::NetBattleSyncConfig config;
         config.inputDelayFrames = push.input_delay_frames();
         config.frameMs          = m_frameMs;
-        config.localDelayMode   = g_localDelayMode;
+        config.localDelayMode   = m_localDelayMode;
         m_sync = std::make_unique<mugen::sim::net::NetBattleSync>(m_localSlot, push.slot_count(), config);
         m_sync->start(std::move(world), push.start_server_time_ms(), localNowMs(now));
-        remoteTrack.setProfile(g_remoteProfile);
+        if (m_sync->session().currentFrame() != 0 || m_sync->authoritativeThrough() != 0 ||
+            m_sync->session().confirmedFrame() != 0)
+            return fail("start establishes the initial frame-zero baseline");
         m_started = true;
+        return true;
     }
 
     // 对应 NetBattleMode::onSnapshot：复位世界并以快照服务器时间重置时钟。
-    void onSnapshot(const PB::Battle::BattleSnapshotPush& push, Micros now)
+    [[nodiscard]] bool onSnapshot(const PB::Battle::BattleSnapshotPush& push, Micros now)
     {
-        if (!m_started)
-            return;
+        if (!m_started || push.battle_id() != m_battleId)
+            return fail("snapshot belongs to the started battle");
         mugen::ByteBuffer buffer;
         for (const char byte : push.world())
             buffer.writeByte(static_cast<std::uint8_t>(byte));
         buffer.writeFinish();
         const bool ok = m_sync->resync(push.frame(), buffer, m_sampler);
         expect(ok, "client applies snapshot");
+        if (!ok)
+            return false;
+        if (m_sync->session().currentFrame() != push.frame() || m_sync->authoritativeThrough() != push.frame() ||
+            m_sync->session().confirmedFrame() != push.frame())
+            return fail("snapshot resets both confirmation frontiers to its actual frame");
         m_sync->resetClock(push.server_time_ms(), localNowMs(now));
         ticksBeforeSnapshot = ticks;
         frameAfterSnapshot  = m_sync->session().currentFrame();
         m_awaitSnapshot     = false;
+        return true;
     }
 
-    void onFrames(const PB::Battle::BattleFramesPush& push, Micros now)
+    [[nodiscard]] bool onFrames(const PB::Battle::BattleFramesPush& push, Micros now)
     {
-        if (!m_started)
-            return;
+        if (!m_started || m_awaitSnapshot || push.battle_id() != m_battleId)
+            return fail("frames belong to a battle with an established baseline");
         const auto begin           = std::chrono::steady_clock::now();
         const auto resimBefore     = m_sync->session().stats().resimFrames;
         const auto rollbacksBefore = m_sync->session().stats().rollbacks;
@@ -276,11 +317,14 @@ public:
         {
             mugen::sim::FrameInput input;
             if (!mugen::sim::net::decodeFrameInput(frame.input(), input))
-                continue;
-            for (const auto& player : input.players)
-                m_sync->confirmInput(input.frame, player.slot, player);
-            for (const auto& command : input.systemCommands)
-                m_sync->confirmSystem(input.frame, command);
+                return fail("client decodes the authoritative frame");
+            if (frame.frame() != input.frame)
+                return fail("frame wrapper matches the encoded frame number");
+            // 迟到不等于过期：窗口内预测帧仍须纠错，相同整帧重发由会话幂等确认。
+            if (!m_sync->confirmAuthoritativeFrame(frame.frame(), input))
+                return fail("client accepts the complete authoritative frame");
+            if (m_sync->authoritativeThrough() != m_sync->session().confirmedFrame())
+                return fail("whole-frame and slot frontiers agree after each confirmation");
         }
         m_sync->onServerClock(push.server_frame(), push.server_time_ms(), localNowMs(now));
         mugen::sim::net::ServerInputFeedback feedback;
@@ -292,7 +336,8 @@ public:
         m_sync->onServerFeedback(feedback, localNowMs(now));
         leadMax = std::max(leadMax, m_sync->inputLeadFrames());
         delayMax = std::max(delayMax, m_sync->localInputDelayFrames());
-        m_sync->flushRollback();
+        if (!m_sync->flushRollback())
+            return fail("client flushes rollback before observing corrections or hashes");
         if (m_sync->session().stats().rollbacks != rollbacksBefore)
         {
             // 回滚在同一帧号上重推：本地英雄位置的前后差就是这次回滚的纠正量。
@@ -312,10 +357,22 @@ public:
         }
         for (const auto& hash : push.hashes())
         {
-            if (m_sync->session().hashAt(hash.frame()) != 0)
-                ++hashesCompared;
-            if (m_sync->checkServerHash(hash.frame(), hash.hash()))
+            if (hash.hash() == 0 || hash.frame() > m_sync->authoritativeThrough())
+                return fail("server hash covers a continuous authoritative frame");
+            // 开局阻塞时确认可先于模拟；缺本地快照不能算匹配，重发也不能增加覆盖帧数。
+            const auto local = m_sync->session().hashAt(hash.frame());
+            const auto matches = m_sync->hashMatchCount();
+            if (m_sync->checkServerHash(hash.frame(), hash.hash()) || (local != 0 && local != hash.hash()))
+            {
                 ++hashMismatches;
+                return fail("client hash matches the server after rollback");
+            }
+            if (local != 0)
+            {
+                if (m_sync->hashMatchCount() != matches + 1)
+                    return fail("sync records the comparable server hash");
+                comparedHashFrames.insert(hash.frame());
+            }
         }
         const double ms = elapsedMs(begin);
         ++perf.framesCalls;
@@ -323,6 +380,7 @@ public:
         perf.framesMsMax = std::max(perf.framesMsMax, ms);
         perf.maxResimInCall = std::max(perf.maxResimInCall, m_sync->session().stats().resimFrames - resimBefore);
         m_frameMsSoFar += ms;
+        return true;
     }
 
     // 对应 NetBattleMode::onUpdate 的推进部分；返回需要上送的 BattleInputPush。
@@ -447,8 +505,8 @@ public:
     ClientPerf perf;
     PresenterProbe probe;
     int hashMismatches = 0;
-    // 与服务器哈希实际对账成功的次数（排除已被覆盖、无法比较的帧）。
-    int hashesCompared = 0;
+    // 实际对账成功的不同帧号，不包含缺失的本地快照。
+    std::set<std::uint64_t> comparedHashFrames;
     // 本客户端累计推进的逻辑帧数，以及收到快照时已推进的帧数。
     std::uint64_t ticks               = 0;
     std::uint64_t ticksBeforeSnapshot = 0;
@@ -462,6 +520,14 @@ public:
     int resendConflicts = 0;
 
 private:
+    bool fail(const char* reason) const
+    {
+        std::printf("  client session=%u battle=%u ticks=%llu\n", m_session, m_battleId,
+                    static_cast<unsigned long long>(ticks));
+        expect(false, reason);
+        return false;
+    }
+
     static constexpr std::uint32_t kMaxCatchUpFrames = 4;
     // 任意的本地时钟基准，避免偏移样本落在 0 附近。
     static constexpr std::uint64_t kClockBaseMs = 5000000;
@@ -470,6 +536,7 @@ private:
     double m_frameMsSoFar = 0.0;
     std::uint32_t m_session = 0;
     std::int64_t m_domainOffsetMs = 0;
+    mugen::sim::net::LocalDelayMode m_localDelayMode;
     std::uint32_t m_battleId = 0;
     std::uint32_t m_localSlot = 0;
     std::uint32_t m_frameMs = 33;
@@ -483,6 +550,193 @@ mugen::sim::TransformComponent heroTransform(const mugen::sim::World& world, std
 {
     const auto entity = mugen::sim::view::playerEntity(world, slot);
     return world.ecs().get<mugen::sim::TransformComponent>(entity);
+}
+
+// 三帧方向点动：先预测到松开后的静止帧，再交付真实房间确认包。只度量逻辑轨迹。
+void testShortTapConfirmedTrajectory()
+{
+    using namespace mugen::sim;
+    constexpr std::uint32_t kBattleId = 102;
+    constexpr std::uint32_t kMover = 1001;
+    constexpr std::uint32_t kObserver = 1002;
+    constexpr std::uint32_t kPress = mugen::sim::net::kHashInterval;
+    constexpr std::uint32_t kRelease = kPress + 3;
+    constexpr std::uint32_t kEnd = kRelease + 3;
+    constexpr Micros kTickUs = static_cast<Micros>(battle::kBattleFrameMs) * 1000 + 1;
+    constexpr float kTickSec = static_cast<float>(kTickUs) / 1000000.0f;
+
+    std::printf("--- scenario: late short-tap confirmation trajectory\n");
+    Micros now = 0;
+    Wire wire;
+    WireSender sender(wire, now, 0);
+    auto room = battle::BattleRoom::create(sender, makeDuelConfig(kBattleId));
+    expect(room != nullptr, "short tap: room created");
+    if (!room)
+        return;
+    TestClient grouped(kObserver, 0), split(kObserver, 0);
+    room->markReady(kMover);
+    room->markReady(kObserver);
+    room->tick(kTickSec);
+    const auto starts = wire.popDue(now);
+    const auto start = std::find_if(starts.begin(), starts.end(), [](const Message& message) {
+        return message.kind == Message::Kind::Start && message.session == kObserver;
+    });
+    expect(start != starts.end(), "short tap: observer receives the start push");
+    if (start == starts.end() || !grouped.deliver(*start, now) || !split.deliver(*start, now))
+        return;
+
+    const auto advance = [&](std::uint32_t frame) {
+        const bool ok = grouped.sync().session().advanceTo(frame) && split.sync().session().advanceTo(frame);
+        if (!ok)
+            expect(false, "short tap: observers reach the target simulation frame");
+        return ok;
+    };
+    const auto submitDirection = [&](std::uint32_t frame, InputDirection direction) {
+        PlayerInput input;
+        input.slot = 0;
+        input.direction = direction;
+        PB::Battle::BattleInputPush push;
+        push.set_battle_id(kBattleId);
+        auto* entry = push.add_inputs();
+        entry->set_frame(frame);
+        entry->set_input(mugen::sim::net::encodePlayerInput(input));
+        room->submitInput(kMover, push);
+    };
+
+    const auto before = heroTransform(room->authority().world(), 0);
+    const auto direction = before.towardX > 0 ? InputDirection::Right : InputDirection::Left;
+    const auto sign = mugen::Fixed::fromInt(before.towardX);
+    using Push = PB::Battle::BattleFramesPush;
+    struct Sample
+    {
+        TransformComponent pose;
+        std::uint64_t hash;
+        Push push;
+    };
+    std::array<Sample, kEnd - kPress + 1> samples;
+    for (std::uint32_t frame = 1; frame <= kEnd; ++frame)
+    {
+        if (frame == kPress)
+            submitDirection(frame, direction);
+        else if (frame == kRelease)
+            submitDirection(frame, InputDirection::Neutral);
+        now += kTickUs;
+        room->tick(kTickSec);
+        const auto messages = wire.popDue(now);
+        const auto message = std::find_if(messages.begin(), messages.end(), [](const Message& value) {
+            return value.kind == Message::Kind::Frames && value.session == kObserver;
+        });
+        const bool ticked = room->authority().currentFrame() == frame && message != messages.end();
+        if (!ticked)
+        {
+            expect(false, "short tap: room emits the expected frame");
+            return;
+        }
+        if (frame < kPress)
+        {
+            if (!advance(frame) || !grouped.deliver(*message, now) || !split.deliver(*message, now))
+                return;
+            continue;
+        }
+        auto& sample = samples[frame - kPress];
+        sample.pose = heroTransform(room->authority().world(), 0);
+        sample.hash = room->authority().world().hash();
+        const bool parsed = sample.push.ParseFromString(message->bytes) && sample.push.frames_size() == 1 &&
+                            sample.push.frames(0).frame() == frame;
+        expect(parsed, "short tap: packet contains exactly the sampled authoritative frame");
+        if (!parsed)
+            return;
+    }
+
+    const auto baseX = heroTransform(grouped.sync().session().world(), 0).position.x;
+    if (!advance(kEnd))
+        return;
+    expect(heroTransform(grouped.sync().session().world(), 0).position.x == baseX &&
+               heroTransform(split.sync().session().world(), 0).position.x == baseX &&
+               grouped.sync().authoritativeThrough() == kPress - 1 && split.sync().authoritativeThrough() == kPress - 1,
+           "short tap: neither neutral prediction nor advancing the world confirms the missing tap");
+
+    const auto batch = [&](std::uint32_t first, std::uint32_t last) {
+        Push push = samples[last - kPress].push;
+        push.clear_frames();
+        push.clear_hashes();
+        for (auto frame = first; frame <= last; ++frame)
+        {
+            const auto& source = samples[frame - kPress].push;
+            *push.add_frames() = source.frames(0);
+            for (const auto& hash : source.hashes())
+                *push.add_hashes() = hash;
+        }
+        return push;
+    };
+    if (!grouped.onFrames(batch(kPress, kEnd), now))
+        return;
+    if (!split.onFrames(samples.back().push, now))
+        return;
+    World unconfirmed;
+    expect(split.sync().session().hasCompleteFrame(kEnd) && split.sync().authoritativeThrough() == kPress - 1 &&
+               split.sync().session().stats().rollbacks == 0 && !split.sync().copyAuthoritativeWorldAt(kEnd, unconfirmed),
+           "short tap: an early tail frame is complete but cannot skip the confirmation gap");
+    if (!split.onFrames(batch(kPress, kRelease - 1), now))
+        return;
+    expect(split.sync().authoritativeThrough() == kRelease - 1 && split.sync().session().stats().rollbacks == 1,
+           "short tap: the first split batch repairs the press without confirming the missing release");
+    const float splitBeforeRelease = split.heroXZ(0).first;
+    if (!split.onFrames(batch(kRelease, kEnd - 1), now))
+        return;
+
+    const auto travel = (samples.back().pose.position.x - baseX) * sign;
+    const float overrun = (splitBeforeRelease - split.heroXZ(0).first) * static_cast<float>(before.towardX);
+    const auto& groupedStats = grouped.sync().session().stats();
+    const auto& splitStats   = split.sync().session().stats();
+    std::printf("  short tap: travel=%.2f overrun=%.2f grouped rollbacks/resim=%llu/%llu split=%llu/%llu\n",
+                travel.toFloatForRender(), overrun, static_cast<unsigned long long>(groupedStats.rollbacks),
+                static_cast<unsigned long long>(groupedStats.resimFrames),
+                static_cast<unsigned long long>(splitStats.rollbacks),
+                static_cast<unsigned long long>(splitStats.resimFrames));
+    expect(travel > mugen::Fixed{} && samples.back().pose.position.x == samples[samples.size() - 2].pose.position.x,
+           "short tap: the authority moves in the requested direction and settles after release");
+    expect(overrun > 0.0f && groupedStats.rollbacks == 1 && groupedStats.resimFrames == kEnd - kPress + 1 &&
+               splitStats.rollbacks == 2 && splitStats.resimFrames == groupedStats.resimFrames + kEnd - kRelease + 1,
+           "short tap: split confirmation corrects the predicted overrun; a combined push rolls back once");
+    expect(room->authority().inputStats(0).lateInputs == 0,
+           "short tap: only downlink confirmation is late, not the sampled authority input");
+
+    for (auto* client : {&grouped, &split})
+    {
+        const auto& sync = client->sync();
+        expect(sync.authoritativeThrough() == kEnd && sync.session().currentFrame() == kEnd,
+               "short tap: filling the gap confirms through the previously received tail without advancing simulation");
+        expect(client->comparedHashFrames.size() == 1 && client->comparedHashFrames.contains(kPress),
+               "short tap: the periodic server hash on the press frame actually matches");
+        for (auto frame = kPress; frame <= kEnd; ++frame)
+        {
+            const auto& sample = samples[frame - kPress];
+            World confirmed;
+            const bool copied = sync.copyAuthoritativeWorldAt(frame, confirmed);
+            expect(copied, "short tap: each repaired frame has an exact authoritative snapshot");
+            if (!copied)
+                return;
+            const auto pose = heroTransform(confirmed, 0);
+            expect(sample.hash != 0 && confirmed.hash() == sample.hash && confirmed.frame() == frame &&
+                       pose.position.x == sample.pose.position.x && pose.position.z == sample.pose.position.z,
+                   "short tap: confirmed hash and horizontal trajectory match the authority frame by frame");
+        }
+
+        const auto rollbacks = sync.session().stats().rollbacks;
+        const auto resim = sync.session().stats().resimFrames;
+        const auto corrections = client->remoteCorrections;
+        // 已模拟的同帧重发仍在窗口内；不应再产生重推或位置纠正，也不能算新的 hash 覆盖帧。
+        now += kTickUs;
+        if (!client->deliver(*start, now) || !client->onFrames(batch(kPress, kRelease), now))
+            return;
+        const auto& repeated = client->sync();
+        expect(repeated.authoritativeThrough() == kEnd && repeated.session().currentFrame() == kEnd &&
+                   repeated.session().hash() == samples.back().hash && repeated.session().stats().rollbacks == rollbacks &&
+                   repeated.session().stats().resimFrames == resim && client->remoteCorrections == corrections &&
+                   client->comparedHashFrames.size() == 1,
+               "short tap: repeated start and confirmed frames neither reset nor correct the same frame again");
+    }
 }
 
 // 以给定单向时延与时钟域偏移运行一场决斗：槽位 0 在 pressAt 后持续朝对手方向移动。
@@ -531,19 +785,10 @@ void runDuelScenario(const char* label, Micros latencyUs, std::int64_t clockDoma
         for (auto& message : clientBlocked ? std::vector<Message>{} : toClients.popDue(now))
         {
             auto& client = *clients[message.session == 1001 ? 0 : 1];
+            if (!client.deliver(message, now))
+                return;
             if (message.kind == Message::Kind::Start)
-            {
-                PB::Battle::BattleStartPush push;
-                push.ParseFromString(message.bytes);
-                client.onStart(push, now);
                 stallUntil = now + startStallUs;
-            }
-            else
-            {
-                PB::Battle::BattleFramesPush push;
-                push.ParseFromString(message.bytes);
-                client.onFrames(push, now);
-            }
         }
         for (auto& message : toServer.popDue(now))
         {
@@ -609,6 +854,8 @@ void runDuelScenario(const char* label, Micros latencyUs, std::int64_t clockDoma
     expect((peerAfter.position.x - serverBefore.position.x) * mugen::Fixed::fromInt(moveSign) > moved,
            "remote client sees the moving hero");
     expect(clients[0]->hashMismatches == 0 && clients[1]->hashMismatches == 0, "no client hash mismatch");
+    expect(!clients[0]->comparedHashFrames.empty() && !clients[1]->comparedHashFrames.empty(),
+           "both duel clients compared server hashes");
     expect(sender.snapshots == 0, "no resync snapshot requested");
 }
 
@@ -697,18 +944,8 @@ void runAttackSpamScenario(const char* label, Micros latencyUs, std::int64_t clo
         for (auto& message : toClients.popDue(now))
         {
             auto& client = *clients[message.session == 1001 ? 0 : 1];
-            if (message.kind == Message::Kind::Start)
-            {
-                PB::Battle::BattleStartPush push;
-                push.ParseFromString(message.bytes);
-                client.onStart(push, now);
-            }
-            else
-            {
-                PB::Battle::BattleFramesPush push;
-                push.ParseFromString(message.bytes);
-                client.onFrames(push, now);
-            }
+            if (!client.deliver(message, now))
+                return;
         }
         for (auto& message : toServer.popDue(now))
         {
@@ -866,6 +1103,8 @@ void runAttackSpamScenario(const char* label, Micros latencyUs, std::int64_t clo
     printClientPerf("client1(remote observer)", *clients[1], static_cast<double>(kEndAt) / 1.0e6);
 
     expect(clients[0]->hashMismatches == 0 && clients[1]->hashMismatches == 0, "attack spam: no hash mismatch");
+    expect(!clients[0]->comparedHashFrames.empty() && !clients[1]->comparedHashFrames.empty(),
+           "attack spam: both clients compared server hashes");
     expect(sender.snapshots == 0, "attack spam: no resync snapshot requested");
     if (expectLocalAccepted)
     {
@@ -948,24 +1187,8 @@ void runReconnectScenario(const char* label, Micros latencyUs, std::int64_t cloc
             TestClient* client = findClient(message.session);
             if (!client)
                 continue;  // 掉线客户端：在途消息丢弃。
-            if (message.kind == Message::Kind::Start)
-            {
-                PB::Battle::BattleStartPush push;
-                push.ParseFromString(message.bytes);
-                client->onStart(push, now);
-            }
-            else if (message.kind == Message::Kind::Snapshot)
-            {
-                PB::Battle::BattleSnapshotPush push;
-                push.ParseFromString(message.bytes);
-                client->onSnapshot(push, now);
-            }
-            else
-            {
-                PB::Battle::BattleFramesPush push;
-                push.ParseFromString(message.bytes);
-                client->onFrames(push, now);
-            }
+            if (!client->deliver(message, now))
+                return;
         }
         for (auto& message : toServer.popDue(now))
         {
@@ -1012,6 +1235,8 @@ void runReconnectScenario(const char* label, Micros latencyUs, std::int64_t cloc
         if (!dropped && now >= kDropAt)
         {
             dropped = true;
+            expect(!clients[1]->comparedHashFrames.empty() && clients[1]->hashMismatches == 0,
+                   "old session compared server hashes before disconnect");
             clients[1].reset();  // 客户端进程消失
             room->setSessionOnline(kOldSession, false);
         }
@@ -1074,8 +1299,8 @@ void runReconnectScenario(const char* label, Micros latencyUs, std::int64_t cloc
            "rejoined client world matches the server for the peer hero");
 
     expect(peer.hashMismatches == 0 && fresh.hashMismatches == 0, "no hash mismatch across drop and rejoin");
-    expect(fresh.hashesCompared >= 3, "rejoined client actually compared several server hashes");
-    expect(peer.hashesCompared >= 10, "peer client compared hashes throughout");
+    expect(fresh.comparedHashFrames.size() >= 3, "rejoined client actually compared several server hashes");
+    expect(peer.comparedHashFrames.size() >= 10, "peer client compared hashes throughout");
     expect(!room->finished() && sender.snapshots == 1, "no forfeit and no extra resync");
 }
 
@@ -1154,18 +1379,8 @@ void runAdaptiveLeadScenario(const char* label, Micros latencyUs, Micros jitterU
         for (auto& message : toClients.popDue(now))
         {
             auto& client = *clients[message.session == 1001 ? 0 : 1];
-            if (message.kind == Message::Kind::Start)
-            {
-                PB::Battle::BattleStartPush push;
-                push.ParseFromString(message.bytes);
-                client.onStart(push, now);
-            }
-            else if (message.kind == Message::Kind::Frames)
-            {
-                PB::Battle::BattleFramesPush push;
-                push.ParseFromString(message.bytes);
-                client.onFrames(push, now);
-            }
+            if (!client.deliver(message, now))
+                return;
         }
         for (auto& message : toServer.popDue(now))
         {
@@ -1257,7 +1472,8 @@ void runAdaptiveLeadScenario(const char* label, Micros latencyUs, Micros jitterU
             expect(sync.inputLeadFrames() + 6 <= clients[i]->leadMax, "adaptive lead: lead shrinks after the link recovers");
     }
     expect(sender.snapshots == 0, "adaptive lead: no resync snapshot requested");
-    expect(clients[0]->hashesCompared >= 10 && clients[1]->hashesCompared >= 10, "adaptive lead: hashes compared");
+    expect(clients[0]->comparedHashFrames.size() >= 10 && clients[1]->comparedHashFrames.size() >= 10,
+           "adaptive lead: hashes compared");
 }
 
 // 本地玩家持续移动场景的度量：按「按键状态不变期间位置是否反向」检测被拉回。
@@ -1450,18 +1666,8 @@ void runMovementScenario(const MovementParams& params)
         for (auto& message : toClients.popDue(now))
         {
             auto& client = *clients[message.session == 1001 ? 0 : 1];
-            if (message.kind == Message::Kind::Start)
-            {
-                PB::Battle::BattleStartPush push;
-                push.ParseFromString(message.bytes);
-                client.onStart(push, now);
-            }
-            else if (message.kind == Message::Kind::Frames)
-            {
-                PB::Battle::BattleFramesPush push;
-                push.ParseFromString(message.bytes);
-                client.onFrames(push, now);
-            }
+            if (!client.deliver(message, now))
+                return;
         }
         for (auto& message : toServer.popDue(now))
         {
@@ -1586,6 +1792,8 @@ void runMovementScenario(const MovementParams& params)
     expect(simAfter.events == 0, "movement: simulated local hero never moves backwards after convergence");
     expect(shownAfter.events == 0, "movement: displayed local hero never moves backwards after convergence");
     expect(clients[0]->hashMismatches == 0 && clients[1]->hashMismatches == 0, "movement: no hash mismatch");
+    expect(!clients[0]->comparedHashFrames.empty() && !clients[1]->comparedHashFrames.empty(),
+           "movement: both clients compared server hashes");
     expect(sender.snapshots == 0, "movement: no resync snapshot requested");
     if (params.latencyAfterUs < 0)
     {
@@ -1627,14 +1835,10 @@ struct RemotePullbackStats
 constexpr Micros kStopWindowUs = 1100000;
 constexpr float kSnapJump      = 40.0f;
 
-RemotePullbackStats runRemotePullbackScenario(Micros oneWayUs, Micros jitterUs, mugen::sim::net::LocalDelayMode mode,
-                                              mugen::CorrectionProfile profile)
+std::optional<RemotePullbackStats> runRemotePullbackScenario(Micros oneWayUs, Micros jitterUs,
+                                                            mugen::sim::net::LocalDelayMode mode,
+                                                            mugen::CorrectionProfile profile)
 {
-    const auto savedMode    = g_localDelayMode;
-    const auto savedProfile = g_remoteProfile;
-    g_localDelayMode        = mode;
-    g_remoteProfile         = profile;
-
     RemotePullbackStats result;
     Micros now = 0;
     Wire toClients;
@@ -1653,15 +1857,11 @@ RemotePullbackStats runRemotePullbackScenario(Micros oneWayUs, Micros jitterUs, 
     auto room = battle::BattleRoom::create(sender, makeDuelConfig(600));
     expect(room != nullptr, "room created for remote pullback scenario");
     if (!room)
-    {
-        g_localDelayMode = savedMode;
-        g_remoteProfile  = savedProfile;
-        return result;
-    }
+        return std::nullopt;
 
     std::vector<std::unique_ptr<TestClient>> clients;
-    clients.push_back(std::make_unique<TestClient>(1001, 0));
-    clients.push_back(std::make_unique<TestClient>(1002, 55555));
+    clients.push_back(std::make_unique<TestClient>(1001, 0, mode, profile));
+    clients.push_back(std::make_unique<TestClient>(1002, 55555, mode, profile));
     room->markReady(1001);
     room->markReady(1002);
 
@@ -1707,18 +1907,8 @@ RemotePullbackStats runRemotePullbackScenario(Micros oneWayUs, Micros jitterUs, 
         for (auto& message : toClients.popDue(now))
         {
             auto& client = *clients[message.session == 1001 ? 0 : 1];
-            if (message.kind == Message::Kind::Start)
-            {
-                PB::Battle::BattleStartPush push;
-                push.ParseFromString(message.bytes);
-                client.onStart(push, now);
-            }
-            else if (message.kind == Message::Kind::Frames)
-            {
-                PB::Battle::BattleFramesPush push;
-                push.ParseFromString(message.bytes);
-                client.onFrames(push, now);
-            }
+            if (!client.deliver(message, now))
+                return std::nullopt;
         }
         for (auto& message : toServer.popDue(now))
         {
@@ -1825,6 +2015,10 @@ RemotePullbackStats runRemotePullbackScenario(Micros oneWayUs, Micros jitterUs, 
         }
     }
     finishWindow();
+    const bool comparedHashes = !clients[0]->comparedHashFrames.empty() && !clients[1]->comparedHashFrames.empty();
+    expect(comparedHashes, "remote pullback: both clients compared server hashes");
+    if (!comparedHashes)
+        return std::nullopt;
     const auto mispredicts = clients[0]->sync().session().stats().localMispredictions;
     result.moverLocalMispredictAfterMark = mispredicts - moverMisMark;
     result.hashMismatches   = clients[0]->hashMismatches + clients[1]->hashMismatches;
@@ -1835,8 +2029,6 @@ RemotePullbackStats runRemotePullbackScenario(Micros oneWayUs, Micros jitterUs, 
     result.maxDelay         = clients[1]->delayMax;
     result.finalLead        = clients[1]->sync().inputLeadFrames();
     result.rttMs            = clients[1]->sync().rttMs();
-    g_localDelayMode        = savedMode;
-    g_remoteProfile         = savedProfile;
     return result;
 }
 
@@ -1867,7 +2059,10 @@ void runRemotePullbackSuite()
         RemotePullbackStats results[4];
         for (int i = 0; i < 4; ++i)
         {
-            results[i] = runRemotePullbackScenario(oneWayUs, jitterUs, variants[i].mode, variants[i].profile);
+            const auto result = runRemotePullbackScenario(oneWayUs, jitterUs, variants[i].mode, variants[i].profile);
+            if (!result)
+                return;
+            results[i] = *result;
             const auto& r = results[i];
             std::printf("  %-32s rtt=%lldms Dmax=%u lead(end)=%u | stops=%d retreat max=%.1f avg=%.1f | back100ms max=%.1f | "
                         "jumps>40/frame=%d | remote corrections n=%d max=%.1f\n",
@@ -1982,6 +2177,7 @@ void testSpawnFacing()
 void runNetDuelTests()
 {
     testSpawnFacing();
+    testShortTapConfirmedTrajectory();
     runDuelScenario("localhost", 1000, 0);
     runDuelScenario("lan-20ms", 20000, 123456);
     runDuelScenario("wan-60ms-negative-domain", 60000, -4000000);
