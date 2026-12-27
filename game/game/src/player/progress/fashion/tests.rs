@@ -117,13 +117,32 @@ async fn preflight_rejects_missing_presence_conflicts_or_stale_identity_before_s
         assert!(response.wardrobe.is_none());
     }
     assert!(Arc::ptr_eq(&initial, &p.selected_character().unwrap()));
-    let all_off = request(11, vec![]);
+    assert_eq!(p.handle_fashion_wear(request(11, vec![])).await.code, -1);
+}
+
+#[tokio::test]
+async fn transition_rejects_temporarily_and_retry_rechecks_battle_membership() {
+    let p = delegate().await;
+    let initial = p.selected_character().unwrap();
+    let target = request(11, vec![config(2, 11)]);
     let transition = p.shared.account.try_begin_transition(&[42]).unwrap();
-    assert_eq!(p.handle_fashion_wear(all_off.clone()).await.code, 409);
-    drop(transition);
-    assert_eq!(p.handle_fashion_wear(all_off.clone()).await.code, -1);
+    let busy = p.handle_fashion_wear(target.clone()).await;
+    assert_eq!(
+        (busy.code, busy.commit_status()),
+        (-1, CommitStatus::Rejected)
+    );
+    assert_eq!(busy.character_id, 0);
+    assert!(busy.wardrobe.is_none());
+    assert!(Arc::ptr_eq(&initial, &p.selected_character().unwrap()));
+
     p.shared.domain.battle.bind_battle_session(42, 5, 3);
-    assert_eq!(p.handle_fashion_wear(all_off).await.code, 405);
+    drop(transition);
+    let retry = p.handle_fashion_wear(target).await;
+    assert_eq!(
+        (retry.code, retry.commit_status()),
+        (405, CommitStatus::Rejected)
+    );
+    assert!(Arc::ptr_eq(&initial, &p.selected_character().unwrap()));
 }
 
 #[tokio::test]

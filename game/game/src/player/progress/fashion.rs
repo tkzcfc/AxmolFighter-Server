@@ -149,7 +149,8 @@ impl PlayerSessionDelegate {
             return rejected(401, "please log in first");
         };
         let Some(_transition) = self.shared.account.try_begin_transition(&[self.session_id]) else {
-            return rejected(409, "scene transition in progress");
+            // 尚未开始事务，切换结束后可手动重试原方案。角色类型失配才需重新选角。
+            return rejected(-1, "scene transition in progress");
         };
         let Some((expected, selected)) = self.ready_selection() else {
             return rejected(2, "please select character first");

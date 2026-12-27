@@ -68,7 +68,16 @@ async fn wardrobe_postgres_preserves_instances_and_rejects_ambiguous_or_unowned(
     let f = Fixture::new().await;
     let p = f.player(42, f.shared()).await;
     assert!(wear(&p, vec![]).await.is_empty());
-    let first = wear(&p, vec![config(2, 11), config(4, 13)]).await;
+    let choices = vec![config(2, 11), config(4, 13)];
+    let transition = p.shared.account.try_begin_transition(&[42]).unwrap();
+    let busy = dispatch(&p, request(f.character, choices.clone())).await;
+    assert_eq!(
+        (busy.code, busy.commit_status()),
+        (-1, CommitStatus::Rejected)
+    );
+    assert!(revisions(&f).await.is_empty());
+    drop(transition);
+    let first = wear(&p, choices).await;
     let (a, hair) = (first[0].id, first[1].id);
     assert!(a > 0 && hair > a);
     assert_eq!(first, [item(a, 11, 2, true), item(hair, 13, 4, true)]);
@@ -149,6 +158,25 @@ async fn wardrobe_postgres_preserves_instances_and_rejects_ambiguous_or_unowned(
         fresh.selected_character().unwrap().inventory.fashions,
         exact
     );
+    // 另一个可用角色类型仍与原选角冲突，不能把原方案当作临时占用重试。
+    let selected = fresh.selected_character().unwrap();
+    let versions = revisions(&f).await;
+    assert!(fresh.shared.tables.creation_enabled(CharacterClassId(2)));
+    sqlx::query("UPDATE characters SET class_id=2, profession_id=2 WHERE id=$1")
+        .bind(f.character)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    let stale = dispatch(&fresh, request(f.character, vec![])).await;
+    assert_eq!(
+        (stale.code, stale.commit_status()),
+        (409, CommitStatus::Rejected)
+    );
+    assert_eq!(stale.character_id, 0);
+    assert!(stale.wardrobe.is_none());
+    assert!(Arc::ptr_eq(&selected, &fresh.selected_character().unwrap()));
+    assert_eq!(revisions(&f).await, versions);
+
     let other_account:i64 = sqlx::query_scalar("INSERT INTO accounts (account, password_hash) VALUES ('wardrobe_other', 'fixture_hash') RETURNING id").fetch_one(&f.pool).await.unwrap();
     sqlx::query("UPDATE characters SET player_id=$1 WHERE id=$2")
         .bind(other_account)
