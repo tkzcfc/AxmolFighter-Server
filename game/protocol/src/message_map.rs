@@ -17,6 +17,8 @@ pub enum MessageType {
     GameFetchCharacterListResp(super::game::FetchCharacterListResp),
     GameSelectCharacterReq(super::game::SelectCharacterReq),
     GameSelectCharacterResp(super::game::SelectCharacterResp),
+    GameReadSelectedCharacterReq(super::game::ReadSelectedCharacterReq),
+    GameReadSelectedCharacterResp(super::game::ReadSelectedCharacterResp),
     GameDuelInviteReq(super::game::DuelInviteReq),
     GameDuelInviteResp(super::game::DuelInviteResp),
     GameDuelRespondReq(super::game::DuelRespondReq),
@@ -196,6 +198,16 @@ impl From<super::game::SelectCharacterReq> for MessageType {
 impl From<super::game::SelectCharacterResp> for MessageType {
     fn from(v: super::game::SelectCharacterResp) -> Self {
         MessageType::GameSelectCharacterResp(v)
+    }
+}
+impl From<super::game::ReadSelectedCharacterReq> for MessageType {
+    fn from(v: super::game::ReadSelectedCharacterReq) -> Self {
+        MessageType::GameReadSelectedCharacterReq(v)
+    }
+}
+impl From<super::game::ReadSelectedCharacterResp> for MessageType {
+    fn from(v: super::game::ReadSelectedCharacterResp) -> Self {
+        MessageType::GameReadSelectedCharacterResp(v)
     }
 }
 impl From<super::game::DuelInviteReq> for MessageType {
@@ -754,6 +766,8 @@ pub fn get_message_id(message: &MessageType) -> Option<u32> {
         MessageType::GameFetchCharacterListResp(_) => Some(1203u32),
         MessageType::GameSelectCharacterReq(_) => Some(1204u32),
         MessageType::GameSelectCharacterResp(_) => Some(1205u32),
+        MessageType::GameReadSelectedCharacterReq(_) => Some(1206u32),
+        MessageType::GameReadSelectedCharacterResp(_) => Some(1207u32),
         MessageType::GameDuelInviteReq(_) => Some(1304u32),
         MessageType::GameDuelInviteResp(_) => Some(1305u32),
         MessageType::GameDuelRespondReq(_) => Some(1306u32),
@@ -918,6 +932,14 @@ pub fn decode_message(message_id: u32, bytes: &[u8]) -> Result<MessageType, Deco
         },
         1205u32 => match super::game::SelectCharacterResp::decode(bytes) {
             Ok(message) => Ok(MessageType::GameSelectCharacterResp(message)),
+            Err(err) => Err(err),
+        },
+        1206u32 => match super::game::ReadSelectedCharacterReq::decode(bytes) {
+            Ok(message) => Ok(MessageType::GameReadSelectedCharacterReq(message)),
+            Err(err) => Err(err),
+        },
+        1207u32 => match super::game::ReadSelectedCharacterResp::decode(bytes) {
+            Ok(message) => Ok(MessageType::GameReadSelectedCharacterResp(message)),
             Err(err) => Err(err),
         },
         1304u32 => match super::game::DuelInviteReq::decode(bytes) {
@@ -1371,6 +1393,8 @@ pub fn encode_message(message: &MessageType) -> Option<(u32, Vec<u8>)> {
         MessageType::GameFetchCharacterListResp(msg) => Some((1203u32, msg.encode_to_vec())),
         MessageType::GameSelectCharacterReq(msg) => Some((1204u32, msg.encode_to_vec())),
         MessageType::GameSelectCharacterResp(msg) => Some((1205u32, msg.encode_to_vec())),
+        MessageType::GameReadSelectedCharacterReq(msg) => Some((1206u32, msg.encode_to_vec())),
+        MessageType::GameReadSelectedCharacterResp(msg) => Some((1207u32, msg.encode_to_vec())),
         MessageType::GameDuelInviteReq(msg) => Some((1304u32, msg.encode_to_vec())),
         MessageType::GameDuelInviteResp(msg) => Some((1305u32, msg.encode_to_vec())),
         MessageType::GameDuelRespondReq(msg) => Some((1306u32, msg.encode_to_vec())),
@@ -1498,6 +1522,8 @@ pub fn get_message_size(message: &MessageType) -> usize {
         MessageType::GameFetchCharacterListResp(msg) => msg.encoded_len(),
         MessageType::GameSelectCharacterReq(msg) => msg.encoded_len(),
         MessageType::GameSelectCharacterResp(msg) => msg.encoded_len(),
+        MessageType::GameReadSelectedCharacterReq(msg) => msg.encoded_len(),
+        MessageType::GameReadSelectedCharacterResp(msg) => msg.encoded_len(),
         MessageType::GameDuelInviteReq(msg) => msg.encoded_len(),
         MessageType::GameDuelInviteResp(msg) => msg.encoded_len(),
         MessageType::GameDuelRespondReq(msg) => msg.encoded_len(),
@@ -1625,6 +1651,8 @@ pub fn encode_raw_message(message: &MessageType, buf: &mut impl BufMut) {
         MessageType::GameFetchCharacterListResp(msg) => msg.encode_raw(buf),
         MessageType::GameSelectCharacterReq(msg) => msg.encode_raw(buf),
         MessageType::GameSelectCharacterResp(msg) => msg.encode_raw(buf),
+        MessageType::GameReadSelectedCharacterReq(msg) => msg.encode_raw(buf),
+        MessageType::GameReadSelectedCharacterResp(msg) => msg.encode_raw(buf),
         MessageType::GameDuelInviteReq(msg) => msg.encode_raw(buf),
         MessageType::GameDuelInviteResp(msg) => msg.encode_raw(buf),
         MessageType::GameDuelRespondReq(msg) => msg.encode_raw(buf),
@@ -1753,6 +1781,8 @@ pub fn serialize_to_json(message: &MessageType) -> serde_json::Result<String> {
         MessageType::GameFetchCharacterListResp(msg) => serde_json::to_string(&msg),
         MessageType::GameSelectCharacterReq(msg) => serde_json::to_string(&msg),
         MessageType::GameSelectCharacterResp(msg) => serde_json::to_string(&msg),
+        MessageType::GameReadSelectedCharacterReq(msg) => serde_json::to_string(&msg),
+        MessageType::GameReadSelectedCharacterResp(msg) => serde_json::to_string(&msg),
         MessageType::GameDuelInviteReq(msg) => serde_json::to_string(&msg),
         MessageType::GameDuelInviteResp(msg) => serde_json::to_string(&msg),
         MessageType::GameDuelRespondReq(msg) => serde_json::to_string(&msg),

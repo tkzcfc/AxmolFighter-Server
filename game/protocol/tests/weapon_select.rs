@@ -1,7 +1,7 @@
 use prost::Message;
 use protocol::game::{WeaponSelectReq, WeaponSelectResp};
 use protocol::message_map::{MessageType, decode_message, encode_message, get_message_id};
-use protocol::types::{BattlePlayerSpec, CharacterInfo, TownAppearance};
+use protocol::types::{BattlePlayerSpec, CharacterInfo, CommitStatus, TownAppearance};
 
 #[test]
 fn missing_weapon_is_distinct_from_explicit_default() {
@@ -36,17 +36,18 @@ fn weapon_routes_preserve_identity_and_retire_old_ids() {
         character_id: request.character_id,
         profession_id: request.profession_id,
         current_weapon_id: request.current_weapon_id,
+        commit_status: CommitStatus::Confirmed as i32,
     };
     for (id, message, wire) in [
-        (1516, MessageType::from(request), [8, 17, 16, 2, 24, 9]),
-        (1517, MessageType::from(response), [24, 17, 32, 2, 40, 9]),
+        (1516, MessageType::from(request), &[8, 17, 16, 2, 24, 9][..]),
+        (1517, MessageType::from(response), &[24, 17, 32, 2, 40, 9, 48, 2][..]),
     ] {
         assert_eq!(get_message_id(&message), Some(id));
         assert_eq!(encode_message(&message), Some((id, wire.to_vec())));
-        let decoded = decode_message(id, &wire).unwrap();
+        let decoded = decode_message(id, wire).unwrap();
         assert_eq!(encode_message(&decoded), Some((id, wire.to_vec())));
     }
-    for id in [1502, 1503, 1514, 1515] {
+    for id in [1502, 1503, 1510, 1511, 1514, 1515] {
         assert!(decode_message(id, &[]).is_err());
     }
     for id in [1504, 1505, 1508, 1509] {

@@ -29,6 +29,7 @@ use crate::domain::party::{
 use crate::game_shared::GameShared;
 
 mod entry_handler;
+mod loadout;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fault {
@@ -128,17 +129,23 @@ async fn entry_with_fault(fault: Fault, count: usize) {
                 .unwrap()
                 .insert(player_id, session_id);
             shared.domain.town.bind_town_session(session_id, 3);
-            shared.account.set_selected_character_for_session(
+            shared.account.seed_selection_for_test(
+                player_id,
                 session_id,
-                CharacterInfo {
+                crate::account::SelectedCharacter::for_test(CharacterInfo {
                     current_weapon_id: Some(if slot == 0 { 3001 } else { 0 }),
                     level: 10,
                     name: format!("Member{slot}"),
                     class_id: [1, 2, 4, 1][slot],
                     profession_id: [1, 2, 4, 1][slot],
+                    active_pet_id: Some(0),
+                    skill_slots: shared
+                        .tables
+                        .default_hotbar_full(crate::tables::ProfessionId([1, 2, 4, 1][slot]))
+                        .unwrap(),
                     character_id: player_id + 1000,
                     ..Default::default()
-                },
+                }),
             );
             PartyDungeonMemberReturn {
                 player_id,
@@ -171,7 +178,10 @@ async fn entry_with_fault(fault: Fault, count: usize) {
             .collect(),
         town_instance_id: 3,
     };
-    let captain = party_member(100, &shared.account.character_for_session(7).unwrap());
+    let captain = party_member(
+        100,
+        &shared.account.character_for_session(7).unwrap().character,
+    );
     let mut party = shared
         .create_party("Recovery".into(), captain.clone(), &presence)
         .unwrap();
@@ -196,7 +206,8 @@ async fn entry_with_fault(fault: Fault, count: usize) {
                     &shared
                         .account
                         .character_for_session(member.session_id)
-                        .unwrap(),
+                        .unwrap()
+                        .character,
                 ),
                 &party,
                 Some(&presence),
@@ -288,6 +299,7 @@ async fn entry_with_fault(fault: Fault, count: usize) {
     let mut starts = HashSet::new();
     let mut returns = HashSet::new();
     let replacement = crate::domain::battle::ActivePlayerBattle {
+        duel_seat: None,
         battle_id: 88,
         battle_instance_id: 9,
         room_id: 30088,
@@ -974,24 +986,33 @@ fn join_fixture() -> (Arc<GameShared>, PartySnapshot, PartyPresence) {
             .unwrap()
             .insert(*player_id, *session_id);
         shared.domain.town.bind_town_session(*session_id, 3);
-        shared.account.set_selected_character_for_session(
+        shared.account.seed_selection_for_test(
+            *player_id,
             *session_id,
-            CharacterInfo {
+            crate::account::SelectedCharacter::for_test(CharacterInfo {
                 current_weapon_id: Some(0),
                 name: format!("Member{player_id}"),
                 class_id: 1,
                 profession_id: 1,
+                active_pet_id: Some(0),
+                skill_slots: shared
+                    .tables
+                    .default_hotbar_full(crate::tables::ProfessionId(1))
+                    .unwrap(),
                 level: 10,
                 character_id: player_id + 1000,
                 ..Default::default()
-            },
+            }),
         );
     }
     let presence = PartyPresence {
         participants,
         town_instance_id: 3,
     };
-    let captain = party_member(100, &shared.account.character_for_session(7).unwrap());
+    let captain = party_member(
+        100,
+        &shared.account.character_for_session(7).unwrap().character,
+    );
     let party = shared
         .create_party("Handoff".into(), captain.clone(), &presence)
         .unwrap();
@@ -1004,7 +1025,10 @@ fn join_fixture() -> (Arc<GameShared>, PartySnapshot, PartyPresence) {
             invite,
             invite.invitation_id,
             true,
-            party_member(200, &shared.account.character_for_session(8).unwrap()),
+            party_member(
+                200,
+                &shared.account.character_for_session(8).unwrap().character,
+            ),
             &party,
             Some(&presence),
             Instant::now(),
@@ -1024,7 +1048,6 @@ fn join_delegate(
     delegate.bind_fixture_identity(owner);
     let delegate = Arc::new(delegate);
     *delegate.account_id.lock().unwrap() = Some(player_id);
-    *delegate.selected_character.lock().unwrap() = shared.account.character_for_session(session_id);
     delegate
 }
 
@@ -1048,13 +1071,20 @@ async fn reconnect_same_character(
         name: format!("Member{player_id}"),
         class_id: 1,
         profession_id: 1,
+        active_pet_id: Some(0),
+        skill_slots: shared
+            .tables
+            .default_hotbar_full(crate::tables::ProfessionId(1))
+            .unwrap(),
         level: 10,
         character_id,
         ..Default::default()
     };
-    shared
-        .account
-        .set_selected_character_for_session(new_session, character);
+    shared.account.seed_selection_for_test(
+        player_id,
+        new_session,
+        crate::account::SelectedCharacter::for_test(character),
+    );
     shared
         .confirm_party_member_session(player_id, new_session, character_id)
         .unwrap();
@@ -1455,7 +1485,10 @@ async fn handoff_replays_live_join_without_reviving_expired(automatic: bool) {
     let expired = shared
         .request_party_join(
             &party,
-            party_member(400, &shared.account.character_for_session(10).unwrap()),
+            party_member(
+                400,
+                &shared.account.character_for_session(10).unwrap().character,
+            ),
             &presence,
             now - Duration::from_secs(35),
         )
@@ -1463,7 +1496,10 @@ async fn handoff_replays_live_join_without_reviving_expired(automatic: bool) {
     let live = shared
         .request_party_join(
             &party,
-            party_member(300, &shared.account.character_for_session(9).unwrap()),
+            party_member(
+                300,
+                &shared.account.character_for_session(9).unwrap().character,
+            ),
             &presence,
             now - Duration::from_secs(7),
         )
@@ -1686,6 +1722,7 @@ fn install_active_party_dungeon(shared: &GameShared, party: &PartySnapshot) -> P
         shared.domain.battle.bind_player_battle(
             member.player_id,
             crate::domain::battle::ActivePlayerBattle {
+                duel_seat: None,
                 battle_id: 71,
                 battle_instance_id: 4,
                 room_id: 20017,
@@ -2042,6 +2079,7 @@ async fn leave_member_then_complete_original_run(
     shared.domain.battle.bind_player_battle(
         100,
         crate::domain::battle::ActivePlayerBattle {
+            duel_seat: None,
             battle_id: 88,
             battle_instance_id: 9,
             room_id: 30088,
@@ -2208,6 +2246,7 @@ async fn leave_member_then_complete_original_run(
     assert_eq!(
         shared.domain.battle.active_battle_for_player(100),
         Some(crate::domain::battle::ActivePlayerBattle {
+            duel_seat: None,
             battle_id: 88,
             battle_instance_id: 9,
             room_id: 30088,
@@ -2287,7 +2326,7 @@ async fn replacement_login_during_pending_party_removal_keeps_the_new_session_an
             .complete_authenticated_login(
                 VerifiedLogin {
                     player_id: 100,
-                    nickname: character.name.clone(),
+                    nickname: character.character.name.clone(),
                     attempt: replacement.shared.account.login_orders.begin("captain"),
                 },
                 4,
@@ -2297,10 +2336,9 @@ async fn replacement_login_during_pending_party_removal_keeps_the_new_session_an
         assert_eq!(shared.account.session_for_player(100), Some(11));
         shared
             .account
-            .set_selected_character_for_session(11, character.clone());
-        *replacement.selected_character.lock().unwrap() = Some(character.clone());
+            .seed_selection_for_test(100, 11, (*character).clone());
         let retained = shared
-            .confirm_party_member_session(100, 11, character.character_id)
+            .confirm_party_member_session(100, 11, character.character.character_id)
             .unwrap()
             .unwrap();
         assert_eq!(retained.leader_player_id, 100);
@@ -2498,6 +2536,7 @@ async fn abnormal_pve_disconnect_leave_is_ordinary_without_old_run_messages() {
     shared.domain.battle.bind_player_battle(
         100,
         crate::domain::battle::ActivePlayerBattle {
+            duel_seat: None,
             battle_id: 88,
             battle_instance_id: 9,
             room_id: 30088,
@@ -2541,6 +2580,7 @@ async fn inconsistent_live_battle_ownership_does_not_ordinary_leave_dungeon_part
     shared.domain.battle.bind_player_battle(
         100,
         crate::domain::battle::ActivePlayerBattle {
+            duel_seat: None,
             battle_id: 88,
             battle_instance_id: 9,
             room_id: 30088,

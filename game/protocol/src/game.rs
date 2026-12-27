@@ -702,19 +702,17 @@ pub struct SelectCharacterResp {
     /// 结果说明。
     #[prost(string, tag = "2")]
     pub message: ::prost::alloc::string::String,
-    /// 当前角色信息。
-    #[prost(message, optional, tag = "3")]
-    pub character: ::core::option::Option<super::types::CharacterInfo>,
-    /// 当前角色背包。
-    #[prost(message, optional, tag = "4")]
-    pub inventory: ::core::option::Option<super::types::InventoryInfo>,
-    /// 账号有进行中的联网战斗时下发：客户端不进城镇，直接进入战斗界面重连。
-    /// 此时 game 服已把新 session 绑定回该 battle 实例。
+    /// 仅授权决斗重入时返回。新会话已绑定原战斗，客户端不再发起进城。
     #[prost(message, optional, tag = "5")]
     pub rejoin: ::core::option::Option<BattleRejoinInfo>,
-    /// Authoritative retained party snapshot, applied after client session initialization.
+    /// 同次成功选角确认的队伍状态，无队伍时省略。
     #[prost(message, optional, tag = "6")]
     pub party: ::core::option::Option<PartyInfo>,
+    /// 普通进入必须与请求角色相同。决斗重入必须与本方冻结角色相同。
+    #[prost(message, optional, tag = "7")]
+    pub snapshot: ::core::option::Option<super::types::CharacterSnapshot>,
+    #[prost(enumeration = "super::types::SelectionResult", tag = "8")]
+    pub result: i32,
 }
 /// Nested message and enum types in `SelectCharacterResp`.
 pub mod select_character_resp {
@@ -773,6 +771,114 @@ pub struct BattleRejoinInfo {
     /// 全部参战者的职业 id，按槽位升序（下标即 slot），客户端据此预加载技能特效。
     #[prost(int32, repeated, tag = "3")]
     pub class_ids: ::prost::alloc::vec::Vec<i32>,
+    #[prost(message, optional, tag = "4")]
+    pub seat: ::core::option::Option<super::types::FrozenDuelSeat>,
+}
+/// 只读当前已绑定的角色，不能借此改绑或触发重入。
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ReadSelectedCharacterReq {
+    #[prost(int64, tag = "1")]
+    pub character_id: i64,
+}
+/// Nested message and enum types in `ReadSelectedCharacterReq`.
+pub mod read_selected_character_req {
+    #[cfg_attr(
+        feature = "serde-serialize",
+        derive(serde::Serialize, serde::Deserialize)
+    )]
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
+    #[repr(i32)]
+    pub enum MsgId {
+        None = 0,
+        Id = 1206,
+    }
+    impl MsgId {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                MsgId::None => "None",
+                MsgId::Id => "Id",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "None" => Some(Self::None),
+                "Id" => Some(Self::Id),
+                _ => None,
+            }
+        }
+    }
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ReadSelectedCharacterResp {
+    #[prost(int32, tag = "1")]
+    pub code: i32,
+    #[prost(string, tag = "2")]
+    pub message: ::prost::alloc::string::String,
+    /// 仅成功时返回，不携带队伍或场景授权。
+    #[prost(message, optional, tag = "3")]
+    pub snapshot: ::core::option::Option<super::types::CharacterSnapshot>,
+}
+/// Nested message and enum types in `ReadSelectedCharacterResp`.
+pub mod read_selected_character_resp {
+    #[cfg_attr(
+        feature = "serde-serialize",
+        derive(serde::Serialize, serde::Deserialize)
+    )]
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
+    #[repr(i32)]
+    pub enum MsgId {
+        None = 0,
+        Id = 1207,
+    }
+    impl MsgId {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                MsgId::None => "None",
+                MsgId::Id => "Id",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "None" => Some(Self::None),
+                "Id" => Some(Self::Id),
+                _ => None,
+            }
+        }
+    }
 }
 /// 客户端请求向指定玩家发起决斗。
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
@@ -3288,13 +3394,16 @@ pub mod party_action_result_push {
         }
     }
 }
-/// 保存装扮穿戴（整表替换拥有列表中的 worn 标记；未拥有的 config 会插入）。
+/// 角色须与当前选角一致，穿戴目标不覆盖持有记录。
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
 #[allow(clippy::derive_partial_eq_without_eq)]
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct FashionWearReq {
-    #[prost(message, repeated, tag = "1")]
-    pub fashions: ::prost::alloc::vec::Vec<super::types::FashionInfo>,
+    #[prost(int64, tag = "2")]
+    pub character_id: i64,
+    /// 缺失非法，显式空方案表示全脱。
+    #[prost(message, optional, tag = "3")]
+    pub outfit: ::core::option::Option<super::types::FashionOutfit>,
 }
 /// Nested message and enum types in `FashionWearReq`.
 pub mod fashion_wear_req {
@@ -3347,6 +3456,13 @@ pub struct FashionWearResp {
     pub code: i32,
     #[prost(string, tag = "2")]
     pub message: ::prost::alloc::string::String,
+    #[prost(int64, tag = "3")]
+    pub character_id: i64,
+    /// 仅提交且确认时返回。合法空衣橱也必须显式提供。
+    #[prost(message, optional, tag = "4")]
+    pub wardrobe: ::core::option::Option<super::types::Wardrobe>,
+    #[prost(enumeration = "super::types::CommitStatus", tag = "5")]
+    pub commit_status: i32,
 }
 /// Nested message and enum types in `FashionWearResp`.
 pub mod fashion_wear_resp {
@@ -3391,7 +3507,7 @@ pub mod fashion_wear_resp {
         }
     }
 }
-/// 同步技能槽绑定。
+/// 完整装配必须包含 16 个不同的有效槽位。存在的槽位记录以 leaf_id=0 明确清空。
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
 #[allow(clippy::derive_partial_eq_without_eq)]
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -3401,6 +3517,8 @@ pub struct SkillSlotsSyncReq {
     /// 保存时的期望职业，防止旧职业装配覆盖转职后的装配。
     #[prost(int32, tag = "2")]
     pub profession_id: i32,
+    #[prost(int64, tag = "3")]
+    pub character_id: i64,
 }
 /// Nested message and enum types in `SkillSlotsSyncReq`.
 pub mod skill_slots_sync_req {
@@ -3453,6 +3571,14 @@ pub struct SkillSlotsSyncResp {
     pub code: i32,
     #[prost(string, tag = "2")]
     pub message: ::prost::alloc::string::String,
+    #[prost(int64, tag = "3")]
+    pub character_id: i64,
+    #[prost(int32, tag = "4")]
+    pub profession_id: i32,
+    #[prost(message, repeated, tag = "5")]
+    pub slots: ::prost::alloc::vec::Vec<super::types::SkillSlotInfo>,
+    #[prost(enumeration = "super::types::CommitStatus", tag = "6")]
+    pub commit_status: i32,
 }
 /// Nested message and enum types in `SkillSlotsSyncResp`.
 pub mod skill_slots_sync_resp {
@@ -3497,15 +3623,19 @@ pub mod skill_slots_sync_resp {
         }
     }
 }
-/// 同步宠物进度 + 跟随。
+/// 按目标字段更新宠物进度，跟随可独立修改。
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
 #[allow(clippy::derive_partial_eq_without_eq)]
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct PetSyncReq {
-    #[prost(message, repeated, tag = "1")]
-    pub pets: ::prost::alloc::vec::Vec<super::types::PetInfo>,
-    #[prost(int32, tag = "2")]
-    pub active_pet_id: i32,
+    #[prost(int64, tag = "3")]
+    pub character_id: i64,
+    /// 每个配置最多一行。没有目标行时必须指定跟随目标。
+    #[prost(message, repeated, tag = "4")]
+    pub targets: ::prost::alloc::vec::Vec<super::types::PetTarget>,
+    /// 省略保留当前跟随，显式 0 取消跟随。
+    #[prost(int32, optional, tag = "5")]
+    pub target_active_pet_id: ::core::option::Option<i32>,
 }
 /// Nested message and enum types in `PetSyncReq`.
 pub mod pet_sync_req {
@@ -3558,6 +3688,16 @@ pub struct PetSyncResp {
     pub code: i32,
     #[prost(string, tag = "2")]
     pub message: ::prost::alloc::string::String,
+    #[prost(int64, tag = "3")]
+    pub character_id: i64,
+    /// 只返回各目标行的完整记录。单独修改跟随时为空，未返回的行保持不变。
+    #[prost(message, repeated, tag = "4")]
+    pub pets: ::prost::alloc::vec::Vec<super::types::PetInfo>,
+    /// 成功必填，显式 0 表示无跟随。
+    #[prost(int32, optional, tag = "5")]
+    pub active_pet_id: ::core::option::Option<i32>,
+    #[prost(enumeration = "super::types::CommitStatus", tag = "6")]
+    pub commit_status: i32,
 }
 /// Nested message and enum types in `PetSyncResp`.
 pub mod pet_sync_resp {
@@ -3609,6 +3749,11 @@ pub mod pet_sync_resp {
 pub struct ProfessionChangeReq {
     #[prost(int32, tag = "1")]
     pub profession_id: i32,
+    #[prost(int64, tag = "2")]
+    pub character_id: i64,
+    /// 当前职业与预期原职业不一致时拒绝，不得覆盖新装配。
+    #[prost(int32, tag = "3")]
+    pub expected_profession_id: i32,
 }
 /// Nested message and enum types in `ProfessionChangeReq`.
 pub mod profession_change_req {
@@ -3658,7 +3803,7 @@ pub mod profession_change_req {
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ProfessionChangeResp {
     /// 0=成功，2=未选角色，3=未知职业，4=跨基础职业，5=基础职业不可转入，
-    /// 6=缺少默认装配，8=当前职业无效，401=未登录，405=战斗中，409=切换中，-1=内部错误。
+    /// 6=缺少默认装配，8=当前职业无效，401=未登录，405=战斗中，409=切换中或待核对，-1=内部错误。
     #[prost(int32, tag = "1")]
     pub code: i32,
     #[prost(string, tag = "2")]
@@ -3668,6 +3813,13 @@ pub struct ProfessionChangeResp {
     /// 成功时覆盖全部栏位，空栏位 leaf_id=0；相同职业保留已保存装配。
     #[prost(message, repeated, tag = "4")]
     pub slots: ::prost::alloc::vec::Vec<super::types::SkillSlotInfo>,
+    #[prost(int64, tag = "5")]
+    pub character_id: i64,
+    /// 与职业、全部槽位同时确认。显式 0 表示默认武器。
+    #[prost(int32, optional, tag = "6")]
+    pub current_weapon_id: ::core::option::Option<i32>,
+    #[prost(enumeration = "super::types::CommitStatus", tag = "7")]
+    pub commit_status: i32,
 }
 /// Nested message and enum types in `ProfessionChangeResp`.
 pub mod profession_change_resp {
@@ -3720,6 +3872,8 @@ pub struct StoryCompleteReq {
     /// 剧情 id，必须为正数。
     #[prost(int64, tag = "1")]
     pub story_id: i64,
+    #[prost(int64, tag = "2")]
+    pub character_id: i64,
 }
 /// Nested message and enum types in `StoryCompleteReq`.
 pub mod story_complete_req {
@@ -3768,7 +3922,7 @@ pub mod story_complete_req {
 #[allow(clippy::derive_partial_eq_without_eq)]
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct StoryCompleteResp {
-    /// 0=成功，2=未选角色/无所有权，3=剧情 id 无效，401=未登录/会话失效，-1=内部错误。
+    /// 0=成功，2=未选角色/无所有权，3=剧情 id 无效，401=未登录/会话失效，409=待核对，413=快照过大，-1=内部错误。
     #[prost(int32, tag = "1")]
     pub code: i32,
     #[prost(string, tag = "2")]
@@ -3776,9 +3930,11 @@ pub struct StoryCompleteResp {
     /// 回显请求中的剧情 id，用于客户端丢弃迟到响应。
     #[prost(int64, tag = "3")]
     pub story_id: i64,
-    /// 服务端确认的角色 id；未选角色或未登录时为 0。
+    /// 确认或待核对的角色 id，明确拒绝时为 0。
     #[prost(int64, tag = "4")]
     pub character_id: i64,
+    #[prost(enumeration = "super::types::CommitStatus", tag = "5")]
+    pub commit_status: i32,
 }
 /// Nested message and enum types in `StoryCompleteResp`.
 pub mod story_complete_resp {
@@ -3895,6 +4051,8 @@ pub struct WeaponSelectResp {
     /// code=0 时必须明确返回确认值，包括默认选择 0。
     #[prost(int32, optional, tag = "5")]
     pub current_weapon_id: ::core::option::Option<i32>,
+    #[prost(enumeration = "super::types::CommitStatus", tag = "6")]
+    pub commit_status: i32,
 }
 /// Nested message and enum types in `WeaponSelectResp`.
 pub mod weapon_select_resp {

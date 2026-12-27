@@ -1,34 +1,56 @@
-use sqlx::{PgPool, Postgres, Transaction};
+use protocol::types::{EnchantProp, EquipmentInfo, FashionInfo, ItemInfo};
+use sqlx::{PgPool, Postgres, Transaction, types::Json};
 
 use crate::tables::{CharacterClassId, GameTables, ProfessionId, ResFashionId};
 
 #[derive(sqlx::FromRow)]
 pub(crate) struct CharacterRow {
-    pub id: i64,
-    pub name: String,
-    pub class_id: i32,
-    pub gender: i32,
-    pub level: i32,
+    #[sqlx(flatten)]
+    pub summary: SummaryRow,
     pub exp: i64,
     pub gold: i64,
-    pub hair_fashion_id: i32,
-    pub clothes_fashion_id: i32,
-    pub skin_fashion_id: i32,
-    pub current_weapon_id: i32,
     pub active_pet_id: i32,
-    pub profession_id: i32,
+}
+
+pub(crate) async fn owns_character(
+    pool: &PgPool,
+    player_id: i64,
+    character_id: i64,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM characters WHERE player_id = $1 AND id = $2)")
+        .bind(player_id)
+        .bind(character_id)
+        .fetch_one(pool)
+        .await
+}
+
+/// 只取得所属父行的锁。等待在先提交后，以后续语句获取新的 READ COMMITTED 快照。
+pub(crate) async fn lock_character(
+    tx: &mut Transaction<'_, Postgres>,
+    player_id: i64,
+    character_id: i64,
+) -> Result<bool, sqlx::Error> {
+    let owned =
+        sqlx::query("SELECT id FROM characters WHERE player_id = $1 AND id = $2 FOR UPDATE")
+            .bind(player_id)
+            .bind(character_id)
+            .fetch_optional(&mut **tx)
+            .await?;
+    Ok(owned.is_some())
 }
 
 pub(crate) async fn load_character_row(
-    pool: &PgPool,
+    tx: &mut Transaction<'_, Postgres>,
+    player_id: i64,
     character_id: i64,
-) -> Result<Option<CharacterRow>, sqlx::Error> {
+) -> Result<CharacterRow, sqlx::Error> {
     sqlx::query_as::<_, CharacterRow>(
-        "SELECT id, name, class_id, gender, level, exp, gold, hair_fashion_id, clothes_fashion_id, skin_fashion_id, \
-         current_weapon_id, active_pet_id, profession_id FROM characters WHERE id = $1",
+        "SELECT id, player_id, name, class_id, gender, level, exp, gold, hair_fashion_id, clothes_fashion_id, skin_fashion_id, \
+         current_weapon_id, active_pet_id, profession_id FROM characters WHERE player_id = $1 AND id = $2",
     )
+    .bind(player_id)
     .bind(character_id)
-    .fetch_optional(pool)
+    .fetch_one(&mut **tx)
     .await
 }
 
@@ -119,18 +141,22 @@ pub(crate) async fn insert_character(
     .await
 }
 
+pub(crate) const EQUIPMENT_SLOT_COUNT: i32 = 6;
+pub(crate) const BAG_SLOT: i32 = -1;
+
 pub(crate) async fn insert_empty_equipment_slots(
     tx: &mut Transaction<'_, Postgres>,
     character_id: i64,
 ) -> Result<(), sqlx::Error> {
     // 六个空装备位也有实例主键，配置 0 表示空位。
     let result = sqlx::query(
-        "INSERT INTO equipments (owner_character_id, slot, in_bag) SELECT $1, slot, false FROM generate_series(0, 5) AS slot",
+        "INSERT INTO equipments (owner_character_id, slot, in_bag) SELECT $1, slot, false FROM generate_series(0, $2) AS slot",
     )
     .bind(character_id)
+    .bind(EQUIPMENT_SLOT_COUNT - 1)
     .execute(&mut **tx)
     .await?;
-    if result.rows_affected() != 6 {
+    if result.rows_affected() != EQUIPMENT_SLOT_COUNT as u64 {
         return Err(sqlx::Error::Protocol(
             "incomplete initial equipment slots".into(),
         ));
@@ -185,28 +211,100 @@ pub(crate) async fn query_max_character_count<'e>(
     i32::try_from(v).map_err(|e| sqlx::Error::Decode(Box::new(e)))
 }
 
-pub(crate) async fn load_fashions(
-    pool: &PgPool,
-    ids: &[i64],
-) -> Result<Vec<(i64, i64, i32, i32, bool)>, sqlx::Error> {
-    sqlx::query_as::<_, (i64, i64, i32, i32, bool)>(
-        "SELECT id, character_id, config_id, position, worn FROM character_fashions \
-         WHERE character_id = ANY($1) ORDER BY id ASC",
+pub(crate) async fn load_items(
+    tx: &mut Transaction<'_, Postgres>,
+    character_id: i64,
+) -> Result<Vec<ItemInfo>, sqlx::Error> {
+    let rows = sqlx::query_as::<_, (i64, i64, i32)>(
+        "SELECT id, config_id, count FROM inventory_items WHERE character_id = $1 ORDER BY id",
     )
-    .bind(ids)
-    .fetch_all(pool)
-    .await
+    .bind(character_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, config_id, count)| ItemInfo {
+            id,
+            config_id,
+            count,
+        })
+        .collect())
+}
+
+pub(crate) async fn load_fashions(
+    tx: &mut Transaction<'_, Postgres>,
+    character_id: i64,
+) -> Result<Vec<FashionInfo>, sqlx::Error> {
+    let rows = sqlx::query_as::<_, (i64, i32, i32, bool)>(
+        "SELECT id, config_id, position, worn FROM character_fashions WHERE character_id = $1 ORDER BY id",
+    )
+    .bind(character_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, config_id, position, worn)| FashionInfo {
+            id,
+            config_id,
+            position,
+            worn,
+        })
+        .collect())
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredEnchantProp {
+    attr_id: i32,
+    value: i32,
+}
+
+#[derive(sqlx::FromRow)]
+struct EquipmentRow {
+    id: i64,
+    config_id: i64,
+    enhance_level: i32,
+    refine_level: i32,
+    slot: i32,
+    in_bag: bool,
+    enchant_props: Json<Vec<StoredEnchantProp>>,
 }
 
 pub(crate) async fn load_equipments(
-    pool: &PgPool,
-    ids: &[i64],
-) -> Result<Vec<(i64, i64, i64, i32, i32, i32)>, sqlx::Error> {
-    sqlx::query_as::<_, (i64, i64, i64, i32, i32, i32)>(
-        "SELECT id, owner_character_id, config_id, enhance_level, refine_level, slot \
-         FROM equipments WHERE owner_character_id = ANY($1) ORDER BY id ASC",
+    tx: &mut Transaction<'_, Postgres>,
+    character_id: i64,
+) -> Result<Vec<EquipmentInfo>, sqlx::Error> {
+    let rows = sqlx::query_as::<_, EquipmentRow>(
+        "SELECT id, config_id, enhance_level, refine_level, slot, in_bag, enchant_props_json::json AS enchant_props \
+         FROM equipments WHERE owner_character_id = $1 ORDER BY id",
     )
-    .bind(ids)
-    .fetch_all(pool)
-    .await
+    .bind(character_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    // 协议只传 slot。表默认 (-1, false) 也表示未装备，显式在包中却占槽则无法无歧义地表达。
+    if let Some(row) = rows.iter().find(|row| row.in_bag && row.slot != BAG_SLOT) {
+        return Err(sqlx::Error::Protocol(format!(
+            "bag equipment {} has conflicting slot {}",
+            row.id, row.slot
+        )));
+    }
+    Ok(rows
+        .into_iter()
+        .map(|row| EquipmentInfo {
+            id: row.id,
+            config_id: row.config_id,
+            enhance_level: row.enhance_level,
+            refine_level: row.refine_level,
+            slot: row.slot,
+            enchant_props: row
+                .enchant_props
+                .0
+                .into_iter()
+                .map(|attr| EnchantProp {
+                    attr_id: attr.attr_id,
+                    value: attr.value,
+                })
+                .collect(),
+        })
+        .collect())
 }

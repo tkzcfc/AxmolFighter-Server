@@ -9,7 +9,7 @@ pub(crate) struct BattleSessionState {
 
 /// 仅 Duel 按 player_id 保留跨会话的重连记录。断线后重新选角时据此恢复参战角色。
 /// 接受战斗结果或 battle 实例下线时清除。组队副本不通过此记录恢复席位。
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ActivePlayerBattle {
     pub battle_id: u32,
     pub battle_instance_id: u32,
@@ -18,6 +18,8 @@ pub(crate) struct ActivePlayerBattle {
     pub character_id: i64,
     /// 全部参战者职业 id（按槽位升序），重连时回填给客户端预加载特效。
     pub class_ids: Vec<i32>,
+    /// 仅决斗席位携带建房时已验证的本方开局，随本玩家的场次记录销毁。
+    pub duel_seat: Option<protocol::types::FrozenDuelSeat>,
 }
 
 /// game 服编排创建的一场进行中战斗：所在 battle 实例与参战玩家。
@@ -85,6 +87,16 @@ impl BattleState {
     ) {
         // Keep the forward route locked until its reverse membership is committed.
         let mut routes = self.battle_sessions.lock().unwrap();
+        self.bind_battle_session_locked(&mut routes, session_id, battle_id, battle_instance_id);
+    }
+
+    pub(crate) fn bind_battle_session_locked(
+        &self,
+        routes: &mut HashMap<u32, BattleSessionState>,
+        session_id: u32,
+        battle_id: u32,
+        battle_instance_id: u32,
+    ) {
         let mut by_instance = self.battle_instance_sessions.lock().unwrap();
         let old = routes.insert(
             session_id,

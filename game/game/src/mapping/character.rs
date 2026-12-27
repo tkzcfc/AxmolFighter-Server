@@ -1,9 +1,10 @@
-use crate::repository::character::SummaryRow;
+use std::collections::HashSet;
+
+use crate::account::SelectedCharacter;
+use crate::repository::character::{BAG_SLOT, CharacterRow, EQUIPMENT_SLOT_COUNT, SummaryRow};
 use crate::tables::ResFashionId;
-use protocol::types::CharacterSummary;
-use protocol::types::{
-    CharacterInfo, DefaultSkin, EquipmentInfo, FashionInfo, TownAppearance, TownFashionItem,
-};
+use protocol::types::{CharacterInfo, DefaultSkin, FashionInfo, TownAppearance, TownFashionItem};
+use protocol::types::{CharacterSnapshot, CharacterSummary, InventoryInfo};
 
 use crate::tables::{CharacterClassId, GameTables, ProfessionId};
 use crate::values::CharacterProgress;
@@ -11,8 +12,9 @@ use crate::values::CharacterProgress;
 /// 城镇和联网战斗共用展示外观，战斗属性由其他字段提供。
 pub(crate) fn appearance_from_character(
     tables: &GameTables,
-    character: &CharacterInfo,
+    selected: &SelectedCharacter,
 ) -> Result<TownAppearance, (i32, &'static str)> {
+    let character = &selected.character;
     let profession = tables
         .validate_profession(
             CharacterClassId(character.class_id),
@@ -39,7 +41,8 @@ pub(crate) fn appearance_from_character(
             });
         }
     }
-    let fashions = character
+    let fashions = selected
+        .inventory
         .fashions
         .iter()
         .filter(|fashion| fashion.worn)
@@ -53,13 +56,13 @@ pub(crate) fn appearance_from_character(
         name: character.name.clone(),
         level: character.level,
         fashions,
-        pet_id: character.active_pet_id,
+        pet_id: character.active_pet_id.ok_or((400, "missing active pet"))?,
         base_skins,
         current_weapon_id: Some(weapon),
     })
 }
 
-pub(crate) fn validate_character_loadout(
+fn validate_character_loadout(
     tables: &GameTables,
     id: i64,
     class_id: i32,
@@ -87,13 +90,7 @@ pub(crate) fn valid_character_identity(name: &str, gender: i32) -> bool {
     !name.trim().is_empty() && name.chars().count() <= 64 && !name.contains('\0') && gender >= 0
 }
 
-/// 仅投影初始选择与当前穿戴。职业外观覆盖由展示层处理，不能改写创角值。
-pub(crate) fn character_summary(
-    tables: &GameTables,
-    player_id: i64,
-    row: SummaryRow,
-    worn_fashions: Vec<TownFashionItem>,
-) -> Result<CharacterSummary, sqlx::Error> {
+fn validate_base(tables: &GameTables, player_id: i64, row: &SummaryRow) -> Result<(), sqlx::Error> {
     let class = CharacterClassId(row.class_id);
     let invalid = || sqlx::Error::Protocol(format!("invalid character summary {}", row.id));
     if player_id <= 0
@@ -115,8 +112,21 @@ pub(crate) fn character_summary(
         row.class_id,
         row.profession_id,
         row.current_weapon_id,
-    )?;
-    let mut positions = std::collections::HashSet::new();
+    )
+}
+
+/// 仅投影初始选择与当前穿戴。职业外观覆盖由展示层处理，不能改写创角值。
+pub(crate) fn character_summary(
+    tables: &GameTables,
+    player_id: i64,
+    row: SummaryRow,
+    worn_fashions: Vec<TownFashionItem>,
+) -> Result<CharacterSummary, sqlx::Error> {
+    validate_base(tables, player_id, &row)?;
+    let class = CharacterClassId(row.class_id);
+    let invalid =
+        || sqlx::Error::Protocol(format!("invalid worn fashion for character {}", row.id));
+    let mut positions = HashSet::new();
     for item in &worn_fashions {
         if !positions.insert(item.position)
             || tables.fashion_position(class, item.config_id) != Some(item.position)
@@ -141,42 +151,104 @@ pub(crate) fn character_summary(
     })
 }
 
-pub(crate) fn character_to_proto(
-    character_id: i64,
-    name: String,
-    class_id: i32,
-    profession_id: i32,
-    current_weapon_id: i32,
-    active_pet_id: i32,
-    gender: i32,
-    level: i32,
-    exp: i64,
-    gold: i64,
-    hair_id: i32,
-    clothes_id: i32,
-    skin_id: i32,
-    fashions: Vec<FashionInfo>,
-    equipments: Vec<EquipmentInfo>,
-    progress: CharacterProgress,
-) -> CharacterInfo {
-    CharacterInfo {
-        character_id,
-        name,
-        class_id,
-        profession_id,
-        current_weapon_id: Some(current_weapon_id),
-        gender,
-        level,
-        exp,
-        gold,
-        default_skins: default_skins_from_ids(hair_id, clothes_id, skin_id),
-        fashions,
-        equipments,
-        skill_slots: progress.skill_slots,
-        story_seen: progress.story_seen,
-        pets: progress.pets,
-        active_pet_id,
+/// 同一款可有多个独立实例，穿戴部位则必须唯一。读取与穿戴提交使用相同校验。
+pub(crate) fn validate_wardrobe(
+    tables: &GameTables,
+    class: CharacterClassId,
+    fashions: &[FashionInfo],
+) -> Result<(), sqlx::Error> {
+    let mut instances = HashSet::new();
+    let mut worn = HashSet::new();
+    for item in fashions {
+        if item.id <= 0
+            || !instances.insert(item.id)
+            || tables.fashion_position(class, item.config_id) != Some(item.position)
+            || (item.worn && !worn.insert(item.position))
+        {
+            return Err(sqlx::Error::Protocol(format!(
+                "invalid fashion instance {}",
+                item.id
+            )));
+        }
     }
+    Ok(())
+}
+
+pub(crate) fn character_snapshot(
+    tables: &GameTables,
+    player_id: i64,
+    row: CharacterRow,
+    progress: CharacterProgress,
+    inventory: InventoryInfo,
+) -> Result<CharacterSnapshot, sqlx::Error> {
+    let base = row.summary;
+    validate_base(tables, player_id, &base)?;
+    crate::repository::skills::validate_slots(tables, &progress.skill_slots)
+        .map_err(|e| sqlx::Error::Protocol(format!("character {}: {}", base.id, e.message())))?;
+    let invalid =
+        |domain: &str| sqlx::Error::Protocol(format!("invalid {domain} for character {}", base.id));
+    let mut pets = HashSet::new();
+    if progress
+        .pets
+        .iter()
+        .any(|p| !tables.valid_saved_pet(p) || !pets.insert(p.config_id))
+        || (row.active_pet_id != 0 && !pets.contains(&row.active_pet_id))
+    {
+        return Err(invalid("pet progress"));
+    }
+    let mut stories = HashSet::new();
+    if progress
+        .story_seen
+        .iter()
+        .any(|&id| id <= 0 || !stories.insert(id))
+    {
+        return Err(invalid("story progress"));
+    }
+    let mut items = HashSet::new();
+    if inventory.items.iter().any(|item| {
+        item.id <= 0 || item.config_id <= 0 || item.count <= 0 || !items.insert(item.id)
+    }) {
+        return Err(invalid("inventory item"));
+    }
+    // 创角空位的配置为 0，仍有独立主键并占用对应槽位。只有背包实例能共用槽值。
+    let mut equipment_ids = HashSet::new();
+    let mut occupied_slots = HashSet::new();
+    for item in &inventory.equipments {
+        if item.id <= 0 || item.config_id < 0 || !equipment_ids.insert(item.id) {
+            return Err(invalid("equipment"));
+        }
+        if item.slot != BAG_SLOT
+            && (!(0..EQUIPMENT_SLOT_COUNT).contains(&item.slot)
+                || !occupied_slots.insert(item.slot))
+        {
+            return Err(invalid("equipment slot"));
+        }
+    }
+    validate_wardrobe(tables, CharacterClassId(base.class_id), &inventory.fashions)?;
+    Ok(CharacterSnapshot {
+        player_id,
+        character: Some(CharacterInfo {
+            character_id: base.id,
+            name: base.name,
+            class_id: base.class_id,
+            profession_id: base.profession_id,
+            current_weapon_id: Some(base.current_weapon_id),
+            gender: base.gender,
+            level: base.level,
+            exp: row.exp,
+            gold: row.gold,
+            default_skins: default_skins_from_ids(
+                base.hair_fashion_id,
+                base.clothes_fashion_id,
+                base.skin_fashion_id,
+            ),
+            skill_slots: progress.skill_slots,
+            story_seen: progress.story_seen,
+            pets: progress.pets,
+            active_pet_id: Some(row.active_pet_id),
+        }),
+        inventory: Some(inventory),
+    })
 }
 
 fn default_skins_from_ids(hair_id: i32, clothes_id: i32, skin_id: i32) -> Vec<DefaultSkin> {
@@ -219,23 +291,29 @@ mod tests {
             (4, 41, 104162, 104164, 104167),
             (4, 42, 104172, 104174, 104177),
         ] {
-            let character = CharacterInfo {
-                current_weapon_id: Some(0),
-                class_id,
-                profession_id,
-                default_skins: default_skins_from_ids(104, 102, 107),
-                fashions: vec![FashionInfo {
-                    position: 2,
-                    config_id: 77,
-                    worn: true,
+            let character = SelectedCharacter {
+                character: CharacterInfo {
+                    active_pet_id: Some(0),
+                    current_weapon_id: Some(0),
+                    class_id,
+                    profession_id,
+                    default_skins: default_skins_from_ids(104, 102, 107),
                     ..Default::default()
-                }],
-                ..Default::default()
+                },
+                inventory: InventoryInfo {
+                    fashions: vec![FashionInfo {
+                        position: 2,
+                        config_id: 77,
+                        worn: true,
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
             };
             let original = character.clone();
             let appearance = appearance_from_character(&tables, &character).unwrap();
             let expected = if hair == 0 {
-                original.default_skins.clone()
+                original.character.default_skins.clone()
             } else {
                 default_skins_from_ids(hair, clothes, skin)
             };
@@ -258,35 +336,41 @@ mod tests {
     fn profession_appearance_switches_from_creation_and_between_siblings_without_mutating_choices()
     {
         let tables = crate::tables::tests::sample_tables();
-        let mut character = CharacterInfo {
-            current_weapon_id: Some(0),
-            class_id: 1,
-            profession_id: 1,
-            default_skins: default_skins_from_ids(104, 102, 107),
-            fashions: vec![
-                FashionInfo {
-                    position: 4,
-                    config_id: 77,
-                    worn: true,
-                    ..Default::default()
-                },
-                FashionInfo {
-                    position: 2,
-                    config_id: 88,
-                    worn: false,
-                    ..Default::default()
-                },
-            ],
-            ..Default::default()
+        let mut character = SelectedCharacter {
+            character: CharacterInfo {
+                active_pet_id: Some(0),
+                current_weapon_id: Some(0),
+                class_id: 1,
+                profession_id: 1,
+                default_skins: default_skins_from_ids(104, 102, 107),
+                ..Default::default()
+            },
+            inventory: InventoryInfo {
+                fashions: vec![
+                    FashionInfo {
+                        position: 4,
+                        config_id: 77,
+                        worn: true,
+                        ..Default::default()
+                    },
+                    FashionInfo {
+                        position: 2,
+                        config_id: 88,
+                        worn: false,
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            },
         };
         let original = character.clone();
         assert_eq!(
             appearance_from_character(&tables, &character)
                 .unwrap()
                 .base_skins,
-            original.default_skins
+            original.character.default_skins
         );
-        character.profession_id = 11;
+        character.character.profession_id = 11;
         let advanced = appearance_from_character(&tables, &character).unwrap();
         assert_eq!(
             advanced.base_skins,
@@ -299,13 +383,16 @@ mod tests {
                 config_id: 77
             }]
         );
-        character.profession_id = 12;
+        character.character.profession_id = 12;
         let sibling = appearance_from_character(&tables, &character).unwrap();
         // 兄弟职业的 0 读取创建选择，不能继承上次转职的皮肤。
         assert_eq!(sibling.base_skins, default_skins_from_ids(1204, 1202, 107));
         assert_eq!(sibling.fashions, advanced.fashions);
-        assert_eq!(character.default_skins, original.default_skins);
-        assert_eq!(character.fashions, original.fashions);
+        assert_eq!(
+            character.character.default_skins,
+            original.character.default_skins
+        );
+        assert_eq!(character.inventory.fashions, original.inventory.fashions);
     }
 
     #[test]
@@ -322,7 +409,7 @@ mod tests {
                 ..Default::default()
             };
             assert_eq!(
-                appearance_from_character(&tables, &character),
+                appearance_from_character(&tables, &SelectedCharacter::for_test(character)),
                 Err((expected.code(), expected.message()))
             );
         }
@@ -334,7 +421,7 @@ mod roster_tests {
     use super::*;
     use prost::Message;
     use protocol::game::FetchCharacterListResp;
-    use protocol::types::CharacterRoster;
+    use protocol::types::{CharacterRoster, EquipmentInfo, ItemInfo, PetInfo};
 
     fn row(id: i64) -> SummaryRow {
         SummaryRow {
@@ -416,13 +503,152 @@ mod roster_tests {
     }
 
     #[test]
+    fn snapshot_requires_complete_slots_and_matching_owner_without_repairing_saved_progress() {
+        let tables = crate::tables::tests::sixteen_slot_tables();
+        let mut slots = tables.complete_hotbar(&[]);
+        let build = |owner, active_pet_id, skill_slots, pets, story_seen| {
+            character_snapshot(
+                &tables,
+                owner,
+                CharacterRow {
+                    summary: row(1),
+                    exp: 7,
+                    gold: 5,
+                    active_pet_id,
+                },
+                CharacterProgress {
+                    skill_slots,
+                    pets,
+                    story_seen,
+                },
+                InventoryInfo::default(),
+            )
+        };
+        let unknown = PetInfo {
+            config_id: 90,
+            level: 77,
+            star: 6,
+        };
+        let snapshot = build(9, 0, slots.clone(), vec![unknown.clone()], vec![2, 8]).unwrap();
+        assert_eq!(snapshot.inventory, Some(InventoryInfo::default()));
+        let character = snapshot.character.unwrap();
+        assert_eq!(character.active_pet_id, Some(0));
+        assert_eq!(character.skill_slots, slots);
+        assert_eq!(character.pets, [unknown.clone()]);
+        assert_eq!(character.story_seen, [2, 8]);
+        assert_eq!((character.exp, character.gold), (7, 5));
+        assert!(build(8, 0, slots.clone(), vec![], vec![]).is_err());
+        assert!(build(9, 90, slots.clone(), vec![], vec![]).is_err());
+        assert!(build(9, 90, slots.clone(), vec![unknown.clone(), unknown], vec![]).is_err());
+        assert!(build(9, 0, slots.clone(), vec![], vec![1, 1]).is_err());
+        for count in 0..16 {
+            assert!(build(9, 0, slots[..count].to_vec(), vec![], vec![]).is_err());
+        }
+        slots[2].slot = slots[1].slot;
+        assert!(build(9, 0, slots, vec![], vec![]).is_err());
+    }
+
+    #[test]
+    fn snapshot_keeps_distinct_instances_and_rejects_ambiguous_equipment_or_fashions() {
+        let tables = crate::tables::tests::sixteen_slot_tables();
+        let build = |inventory| {
+            character_snapshot(
+                &tables,
+                9,
+                CharacterRow {
+                    summary: row(1),
+                    exp: 0,
+                    gold: 0,
+                    active_pet_id: 0,
+                },
+                CharacterProgress {
+                    skill_slots: tables.complete_hotbar(&[]),
+                    ..Default::default()
+                },
+                inventory,
+            )
+        };
+        let worn = FashionInfo {
+            id: 1,
+            config_id: 11,
+            position: 2,
+            worn: true,
+        };
+        let inventory = InventoryInfo {
+            items: vec![ItemInfo {
+                id: 1,
+                config_id: 42,
+                count: 3,
+            }],
+            equipments: vec![
+                EquipmentInfo {
+                    id: 1,
+                    config_id: 0,
+                    slot: 0,
+                    ..Default::default()
+                },
+                EquipmentInfo {
+                    id: 2,
+                    config_id: 9,
+                    slot: 5,
+                    ..Default::default()
+                },
+                EquipmentInfo {
+                    id: 3,
+                    config_id: 9,
+                    slot: -1,
+                    ..Default::default()
+                },
+                EquipmentInfo {
+                    id: 4,
+                    config_id: 9,
+                    slot: -1,
+                    ..Default::default()
+                },
+            ],
+            fashions: vec![
+                worn.clone(),
+                FashionInfo {
+                    id: 2,
+                    worn: false,
+                    ..worn
+                },
+            ],
+        };
+        assert_eq!(
+            build(inventory.clone()).unwrap().inventory.as_ref(),
+            Some(&inventory)
+        );
+        // 背包中同款可重复，但不能覆盖非空装备位或创角预留的空位。
+        for slot in [0, 5, -2, 6] {
+            let mut invalid = inventory.clone();
+            invalid.equipments[3].slot = slot;
+            assert!(
+                build(invalid).is_err(),
+                "accepted invalid equipment slot {slot}"
+            );
+        }
+        for change in 0..6 {
+            let mut invalid = inventory.clone();
+            match change {
+                0 => invalid.items.push(invalid.items[0].clone()),
+                1 => invalid.equipments[3].id = invalid.equipments[2].id,
+                2 => invalid.fashions[1].id = 1,
+                3 => invalid.fashions[1].worn = true,
+                4 => invalid.fashions[1].position = 4,
+                _ => invalid.fashions[1].config_id = -1,
+            }
+            assert!(build(invalid).is_err());
+        }
+    }
+
+    #[test]
     fn measure_roster_bytes_with_the_same_character_count_and_six_empty_slots() {
         let tables = crate::tables::tests::sample_tables();
         for count in [0, 1, 10] {
             let mut characters = Vec::new();
             let mut full = Vec::new();
             for id in 1..=count {
-                let row = row(id);
                 let equipments = (0..6)
                     .map(|slot| EquipmentInfo {
                         id: (id - 1) * 6 + i64::from(slot) + 1,
@@ -430,25 +656,29 @@ mod roster_tests {
                         ..Default::default()
                     })
                     .collect();
-                full.push(character_to_proto(
-                    id,
-                    row.name.clone(),
-                    row.class_id,
-                    row.profession_id,
-                    0,
-                    0,
-                    0,
-                    1,
-                    0,
-                    0,
-                    row.hair_fashion_id,
-                    row.clothes_fashion_id,
-                    row.skin_fashion_id,
-                    vec![],
-                    equipments,
-                    CharacterProgress::default(),
-                ));
-                characters.push(character_summary(&tables, 9, row, vec![]).unwrap());
+                let base = row(id);
+                full.push(
+                    character_snapshot(
+                        &tables,
+                        9,
+                        CharacterRow {
+                            summary: base,
+                            exp: 0,
+                            gold: 0,
+                            active_pet_id: 0,
+                        },
+                        CharacterProgress {
+                            skill_slots: tables.default_hotbar_full(ProfessionId(12)).unwrap(),
+                            ..Default::default()
+                        },
+                        InventoryInfo {
+                            equipments,
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap(),
+                );
+                characters.push(character_summary(&tables, 9, row(id), vec![]).unwrap());
             }
             let response = FetchCharacterListResp {
                 roster: Some(CharacterRoster {

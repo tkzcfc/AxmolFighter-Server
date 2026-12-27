@@ -8,6 +8,8 @@ mod gate;
 mod login_order;
 pub(crate) use login_order::{LoginAttempt, LoginOrders};
 mod replaced;
+mod selection;
+pub(crate) use selection::{SelectedCharacter, SelectionRef, Selections};
 
 pub(crate) use auth::{
     argon2_semaphore, generate_dummy_password_hash, hash_password, validate_credentials,
@@ -21,7 +23,7 @@ pub(crate) struct AccountRuntime {
     pub(crate) login_orders: LoginOrders,
     pub(crate) account_gate: AccountGate,
     session_transitions: Mutex<HashMap<u32, Arc<()>>>,
-    pub(crate) selected_characters: Mutex<HashMap<u32, protocol::types::CharacterInfo>>,
+    pub(crate) selections: Mutex<Selections>,
     pub(crate) dummy_password_hash: String,
     pub(crate) argon2_limiter: Semaphore,
 }
@@ -33,7 +35,7 @@ impl AccountRuntime {
             login_orders: LoginOrders::default(),
             account_gate: AccountGate::new(),
             session_transitions: Mutex::new(HashMap::new()),
-            selected_characters: Mutex::new(HashMap::new()),
+            selections: Mutex::new(Selections::default()),
             dummy_password_hash: generate_dummy_password_hash(),
             argon2_limiter: argon2_semaphore(),
         }
@@ -69,28 +71,6 @@ impl AccountRuntime {
             .unwrap()
             .get(&player_id)
             .copied()
-    }
-
-    pub(crate) fn set_selected_character_for_session(
-        &self,
-        session_id: u32,
-        character: protocol::types::CharacterInfo,
-    ) {
-        self.selected_characters
-            .lock()
-            .unwrap()
-            .insert(session_id, character);
-    }
-
-    pub(crate) fn character_for_session(
-        &self,
-        session_id: u32,
-    ) -> Option<protocol::types::CharacterInfo> {
-        self.selected_characters
-            .lock()
-            .unwrap()
-            .get(&session_id)
-            .cloned()
     }
 }
 

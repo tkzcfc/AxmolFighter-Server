@@ -1,9 +1,10 @@
-use protocol::types::CharacterInfo;
+use crate::account::{SelectedCharacter, SelectionRef, Selections};
 mod account;
 
 #[cfg(test)]
 pub(crate) use account::VerifiedLogin;
-mod character;
+pub(crate) mod character;
+mod loadout;
 #[cfg(test)]
 mod pg_test_support;
 mod profession;
@@ -35,7 +36,6 @@ mod account_pg_tests;
 pub(crate) struct PlayerSessionDelegate {
     pub(crate) session_id: u32,
     pub(crate) account_id: Mutex<Option<i64>>,
-    pub(crate) selected_character: Mutex<Option<protocol::types::CharacterInfo>>,
     pub(crate) shared: Arc<GameShared>,
     pub(crate) identity: ConnectionIdentity,
     #[cfg(test)]
@@ -49,7 +49,7 @@ pub(crate) struct PlayerSessionDelegate {
 struct CapturedDispatch {
     account: i64,
     session: u32,
-    character_id: Option<i64>,
+    selection: Option<SelectionRef>,
 }
 
 #[cfg(test)]
@@ -71,17 +71,11 @@ fn failed_commit_status(error: &sqlx::Error) -> protocol::types::CommitStatus {
     use protocol::types::CommitStatus;
     let code = error.as_database_error().and_then(|e| e.code());
     match code.as_deref() {
-        Some("40001" | "40P01" | "23502" | "23503" | "23505" | "23514" | "23P01") => CommitStatus::Rejected,
+        Some("40001" | "40P01" | "23502" | "23503" | "23505" | "23514" | "23P01") => {
+            CommitStatus::Rejected
+        }
         _ => CommitStatus::Unknown,
     }
-}
-
-
-fn same_selection(c: &CharacterInfo, expected: &CharacterInfo) -> bool {
-    c.character_id == expected.character_id
-        && c.class_id == expected.class_id
-        && c.profession_id == expected.profession_id
-        && c.current_weapon_id == expected.current_weapon_id
 }
 
 impl PlayerSessionDelegate {
@@ -94,7 +88,6 @@ impl PlayerSessionDelegate {
         Self {
             session_id,
             account_id: Mutex::new(None),
-            selected_character: Mutex::new(None),
             shared,
             identity,
             #[cfg(test)]
@@ -110,8 +103,39 @@ impl PlayerSessionDelegate {
         *self.account_id.lock().unwrap()
     }
 
-    pub(crate) fn selected_character(&self) -> Option<protocol::types::CharacterInfo> {
-        self.selected_character.lock().unwrap().clone()
+    pub(crate) fn selected_character(&self) -> Option<Arc<SelectedCharacter>> {
+        self.ready_selection().map(|(_, value)| value)
+    }
+
+    fn ready_selection(&self) -> Option<(SelectionRef, Arc<SelectedCharacter>)> {
+        let player_id = self.account_id()?;
+        let sessions = self.shared.account.account_sessions.lock().unwrap();
+        if !self.identity.is_active() || sessions.get(&player_id) != Some(&self.session_id) {
+            return None;
+        }
+        let selections = self.shared.account.selections.lock().unwrap();
+        let (identity, value) = selections.ready(self.session_id)?;
+        (identity.player_id == player_id).then(|| (identity, Arc::clone(value)))
+    }
+
+    /// 只用当前绑定确定账号和角色，请求中的角色号仅用来拒绝过期命令。
+    fn write_selection(
+        &self,
+        character_id: i64,
+    ) -> Result<(SelectionRef, Arc<SelectedCharacter>), (i32, &'static str)> {
+        if !self
+            .account_id()
+            .is_some_and(|id| self.live_on_this_session(id))
+        {
+            return Err((401, "please log in first"));
+        }
+        let (expected, selected) = self
+            .ready_selection()
+            .ok_or((2, "please select character first"))?;
+        if expected.character_id != character_id {
+            return Err((2, "selected character mismatch"));
+        }
+        Ok((expected, selected))
     }
 
     #[cfg(test)]
@@ -176,37 +200,64 @@ impl PlayerSessionDelegate {
         }
     }
 
-    // 保留其余进度；检查和发布两个镜像必须在同一活会话内完成。
-    fn confirm_loadout(
+    fn with_live_selection(
         &self,
-        account: i64,
-        expected: &CharacterInfo,
-        update: impl Fn(&mut CharacterInfo),
+        expected: SelectionRef,
+        commit: impl FnOnce(&mut Selections) -> bool,
     ) -> bool {
         let sessions = self.shared.account.account_sessions.lock().unwrap();
-        if !self.identity.is_active() || sessions.get(&account) != Some(&self.session_id) {
-            return false;
-        }
-        let mut selected = self.selected_character.lock().unwrap();
-        let mut shared = self.shared.account.selected_characters.lock().unwrap();
-        let (Some(local), Some(global)) = (selected.as_mut(), shared.get_mut(&self.session_id))
-        else {
-            return false;
-        };
-        if expected.current_weapon_id.is_none()
-            || !same_selection(local, expected)
-            || !same_selection(global, expected)
+        if expected.session_id != self.session_id
+            || !self.identity.is_active()
+            || self.account_id() != Some(expected.player_id)
+            || sessions.get(&expected.player_id) != Some(&self.session_id)
         {
             return false;
         }
-        update(local);
-        update(global);
+        commit(&mut self.shared.account.selections.lock().unwrap())
+    }
+
+    fn confirm_selection(
+        &self,
+        expected: SelectionRef,
+        original: &Arc<SelectedCharacter>,
+        update: impl FnOnce(&mut SelectedCharacter),
+    ) -> bool {
+        self.with_live_selection(expected, |records| {
+            records.confirm(expected, original, update)
+        })
+    }
+
+    /// 只允许写入收尾在原账号许可内修复。读请求不能解封待核对记录。
+    async fn reload_selection(&self, expected: SelectionRef) -> bool {
+        if !self.with_live_selection(expected, |records| records.require_reload(expected)) {
+            return false;
+        }
+        let Ok(Some(snapshot)) = self
+            .shared
+            .load_character_snapshot(
+                expected.player_id,
+                expected.character_id,
+                crate::game_shared::SnapshotLoad::ReadOnly,
+            )
+            .await
+        else {
+            return false;
+        };
+        self.with_live_selection(expected, |records| records.restore(expected, snapshot))
+    }
+
+    async fn reconcile_selection(&self, expected: SelectionRef) -> bool {
+        if !self.reload_selection(expected).await {
+            return false;
+        }
+        self.notify_town_appearance(expected);
         true
     }
 
-    fn captured_character_id(&self) -> Option<i64> {
-        self.selected_character()
-            .map(|character| character.character_id)
+    fn captured_selection(&self) -> Option<SelectionRef> {
+        self.shared
+            .account
+            .selection_ref_for_session(self.session_id)
     }
 
     pub(crate) fn live_on_this_session(&self, account: i64) -> bool {
@@ -217,7 +268,7 @@ impl PlayerSessionDelegate {
     fn dispatch_still_matches(&self, captured: &CapturedDispatch) -> bool {
         self.live_on_this_session(captured.account)
             && self.account_id() == Some(captured.account)
-            && self.captured_character_id() == captured.character_id
+            && self.captured_selection() == captured.selection
     }
 
     fn cleanup_original_if_invalid(&self, captured: &CapturedDispatch) {
@@ -228,9 +279,6 @@ impl PlayerSessionDelegate {
         }
         self.shared
             .cleanup_account_session(captured.account, captured.session);
-        if captured.session == self.session_id {
-            *self.selected_character.lock().unwrap() = None;
-        }
     }
 
     async fn dispatch_serial(&self, msg: MessageType) -> anyhow::Result<MessageType> {
@@ -243,7 +291,7 @@ impl PlayerSessionDelegate {
         let captured = CapturedDispatch {
             account,
             session: self.session_id,
-            character_id: self.captured_character_id(),
+            selection: self.captured_selection(),
         };
         let mut permit = Some(self.shared.account.account_gate.acquire(account).await);
         if !self.dispatch_still_matches(&captured) {
@@ -275,6 +323,9 @@ impl PlayerSessionDelegate {
             }
             MessageType::GameSelectCharacterReq(req) => {
                 self.handle_select_character(req).await.into()
+            }
+            MessageType::GameReadSelectedCharacterReq(req) => {
+                self.handle_read_selected_character(req).await.into()
             }
             MessageType::GameDuelInviteReq(req) => self.handle_duel_invite(req).await.into(),
             MessageType::GameDuelRespondReq(req) => self.handle_duel_respond(req).await.into(),

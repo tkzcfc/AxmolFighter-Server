@@ -601,6 +601,7 @@ async fn explicit_leave_claims_one_exact_party_dungeon_member_and_is_single_owne
         shared.domain.battle.bind_player_battle(
             player_id,
             ActivePlayerBattle {
+                duel_seat: None,
                 battle_id: record.battle_id,
                 battle_instance_id: record.battle_instance_id,
                 room_id: record.room_id,

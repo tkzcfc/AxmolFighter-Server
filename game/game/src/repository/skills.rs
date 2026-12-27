@@ -1,10 +1,9 @@
 use protocol::types::SkillSlotInfo;
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{Postgres, Transaction};
 
 use super::progress::SkillSlotRow;
-use crate::tables::{
-    CharacterClassId, GameTables, HotbarError, ProfessionChange, ProfessionError, ProfessionId,
-};
+use crate::account::SelectionRef;
+use crate::tables::{CharacterClassId, GameTables, HotbarError, ProfessionId};
 
 #[derive(sqlx::FromRow)]
 pub(crate) struct LockedProfession {
@@ -40,122 +39,98 @@ pub(crate) fn validate_slots(
     Ok(())
 }
 
-pub(crate) enum SkillSlotsReplaceError {
-    Delete(sqlx::Error),
-    Insert(sqlx::Error),
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WeaponId(pub i32);
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Loadout {
+    pub class: CharacterClassId,
+    pub profession: ProfessionId,
+    pub weapon: WeaponId,
+    pub slots: Vec<SkillSlotInfo>,
 }
 
-/// 职业变更和手动保存都须持有当前角色行锁，替换失败时由调用方的事务一起回滚。
+/// 所有装配写入先锁同一父行，再以新语句读取槽位。零行和残缺行都交给上层拒绝。
+pub(crate) async fn lock_loadout(
+    tx: &mut Transaction<'_, Postgres>,
+    owner: SelectionRef,
+) -> Result<Option<Loadout>, sqlx::Error> {
+    let Some(row) = lock_profession(tx, owner.character_id, owner.player_id).await? else {
+        return Ok(None);
+    };
+    let slots = sqlx::query_as::<_, SkillSlotRow>(
+        "SELECT slot, leaf_id FROM character_skill_slots WHERE character_id = $1 ORDER BY slot FOR UPDATE",
+    )
+    .bind(owner.character_id)
+    .fetch_all(&mut **tx)
+    .await?
+    .into_iter()
+    .map(|row| SkillSlotInfo {slot: row.slot, leaf_id: row.leaf_id})
+    .collect();
+    Ok(Some(Loadout {
+        class: CharacterClassId(row.class_id),
+        profession: ProfessionId(row.profession_id),
+        weapon: WeaponId(row.current_weapon_id),
+        slots,
+    }))
+}
+
+/// 职业与手动保存共用整组覆盖，任一步失败由持有父行锁的调用者一起回滚。
 pub(crate) async fn replace_skill_slots(
     tx: &mut Transaction<'_, Postgres>,
     character_id: i64,
     slots: &[SkillSlotInfo],
-) -> Result<(), SkillSlotsReplaceError> {
+) -> Result<(), sqlx::Error> {
     sqlx::query("DELETE FROM character_skill_slots WHERE character_id = $1")
         .bind(character_id)
         .execute(&mut **tx)
-        .await
-        .map_err(SkillSlotsReplaceError::Delete)?;
-    for slot in slots {
-        sqlx::query(
-            "INSERT INTO character_skill_slots (character_id, slot, leaf_id) VALUES ($1, $2, $3)",
-        )
-        .bind(character_id)
-        .bind(slot.slot)
-        .bind(slot.leaf_id)
-        .execute(&mut **tx)
-        .await
-        .map_err(SkillSlotsReplaceError::Insert)?;
-    }
+        .await?;
+    let (ids, leaves): (Vec<_>, Vec<_>) = slots.iter().map(|s| (s.slot, s.leaf_id)).unzip();
+    sqlx::query(
+        "INSERT INTO character_skill_slots (character_id, slot, leaf_id) \
+         SELECT $1, slot, leaf_id FROM unnest($2::int[], $3::int[]) AS requested(slot, leaf_id)",
+    )
+    .bind(character_id)
+    .bind(ids)
+    .bind(leaves)
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }
 
-pub(crate) enum ProfessionTxError {
-    InvalidWeapon,
-    Rule(ProfessionError),
-    Hotbar(HotbarError),
-    CharacterNotOwned,
-    Database(sqlx::Error),
-}
-
-impl From<sqlx::Error> for ProfessionTxError {
-    fn from(value: sqlx::Error) -> Self {
-        Self::Database(value)
+/// 返回锁内回读的实际值，禁止把被触发器改写或未完整写入的目标当作确认值。
+pub(crate) async fn store_loadout(
+    tx: &mut Transaction<'_, Postgres>,
+    owner: SelectionRef,
+    current: Loadout,
+    target: Loadout,
+) -> Result<Loadout, sqlx::Error> {
+    if current == target {
+        return Ok(current);
     }
-}
-
-impl From<SkillSlotsReplaceError> for ProfessionTxError {
-    fn from(error: SkillSlotsReplaceError) -> Self {
-        match error {
-            SkillSlotsReplaceError::Delete(e) | SkillSlotsReplaceError::Insert(e) => {
-                Self::Database(e)
-            }
-        }
-    }
-}
-
-pub(crate) async fn change_profession_tx(
-    pool: &PgPool,
-    tables: &GameTables,
-    account_id: i64,
-    character_id: i64,
-    expected_weapon: Option<i32>,
-    target: ProfessionId,
-) -> Result<(ProfessionId, Vec<SkillSlotInfo>), ProfessionTxError> {
-    let mut tx = pool.begin().await?;
-    let Some(current) = lock_profession(&mut tx, character_id, account_id).await? else {
-        return Err(ProfessionTxError::CharacterNotOwned);
-    };
-
-    let class_id = CharacterClassId(current.class_id);
-    let weapon = current.current_weapon_id;
-    if expected_weapon != Some(weapon) {
-        return Err(ProfessionTxError::InvalidWeapon);
-    }
-    let current = ProfessionId(current.profession_id);
-    let action = tables
-        .profession_change(class_id, current, target)
-        .map_err(ProfessionTxError::Rule)?;
-    tables
-        .validate_weapon_selection(target.0, weapon)
-        .map_err(|_| ProfessionTxError::InvalidWeapon)?;
-    let slots = match action {
-        ProfessionChange::Unchanged => {
-            let saved = sqlx::query_as::<_, SkillSlotRow>(
-                "SELECT slot, leaf_id FROM character_skill_slots WHERE character_id = $1 ORDER BY slot ASC",
-            )
-            .bind(character_id)
-            .fetch_all(&mut *tx)
+    if target.profession != current.profession {
+        sqlx::query("UPDATE characters SET profession_id = $2, updated_at = NOW() WHERE id = $1")
+            .bind(owner.character_id)
+            .bind(target.profession.0)
+            .execute(&mut **tx)
             .await?;
-            let saved: Vec<SkillSlotInfo> = saved
-                .into_iter()
-                .map(|row| SkillSlotInfo {
-                    slot: row.slot,
-                    leaf_id: row.leaf_id,
-                })
-                .collect();
-            if saved.is_empty() {
-                tables
-                    .default_hotbar_full(current)
-                    .ok_or(ProfessionTxError::Rule(ProfessionError::MissingLoadout))?
-            } else {
-                saved
-            }
-        }
-        ProfessionChange::Replace(defaults) => {
-            sqlx::query(
-                "UPDATE characters SET profession_id = $2, updated_at = NOW() WHERE id = $1",
-            )
-            .bind(character_id)
-            .bind(target.0)
-            .execute(&mut *tx)
-            .await?;
-            replace_skill_slots(&mut tx, character_id, &defaults).await?;
-            defaults
-        }
-    };
-
-    validate_slots(tables, &slots).map_err(ProfessionTxError::Hotbar)?;
-    tx.commit().await?;
-    Ok((target, slots))
+    }
+    if target.weapon != current.weapon {
+        sqlx::query(
+            "UPDATE characters SET current_weapon_id = $2, updated_at = NOW() WHERE id = $1",
+        )
+        .bind(owner.character_id)
+        .bind(target.weapon.0)
+        .execute(&mut **tx)
+        .await?;
+    }
+    if target.slots != current.slots {
+        replace_skill_slots(tx, owner.character_id, &target.slots).await?;
+    }
+    lock_loadout(tx, owner)
+        .await?
+        .filter(|saved| *saved == target)
+        .ok_or_else(|| {
+            sqlx::Error::Protocol("persisted loadout differs from requested values".into())
+        })
 }

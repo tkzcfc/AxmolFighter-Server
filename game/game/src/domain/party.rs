@@ -165,7 +165,52 @@ pub(crate) struct PartyAuthority {
     offline_members: std::collections::HashSet<i64>,
 }
 
+impl PartySnapshot {
+    /// 断线期间数据库可能已提交转职。在线状态和职业在同一次队员确认里只推进一个版本。
+    pub(crate) fn confirm_character(
+        &mut self,
+        player_id: i64,
+        character_id: i64,
+        profession_id: i32,
+    ) -> Result<bool, PartyError> {
+        let member = self
+            .members
+            .iter_mut()
+            .find(|member| member.player_id == player_id && member.character_id == character_id)
+            .ok_or(PartyError::PartyChanged)?;
+        if member.online && member.profession_id == profession_id {
+            return Ok(false);
+        }
+        self.revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(PartyError::IdExhausted)?;
+        member.online = true;
+        member.profession_id = profession_id;
+        Ok(true)
+    }
+}
+
 impl PartyAuthority {
+    pub(crate) fn confirm_character(
+        &mut self,
+        player_id: i64,
+        character_id: i64,
+        profession_id: i32,
+    ) -> Result<(PartySnapshot, bool), PartyError> {
+        let party_id = self
+            .party_by_player
+            .get(&player_id)
+            .ok_or(PartyError::NotInParty)?;
+        let party = self
+            .parties
+            .get_mut(party_id)
+            .ok_or(PartyError::PartyChanged)?;
+        let changed = party.confirm_character(player_id, character_id, profession_id)?;
+        self.offline_members.remove(&player_id);
+        Ok((party.clone(), changed))
+    }
+
     pub fn create(
         &mut self,
         name: String,

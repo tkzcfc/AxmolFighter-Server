@@ -174,15 +174,15 @@ message SelectCharacterResp {
     int32 code = 1;
     // 结果说明。
     string message = 2;
-    // 当前角色信息。
-    PB.Types.CharacterInfo character = 3;
-    // 当前角色背包。
-    PB.Types.InventoryInfo inventory = 4;
-    // 账号有进行中的联网战斗时下发：客户端不进城镇，直接进入战斗界面重连。
-    // 此时 game 服已把新 session 绑定回该 battle 实例。
+    reserved 3, 4;
+    reserved "character", "inventory";
+    // 仅授权决斗重入时返回。新会话已绑定原战斗，客户端不再发起进城。
     BattleRejoinInfo rejoin = 5;
-    // Authoritative retained party snapshot, applied after client session initialization.
+    // 同次成功选角确认的队伍状态，无队伍时省略。
     PartyInfo party = 6;
+    // 普通进入必须与请求角色相同。决斗重入必须与本方冻结角色相同。
+    PB.Types.CharacterSnapshot snapshot = 7;
+    PB.Types.SelectionResult result = 8;
 }
 
 // 断线重连：账号仍在进行中的战斗里。
@@ -193,6 +193,23 @@ message BattleRejoinInfo {
     int32 room_id = 2;
     // 全部参战者的职业 id，按槽位升序（下标即 slot），客户端据此预加载技能特效。
     repeated int32 class_ids = 3;
+    PB.Types.FrozenDuelSeat seat = 4;
+}
+
+// 只读当前已绑定的角色，不能借此改绑或触发重入。
+message ReadSelectedCharacterReq {
+    enum MsgId { None = 0; Id = 1206; }
+
+    int64 character_id = 1;
+}
+
+message ReadSelectedCharacterResp {
+    enum MsgId { None = 0; Id = 1207; }
+
+    int32 code = 1;
+    string message = 2;
+    // 仅成功时返回，不携带队伍或场景授权。
+    PB.Types.CharacterSnapshot snapshot = 3;
 }
 
 // [决斗] 1304-1307
@@ -671,11 +688,15 @@ message PartyActionResultPush {
 // 装扮穿戴、武器选择、技能槽、宠物进度落库。
 // 消息号 1502、1503、1510、1511、1514、1515 永久保留，不再分配。
 
-// 保存装扮穿戴（整表替换拥有列表中的 worn 标记；未拥有的 config 会插入）。
+// 角色须与当前选角一致，穿戴目标不覆盖持有记录。
 message FashionWearReq {
     enum MsgId { None = 0; Id = 1500; }
 
-    repeated PB.Types.FashionInfo fashions = 1;
+    reserved 1;
+    reserved "fashions";
+    int64 character_id = 2;
+    // 缺失非法，显式空方案表示全脱。
+    PB.Types.FashionOutfit outfit = 3;
 }
 
 message FashionWearResp {
@@ -683,15 +704,25 @@ message FashionWearResp {
 
     int32 code = 1;
     string message = 2;
+    int64 character_id = 3;
+    // 仅提交且确认时返回。合法空衣橱也必须显式提供。
+    PB.Types.Wardrobe wardrobe = 4;
+    PB.Types.CommitStatus commit_status = 5;
 }
 
-// 同步技能槽绑定。
+// 以下写入仅由当前选角提交。成功必须同时确认提交状态、角色和完整的域结果。
+// 明确拒绝时不返回角色或确认值。提交未知与已提交待重读时返回角色，不携带确认值。
+// 409 可能表示切换冲突或待核对，413 表示写入后的快照超限。以提交状态判断能否重试。
+// 剧情 id 用于关联请求，可在失败时回显。
+
+// 完整装配必须包含 16 个不同的有效槽位。存在的槽位记录以 leaf_id=0 明确清空。
 message SkillSlotsSyncReq {
     enum MsgId { None = 0; Id = 1504; }
 
     repeated PB.Types.SkillSlotInfo slots = 1;
     // 保存时的期望职业，防止旧职业装配覆盖转职后的装配。
     int32 profession_id = 2;
+    int64 character_id = 3;
 }
 
 message SkillSlotsSyncResp {
@@ -699,14 +730,23 @@ message SkillSlotsSyncResp {
 
     int32 code = 1;
     string message = 2;
+    int64 character_id = 3;
+    int32 profession_id = 4;
+    repeated PB.Types.SkillSlotInfo slots = 5;
+    PB.Types.CommitStatus commit_status = 6;
 }
 
-// 同步宠物进度 + 跟随。
+// 按目标字段更新宠物进度，跟随可独立修改。
 message PetSyncReq {
     enum MsgId { None = 0; Id = 1506; }
 
-    repeated PB.Types.PetInfo pets = 1;
-    int32 active_pet_id = 2;
+    reserved 1, 2;
+    reserved "pets", "active_pet_id";
+    int64 character_id = 3;
+    // 每个配置最多一行。没有目标行时必须指定跟随目标。
+    repeated PB.Types.PetTarget targets = 4;
+    // 省略保留当前跟随，显式 0 取消跟随。
+    optional int32 target_active_pet_id = 5;
 }
 
 message PetSyncResp {
@@ -714,6 +754,12 @@ message PetSyncResp {
 
     int32 code = 1;
     string message = 2;
+    int64 character_id = 3;
+    // 只返回各目标行的完整记录。单独修改跟随时为空，未返回的行保持不变。
+    repeated PB.Types.PetInfo pets = 4;
+    // 成功必填，显式 0 表示无跟随。
+    optional int32 active_pet_id = 5;
+    PB.Types.CommitStatus commit_status = 6;
 }
 
 // 同一基础职业内切换已配置的进阶职业，无等级或消耗门槛。
@@ -721,18 +767,25 @@ message ProfessionChangeReq {
     enum MsgId { None = 0; Id = 1508; }
 
     int32 profession_id = 1;
+    int64 character_id = 2;
+    // 当前职业与预期原职业不一致时拒绝，不得覆盖新装配。
+    int32 expected_profession_id = 3;
 }
 
 message ProfessionChangeResp {
     enum MsgId { None = 0; Id = 1509; }
 
     // 0=成功，2=未选角色，3=未知职业，4=跨基础职业，5=基础职业不可转入，
-    // 6=缺少默认装配，8=当前职业无效，401=未登录，405=战斗中，409=切换中，-1=内部错误。
+    // 6=缺少默认装配，8=当前职业无效，401=未登录，405=战斗中，409=切换中或待核对，-1=内部错误。
     int32 code = 1;
     string message = 2;
     int32 profession_id = 3;
     // 成功时覆盖全部栏位，空栏位 leaf_id=0；相同职业保留已保存装配。
     repeated PB.Types.SkillSlotInfo slots = 4;
+    int64 character_id = 5;
+    // 与职业、全部槽位同时确认。显式 0 表示默认武器。
+    optional int32 current_weapon_id = 6;
+    PB.Types.CommitStatus commit_status = 7;
 }
 
 // 消息号 1510、1511 已退役并永久保留，不得复用。
@@ -743,18 +796,20 @@ message StoryCompleteReq {
 
     // 剧情 id，必须为正数。
     int64 story_id = 1;
+    int64 character_id = 2;
 }
 
 message StoryCompleteResp {
     enum MsgId { None = 0; Id = 1513; }
 
-    // 0=成功，2=未选角色/无所有权，3=剧情 id 无效，401=未登录/会话失效，-1=内部错误。
+    // 0=成功，2=未选角色/无所有权，3=剧情 id 无效，401=未登录/会话失效，409=待核对，413=快照过大，-1=内部错误。
     int32 code = 1;
     string message = 2;
     // 回显请求中的剧情 id，用于客户端丢弃迟到响应。
     int64 story_id = 3;
-    // 服务端确认的角色 id；未选角色或未登录时为 0。
+    // 确认或待核对的角色 id，明确拒绝时为 0。
     int64 character_id = 4;
+    PB.Types.CommitStatus commit_status = 5;
 }
 
 // 请求身份必须匹配当前选角及预期职业。
@@ -777,4 +832,5 @@ message WeaponSelectResp {
     int32 profession_id = 4;
     // code=0 时必须明确返回确认值，包括默认选择 0。
     optional int32 current_weapon_id = 5;
+    PB.Types.CommitStatus commit_status = 6;
 }

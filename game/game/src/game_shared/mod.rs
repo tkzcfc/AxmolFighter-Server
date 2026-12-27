@@ -28,6 +28,7 @@ mod sessions;
 mod tests;
 mod town_presence;
 
+pub(crate) use data::SnapshotLoad;
 pub(crate) use duel_rejoin::DuelRejoinDecision;
 
 /// 装配游戏服依赖。跨域提交由子模块在同一组账号和业务域锁下协调。

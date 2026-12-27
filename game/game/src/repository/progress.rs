@@ -1,9 +1,5 @@
-use protocol::types::{FashionInfo, PetInfo};
-use sqlx::PgPool;
-use tracing::warn;
-
-// 保持按调用方模块筛选日志时，事务各阶段的告警仍在同一目标下。
-const PROGRESS_LOG_TARGET: &str = concat!(env!("CARGO_CRATE_NAME"), "::player::progress");
+use protocol::types::{PetInfo, SkillSlotInfo};
+use sqlx::{Postgres, Transaction};
 
 #[derive(sqlx::FromRow)]
 pub(crate) struct SkillSlotRow {
@@ -18,29 +14,18 @@ pub(crate) struct ProgressRows {
 }
 
 pub(crate) async fn load_progress(
-    pool: &PgPool,
+    tx: &mut Transaction<'_, Postgres>,
     character_id: i64,
 ) -> Result<ProgressRows, sqlx::Error> {
     let skill_slots = sqlx::query_as::<_, SkillSlotRow>(
         "SELECT slot, leaf_id FROM character_skill_slots WHERE character_id = $1 ORDER BY slot ASC",
     )
     .bind(character_id)
-    .fetch_all(pool)
+    .fetch_all(&mut **tx)
     .await?;
 
-    let pets = sqlx::query_as::<_, (i32, i32, i32)>(
-        "SELECT config_id, level, star FROM character_pets WHERE character_id = $1 ORDER BY config_id ASC",
-    )
-    .bind(character_id)
-    .fetch_all(pool)
-    .await?;
-
-    let story_seen = sqlx::query_scalar::<_, i64>(
-        "SELECT story_id FROM character_story_seen WHERE character_id = $1 ORDER BY story_id ASC",
-    )
-    .bind(character_id)
-    .fetch_all(pool)
-    .await?;
+    let pets = super::pets::load_pets(tx, character_id).await?;
+    let story_seen = super::story::load_seen(tx, character_id).await?;
 
     Ok(ProgressRows {
         skill_slots,
@@ -49,77 +34,40 @@ pub(crate) async fn load_progress(
     })
 }
 
-pub(crate) async fn replace_fashions(
-    pool: &PgPool,
+/// 只用于新建角色，冲突必须回滚整次创建，不覆盖已经存在的进度。
+pub(crate) async fn insert_initial_progress(
+    tx: &mut Transaction<'_, Postgres>,
     character_id: i64,
-    fashions: &[FashionInfo],
-) -> Result<Vec<FashionInfo>, sqlx::Error> {
-    let mut tx = pool
-        .begin()
-        .await
-        .inspect_err(|e| warn!(target: PROGRESS_LOG_TARGET, "fashion wear begin failed: {}", e))?;
-    sqlx::query("DELETE FROM character_fashions WHERE character_id = $1")
-        .bind(character_id)
-        .execute(&mut *tx)
-        .await
-        .inspect_err(|e| warn!(target: PROGRESS_LOG_TARGET, "fashion wear delete failed: {}", e))?;
-    let mut confirmed_fashions = Vec::with_capacity(fashions.len());
-    for f in fashions {
-        let id = sqlx::query_scalar::<_, i64>(
-            "INSERT INTO character_fashions (character_id, config_id, position, worn) \
-             VALUES ($1, $2, $3, $4) RETURNING id",
-        )
-        .bind(character_id)
-        .bind(f.config_id)
-        .bind(f.position)
-        .bind(f.worn)
-        .fetch_one(&mut *tx)
-        .await
-        .inspect_err(|e| warn!(target: PROGRESS_LOG_TARGET, "fashion wear insert failed: {}", e))?;
-        // 整表替换会生成新的实例标识，确认缓存必须使用已持久化的标识。
-        confirmed_fashions.push(FashionInfo { id, ..f.clone() });
-    }
-    tx.commit()
-        .await
-        .inspect_err(|e| warn!(target: PROGRESS_LOG_TARGET, "fashion wear commit failed: {}", e))?;
-    Ok(confirmed_fashions)
-}
-
-pub(crate) async fn replace_pets(
-    pool: &PgPool,
-    character_id: i64,
+    slots: &[SkillSlotInfo],
     pets: &[PetInfo],
-    active_pet_id: i32,
 ) -> Result<(), sqlx::Error> {
-    let mut tx = pool
-        .begin()
-        .await
-        .inspect_err(|e| warn!(target: PROGRESS_LOG_TARGET, "pet sync begin failed: {}", e))?;
-    sqlx::query("DELETE FROM character_pets WHERE character_id = $1")
-        .bind(character_id)
-        .execute(&mut *tx)
-        .await
-        .inspect_err(|e| warn!(target: PROGRESS_LOG_TARGET, "pet sync delete failed: {}", e))?;
-    for p in pets {
-        sqlx::query(
-            "INSERT INTO character_pets (character_id, config_id, level, star) VALUES ($1, $2, $3, $4)",
-        )
-        .bind(character_id)
-        .bind(p.config_id)
-        .bind(p.level)
-        .bind(p.star)
-        .execute(&mut *tx)
-        .await
-        .inspect_err(|e| warn!(target: PROGRESS_LOG_TARGET, "pet sync insert failed: {}", e))?;
+    let (slot_ids, leaves): (Vec<_>, Vec<_>) = slots.iter().map(|s| (s.slot, s.leaf_id)).unzip();
+    let inserted = sqlx::query(
+        "INSERT INTO character_skill_slots (character_id, slot, leaf_id) \
+         SELECT $1, slot, leaf_id FROM unnest($2::int[], $3::int[]) AS initial(slot, leaf_id)",
+    )
+    .bind(character_id)
+    .bind(slot_ids)
+    .bind(leaves)
+    .execute(&mut **tx)
+    .await?;
+    if inserted.rows_affected() != slots.len() as u64 {
+        return Err(sqlx::Error::Protocol(
+            "incomplete initial skill slots".into(),
+        ));
     }
-    sqlx::query("UPDATE characters SET active_pet_id = $2, updated_at = NOW() WHERE id = $1")
-        .bind(character_id)
-        .bind(active_pet_id)
-        .execute(&mut *tx)
-        .await
-        .inspect_err(|e| warn!(target: PROGRESS_LOG_TARGET, "active pet update failed: {}", e))?;
-    tx.commit()
-        .await
-        .inspect_err(|e| warn!(target: PROGRESS_LOG_TARGET, "pet sync commit failed: {}", e))?;
+    let inserted = sqlx::query(
+        "INSERT INTO character_pets (character_id, config_id, level, star) \
+         SELECT $1, config_id, level, star FROM unnest($2::int[], $3::int[], $4::int[]) AS initial(config_id, level, star)",
+    )
+    .bind(character_id)
+    .bind(pets.iter().map(|p| p.config_id).collect::<Vec<_>>())
+    .bind(pets.iter().map(|p| p.level).collect::<Vec<_>>())
+    .bind(pets.iter().map(|p| p.star).collect::<Vec<_>>())
+    .execute(&mut **tx)
+    .await?;
+    if inserted.rows_affected() != pets.len() as u64 {
+        return Err(sqlx::Error::Protocol("incomplete initial pets".into()));
+    }
     Ok(())
 }

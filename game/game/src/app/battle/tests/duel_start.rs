@@ -123,11 +123,10 @@ async fn exercise(timing: Timing, instance: u32) {
         Timing::DisconnectDuringCreate => shared.on_disconnected(),
         _ => {}
     }
+    let specs = build_duel_player_specs(&tables(), 7, 100, &alice, 8, 200, &bob).unwrap();
     let start = target.continue_duel_battle_after_create(
         &pending,
-        &alice,
-        &bob,
-        vec![2, 4],
+        freeze_duel_seats(&tables(), &specs).unwrap(),
         9,
         epoch,
         BattleCreateResp {
@@ -393,11 +392,17 @@ async fn exercise(timing: Timing, instance: u32) {
         assert_eq!(starts, [7, 8]);
         let mut expected = active(9, 11);
         expected.battle_instance_id = instance;
+        assert_eq!(
+            shared.domain.battle.active_battle_for_player(100),
+            Some(expected.clone())
+        );
         assert!(
             shared
                 .capture_duel_rejoin_attempt(100, 7, &expected)
-                .is_some()
+                .is_none(),
+            "the existing live route must not receive a second rejoin grant"
         );
+        assert!(shared.domain.battle.session_battle_matches(7, 9, instance));
         assert!(shared.domain.battle.session_battle_matches(8, 9, instance));
     } else {
         assert!(starts.is_empty());

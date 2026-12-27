@@ -3,13 +3,19 @@ use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
 use protocol::types::{
-    CharacterInfo, CharacterRoster, EquipmentInfo, FashionInfo, PetInfo, SkillSlotInfo,
-    TownFashionItem,
+    CharacterRoster, CharacterSnapshot, InventoryInfo, PetInfo, SkillSlotInfo, TownFashionItem,
 };
 
 use super::GameShared;
-use crate::repository::character::{self, CharacterRow};
+use crate::repository::character;
 use crate::repository::{self, progress};
+
+/// 选角与已绑定角色的核对读需区分异常来源，二者均不允许猜测旧档进度。
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum SnapshotLoad {
+    Select,
+    ReadOnly,
+}
 
 impl GameShared {
     pub async fn next_battle_id(&self) -> Result<u32, sqlx::Error> {
@@ -29,26 +35,43 @@ impl GameShared {
         character::query_max_character_count(&self.pool).await
     }
 
-    pub async fn load_character_lists(
+    /// 仅在决斗替换请求目标前核验请求角色，实际装载仍须独立验证归属。
+    pub(crate) async fn owns_character(
         &self,
+        player_id: i64,
         character_id: i64,
-    ) -> Result<(Vec<FashionInfo>, Vec<EquipmentInfo>), sqlx::Error> {
-        let mut map = self.load_lists_for_ids(&[character_id]).await?;
-        Ok(map.remove(&character_id).unwrap_or_default())
+    ) -> Result<bool, sqlx::Error> {
+        character::owns_character(&self.pool, player_id, character_id).await
     }
 
-    async fn load_character_progress(
+    pub(crate) async fn load_character_snapshot(
         &self,
+        player_id: i64,
         character_id: i64,
-    ) -> Result<CharacterProgress, sqlx::Error> {
-        let rows = progress::load_progress(&self.pool, character_id).await?;
-        Ok(CharacterProgress {
+        mode: SnapshotLoad,
+    ) -> Result<Option<CharacterSnapshot>, sqlx::Error> {
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
+            .await?;
+        if !character::lock_character(&mut tx, player_id, character_id).await? {
+            return Ok(None);
+        }
+        let row = character::load_character_row(&mut tx, player_id, character_id).await?;
+        let rows = progress::load_progress(&mut tx, character_id).await?;
+        // 历史迁移曾清空整张技能栏表，零行不能证明是新角色。
+        if rows.skill_slots.is_empty() {
+            return Err(sqlx::Error::Protocol(format!(
+                "{mode:?}: character {character_id} has no saved skill slots and requires review"
+            )));
+        }
+        let progress = CharacterProgress {
             skill_slots: rows
                 .skill_slots
                 .into_iter()
-                .map(|row| SkillSlotInfo {
-                    slot: row.slot,
-                    leaf_id: row.leaf_id,
+                .map(|s| SkillSlotInfo {
+                    slot: s.slot,
+                    leaf_id: s.leaf_id,
                 })
                 .collect(),
             story_seen: rows.story_seen,
@@ -61,34 +84,16 @@ impl GameShared {
                     star,
                 })
                 .collect(),
-        })
-    }
-
-    pub async fn load_character_by_id(
-        &self,
-        character_id: i64,
-    ) -> Result<Option<CharacterInfo>, sqlx::Error> {
-        let row = character::load_character_row(&self.pool, character_id).await?;
-        let Some(row) = row else {
-            return Ok(None);
         };
-        crate::mapping::validate_character_loadout(
-            &self.tables,
-            row.id,
-            row.class_id,
-            row.profession_id,
-            row.current_weapon_id,
-        )?;
-
-        let (fashions, equipments) = self.load_character_lists(character_id).await?;
-        let progress = self.load_character_progress(character_id).await?;
-        if !progress.skill_slots.is_empty() {
-            crate::repository::skills::validate_slots(&self.tables, &progress.skill_slots)
-                .map_err(|err| {
-                    sqlx::Error::Protocol(format!("character {character_id}: {}", err.message()))
-                })?;
-        }
-        Ok(Some(row_to_character(row, fashions, equipments, progress)))
+        let inventory = InventoryInfo {
+            items: character::load_items(&mut tx, character_id).await?,
+            equipments: character::load_equipments(&mut tx, character_id).await?,
+            fashions: character::load_fashions(&mut tx, character_id).await?,
+        };
+        let snapshot =
+            crate::mapping::character_snapshot(&self.tables, player_id, row, progress, inventory)?;
+        tx.commit().await?;
+        Ok(Some(snapshot))
     }
 
     pub async fn load_roster(&self, player_id: i64) -> Result<CharacterRoster, sqlx::Error> {
@@ -139,68 +144,4 @@ impl GameShared {
             characters,
         })
     }
-
-    async fn load_lists_for_ids(
-        &self,
-        ids: &[i64],
-    ) -> Result<HashMap<i64, (Vec<FashionInfo>, Vec<EquipmentInfo>)>, sqlx::Error> {
-        let mut lists = HashMap::new();
-        for id in ids {
-            lists.insert(*id, (Vec::new(), Vec::new()));
-        }
-        if ids.is_empty() {
-            return Ok(lists);
-        }
-        let fashion_rows = character::load_fashions(&self.pool, ids).await?;
-        for (id, character_id, config_id, position, worn) in fashion_rows {
-            if let Some((fashions, _)) = lists.get_mut(&character_id) {
-                fashions.push(FashionInfo {
-                    id,
-                    config_id,
-                    position,
-                    worn,
-                });
-            }
-        }
-        let equip_rows = character::load_equipments(&self.pool, ids).await?;
-        for (id, owner_id, config_id, enhance_level, refine_level, slot) in equip_rows {
-            if let Some((_, equipments)) = lists.get_mut(&owner_id) {
-                equipments.push(EquipmentInfo {
-                    id,
-                    config_id,
-                    enhance_level,
-                    refine_level,
-                    enchant_props: vec![],
-                    slot,
-                });
-            }
-        }
-        Ok(lists)
-    }
-}
-
-fn row_to_character(
-    row: CharacterRow,
-    fashions: Vec<FashionInfo>,
-    equipments: Vec<EquipmentInfo>,
-    progress: CharacterProgress,
-) -> CharacterInfo {
-    crate::mapping::character_to_proto(
-        row.id,
-        row.name,
-        row.class_id,
-        row.profession_id,
-        row.current_weapon_id,
-        row.active_pet_id,
-        row.gender,
-        row.level,
-        row.exp,
-        row.gold,
-        row.hair_fashion_id,
-        row.clothes_fashion_id,
-        row.skin_fashion_id,
-        fashions,
-        equipments,
-        progress,
-    )
 }

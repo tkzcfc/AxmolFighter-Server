@@ -1,265 +1,119 @@
-use protocol::game::{
-    FashionWearReq, FashionWearResp, PetSyncReq, PetSyncResp, SkillSlotsSyncReq, SkillSlotsSyncResp,
-};
-use protocol::types::FashionInfo;
+use std::sync::Arc;
+
+use protocol::game::SelectCharacterResp;
+use protocol::types::{CharacterSnapshot, CommitStatus, SelectionResult};
+use sqlx::{Postgres, Transaction};
 use tracing::warn;
 
-use super::PlayerSessionDelegate;
-use crate::repository::progress;
-use crate::repository::skills::{self, SkillSlotsReplaceError};
-use crate::tables::{CharacterClassId, ProfessionId};
+use super::{PlayerSessionDelegate, character::response_fits, failed_commit_status};
+use crate::account::{SelectedCharacter, SelectionRef};
+use crate::repository::character::lock_character;
 
-mod validation;
+mod fashion;
+mod pets;
+
+#[derive(Debug)]
+pub(super) struct WriteFailure {
+    pub code: i32,
+    pub message: &'static str,
+    pub status: CommitStatus,
+}
+
+impl WriteFailure {
+    pub(super) fn reject(code: i32, message: &'static str) -> Self {
+        Self {
+            code,
+            message,
+            status: CommitStatus::Rejected,
+        }
+    }
+
+    pub(super) fn character_id(&self, expected: i64) -> i64 {
+        if self.status == CommitStatus::Rejected {
+            0
+        } else {
+            expected
+        }
+    }
+}
+
+impl From<sqlx::Error> for WriteFailure {
+    fn from(error: sqlx::Error) -> Self {
+        warn!("progress transaction failed before commit: {error}");
+        Self::reject(-1, "internal server error")
+    }
+}
+
+/// 选角比只读多一个结果字段。提交前确保新进度仍能通过完整选角和重读返回。
+pub(super) fn snapshot_fits(
+    expected: SelectionRef,
+    selected: &SelectedCharacter,
+    apply: impl FnOnce(&mut SelectedCharacter),
+) -> bool {
+    let mut next = selected.clone();
+    apply(&mut next);
+    response_fits(&SelectCharacterResp {
+        snapshot: Some(CharacterSnapshot {
+            player_id: expected.player_id,
+            character: Some(next.character),
+            inventory: Some(next.inventory),
+        }),
+        result: SelectionResult::Enter.into(),
+        ..Default::default()
+    })
+}
 
 impl PlayerSessionDelegate {
-    fn require_selected_character_id(&self) -> Result<i64, (i32, String)> {
-        // 本地仍有账号与选角时，共享映射里已被替换的会话不能继续写库。
-        if self
-            .account_id()
-            .filter(|&id| self.shared.account.session_for_player(id) == Some(self.session_id))
-            .is_none()
-        {
-            return Err((401, "please log in first".to_string()));
-        }
-        match self.selected_character() {
-            Some(c) => Ok(c.character_id),
-            None => Err((2, "please select character first".to_string())),
-        }
-    }
-
-    pub(crate) async fn handle_fashion_wear(&self, req: FashionWearReq) -> FashionWearResp {
-        let character_id = match self.require_selected_character_id() {
-            Ok(id) => id,
-            Err((code, message)) => {
-                return FashionWearResp { code, message };
-            }
-        };
-        if let Err((code, message)) = validation::validate_fashion_wear(&req.fashions) {
-            return FashionWearResp { code, message };
-        }
-
-        let Ok(confirmed_fashions) =
-            progress::replace_fashions(&self.shared.pool, character_id, &req.fashions).await
-        else {
-            return FashionWearResp {
-                code: -1,
-                message: "internal server error".to_string(),
-            };
-        };
-
-        self.refresh_selected_character_fashions(character_id, &confirmed_fashions)
-            .await;
-        self.notify_town_appearance();
-        FashionWearResp {
-            code: 0,
-            message: String::new(),
-        }
-    }
-
-    async fn refresh_selected_character_fashions(
+    pub(super) async fn begin_progress_write(
         &self,
-        character_id: i64,
-        fashions: &[FashionInfo],
-    ) {
-        if self
-            .account_id()
-            .filter(|&id| self.shared.account.session_for_player(id) == Some(self.session_id))
-            .is_none()
-        {
-            return;
+        expected: SelectionRef,
+    ) -> Result<Transaction<'static, Postgres>, WriteFailure> {
+        let mut tx = self
+            .shared
+            .pool
+            .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
+            .await?;
+        if !lock_character(&mut tx, expected.player_id, expected.character_id).await? {
+            return Err(WriteFailure::reject(
+                2,
+                "character not found or not owned by this account",
+            ));
         }
-        let mut guard = self.selected_character.lock().unwrap();
-        if let Some(c) = guard.as_mut() {
-            if c.character_id == character_id {
-                c.fashions = fashions.to_vec();
-            }
-        }
-        if let Some(c) = guard.clone() {
-            self.shared
-                .account
-                .set_selected_character_for_session(self.session_id, c);
-        }
+        Ok(tx)
     }
 
-    pub(crate) async fn handle_skill_slots_sync(
+    /// 在账号许可内消解提交不明和投影失配。只有业务层知道变更是否影响城镇。
+    pub(super) async fn finish_progress_write(
         &self,
-        req: SkillSlotsSyncReq,
-    ) -> SkillSlotsSyncResp {
-        let Some(account_id) = self
-            .account_id()
-            .filter(|&id| self.live_on_this_session(id))
-        else {
-            return SkillSlotsSyncResp {
-                code: 401,
-                message: "please log in first".to_string(),
-            };
-        };
-        let Some(_transition) = self.shared.account.try_begin_transition(&[self.session_id]) else {
-            return SkillSlotsSyncResp {
-                code: 409,
-                message: "scene transition in progress".to_string(),
-            };
-        };
-        let Some(character) = self.selected_character() else {
-            return SkillSlotsSyncResp {
-                code: 2,
-                message: "please select character first".into(),
-            };
-        };
-        let character_id = character.character_id;
-        if self.shared.domain.battle.session_in_battle(self.session_id)
-            || self
-                .shared
-                .domain
-                .battle
-                .active_battle_for_player(account_id)
-                .is_some()
-        {
-            return SkillSlotsSyncResp {
-                code: 405,
-                message: "player is in battle".to_string(),
-            };
-        }
-
-        if let Err(err) = skills::validate_slots(&self.shared.tables, &req.slots) {
-            return SkillSlotsSyncResp {
-                code: err.code(),
-                message: err.message().to_string(),
-            };
-        }
-
-        let mut tx = match self.shared.pool.begin().await {
-            Ok(tx) => tx,
-            Err(e) => {
-                warn!("skill slots sync begin failed: {}", e);
-                return SkillSlotsSyncResp {
-                    code: -1,
-                    message: "internal server error".to_string(),
-                };
-            }
-        };
-
-        let current = match skills::lock_profession(&mut tx, character_id, account_id).await {
-            Ok(Some(row)) => row,
-            Ok(None) => {
-                return SkillSlotsSyncResp {
-                    code: 2,
-                    message: "character not found or not owned by this account".to_string(),
-                };
-            }
-            Err(e) => {
-                warn!("skill slots profession query failed: {}", e);
-                return SkillSlotsSyncResp {
-                    code: -1,
-                    message: "internal server error".to_string(),
-                };
-            }
-        };
-        if current.profession_id != req.profession_id
-            || current.profession_id != character.profession_id
-            || current.class_id != character.class_id
-            || self
-                .shared
-                .tables
-                .validate_profession(
-                    CharacterClassId(current.class_id),
-                    ProfessionId(current.profession_id),
+        expected: SelectionRef,
+        selected: &Arc<SelectedCharacter>,
+        commit: Result<(), sqlx::Error>,
+        apply: impl FnOnce(&mut SelectedCharacter),
+    ) -> Result<(), WriteFailure> {
+        let (status, message) = match commit {
+            Ok(()) => {
+                if self.confirm_selection(expected, selected, apply) {
+                    return Ok(());
+                }
+                (
+                    CommitStatus::CommittedNeedsReload,
+                    "progress committed; reload character",
                 )
-                .is_err()
-        {
-            return SkillSlotsSyncResp {
-                code: 8,
-                message: "profession changed; reload character".to_string(),
-            };
-        }
-
-        if let Err(error) = skills::replace_skill_slots(&mut tx, character_id, &req.slots).await {
-            match error {
-                SkillSlotsReplaceError::Delete(e) => {
-                    warn!("skill slots delete failed: {}", e);
-                }
-                SkillSlotsReplaceError::Insert(e) => {
-                    warn!("skill slots insert failed: {}", e);
-                }
             }
-            return SkillSlotsSyncResp {
-                code: -1,
-                message: "internal server error".to_string(),
-            };
-        }
-
-        if let Err(e) = tx.commit().await {
-            warn!("skill slots commit failed: {}", e);
-            return SkillSlotsSyncResp {
-                code: -1,
-                message: "internal server error".to_string(),
-            };
-        }
-
-        if !self.confirm_loadout(account_id, &character, |c| {
-            c.skill_slots.clone_from(&req.slots)
-        }) {
-            return SkillSlotsSyncResp {
-                code: 409,
-                message: "character or session changed; reload character".into(),
-            };
-        }
-
-        SkillSlotsSyncResp {
-            code: 0,
-            message: String::new(),
-        }
-    }
-
-    pub(crate) async fn handle_pet_sync(&self, req: PetSyncReq) -> PetSyncResp {
-        let character_id = match self.require_selected_character_id() {
-            Ok(id) => id,
-            Err((code, message)) => {
-                return PetSyncResp { code, message };
+            Err(error) => {
+                warn!("progress commit failed: {error}");
+                if failed_commit_status(&error) == CommitStatus::Rejected {
+                    return Err(WriteFailure::reject(-1, "progress transaction rolled back"));
+                }
+                (CommitStatus::Unknown, "progress commit outcome unknown")
             }
         };
-        if let Err((code, message)) = validation::validate_pet_sync(&req.pets, req.active_pet_id) {
-            return PetSyncResp { code, message };
-        }
-
-        if progress::replace_pets(
-            &self.shared.pool,
-            character_id,
-            &req.pets,
-            req.active_pet_id,
-        )
-        .await
-        .is_err()
-        {
-            return PetSyncResp {
-                code: -1,
-                message: "internal server error".to_string(),
-            };
-        }
-
-        if self
-            .account_id()
-            .filter(|&id| self.shared.account.session_for_player(id) == Some(self.session_id))
-            .is_some()
-        {
-            let mut guard = self.selected_character.lock().unwrap();
-            if let Some(c) = guard.as_mut() {
-                c.pets = req.pets.clone();
-                c.active_pet_id = req.active_pet_id;
-            }
-            if let Some(c) = guard.clone() {
-                self.shared
-                    .account
-                    .set_selected_character_for_session(self.session_id, c);
-            }
-        }
-
-        self.notify_town_appearance();
-
-        PetSyncResp {
-            code: 0,
-            message: String::new(),
-        }
+        self.reload_selection(expected).await;
+        Err(WriteFailure {
+            code: 409,
+            message,
+            status,
+        })
     }
 }
 
@@ -267,10 +121,14 @@ impl PlayerSessionDelegate {
 pub(super) mod tests {
     use std::sync::Arc;
 
+    use crate::account::SelectedCharacter;
     use backend_framework::connection_identity::ConnectionIdentity;
     use backend_framework::service_id::SERVICE_ID_GAME;
     use backend_framework::session::BackendSession;
-    use protocol::types::{CharacterInfo, FashionInfo, PetInfo, SkillSlotInfo};
+    use protocol::game::{FashionWearReq, PetSyncReq, StoryCompleteReq};
+    use protocol::types::{
+        CharacterInfo, FashionChoice, FashionInfo, FashionOutfit, PetInfo, PetTarget,
+    };
     use sqlx::postgres::PgPoolOptions;
 
     use super::*;
@@ -298,51 +156,34 @@ pub(super) mod tests {
             .lock()
             .unwrap()
             .insert(100, 42);
-        *player.selected_character.lock().unwrap() = Some(CharacterInfo {
-            current_weapon_id: Some(0),
-            character_id: 11,
-            class_id: 1,
-            profession_id: 12,
-            ..Default::default()
-        });
+        player.shared.account.seed_selection_for_test(
+            100,
+            42,
+            SelectedCharacter::for_test(CharacterInfo {
+                active_pet_id: Some(0),
+                current_weapon_id: Some(0),
+                character_id: 11,
+                class_id: 1,
+                profession_id: 12,
+                ..Default::default()
+            }),
+        );
         player
     }
 
     fn fashion_req() -> FashionWearReq {
         FashionWearReq {
-            fashions: Vec::new(),
+            character_id: 11,
+            outfit: Some(FashionOutfit::default()),
         }
     }
 
     fn pet_req() -> PetSyncReq {
         PetSyncReq {
-            pets: Vec::new(),
-            active_pet_id: 0,
+            character_id: 11,
+            targets: Vec::new(),
+            target_active_pet_id: Some(0),
         }
-    }
-
-    fn slots_req(slots: Vec<SkillSlotInfo>) -> SkillSlotsSyncReq {
-        SkillSlotsSyncReq {
-            slots,
-            profession_id: 12,
-        }
-    }
-
-    fn covered_slots() -> Vec<SkillSlotInfo> {
-        vec![
-            SkillSlotInfo {
-                slot: 1,
-                leaf_id: 0,
-            },
-            SkillSlotInfo {
-                slot: 2,
-                leaf_id: 1200,
-            },
-            SkillSlotInfo {
-                slot: 3,
-                leaf_id: 0,
-            },
-        ]
     }
 
     #[tokio::test]
@@ -360,7 +201,10 @@ pub(super) mod tests {
         assert_eq!(player.handle_pet_sync(pet_req()).await.code, 401);
         assert_eq!(
             player
-                .handle_skill_slots_sync(slots_req(covered_slots()))
+                .handle_story_complete(StoryCompleteReq {
+                    character_id: 11,
+                    story_id: 1001
+                })
                 .await
                 .code,
             401
@@ -368,52 +212,41 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
-    async fn progress_sync_keeps_unselected_character_and_hotbar_errors_on_live_session() {
-        let player = delegate().await;
-        *player.account_id.lock().unwrap() = None;
-        assert_eq!(player.handle_fashion_wear(fashion_req()).await.code, 401);
-        *player.account_id.lock().unwrap() = Some(100);
-        *player.selected_character.lock().unwrap() = None;
-        assert_eq!(player.handle_fashion_wear(fashion_req()).await.code, 2);
-        assert_eq!(player.handle_pet_sync(pet_req()).await.code, 2);
+    async fn progress_requires_a_current_selection_and_correct_character_before_sql() {
+        let p = delegate().await;
+        let story = StoryCompleteReq {
+            character_id: 11,
+            story_id: 1001,
+        };
         assert_eq!(
-            player
-                .handle_skill_slots_sync(slots_req(Vec::new()))
-                .await
-                .code,
+            p.handle_pet_sync(PetSyncReq {
+                character_id: 12,
+                ..pet_req()
+            })
+            .await
+            .code,
             2
         );
-
-        *player.selected_character.lock().unwrap() = Some(CharacterInfo {
-            current_weapon_id: Some(0),
-            character_id: 11,
-            class_id: 1,
-            profession_id: 12,
-            ..Default::default()
-        });
-        let hotbar = player.handle_skill_slots_sync(slots_req(Vec::new())).await;
         assert_eq!(
-            (hotbar.code, hotbar.message.as_str()),
-            (7, "hotbar must cover every slot")
+            p.handle_story_complete(StoryCompleteReq {
+                character_id: 12,
+                ..story.clone()
+            })
+            .await
+            .code,
+            2
         );
-
-        let fashion = player.handle_fashion_wear(fashion_req()).await;
-        assert_eq!(
-            (fashion.code, fashion.message.as_str()),
-            (-1, "internal server error")
-        );
-        let pet = player.handle_pet_sync(pet_req()).await;
-        assert_eq!(
-            (pet.code, pet.message.as_str()),
-            (-1, "internal server error")
-        );
-        let slots = player
-            .handle_skill_slots_sync(slots_req(covered_slots()))
-            .await;
-        assert_eq!(
-            (slots.code, slots.message.as_str()),
-            (-1, "internal server error")
-        );
+        for expected in [-1, 2, 401] {
+            if expected == 2 {
+                p.shared.account.clear_selection(42);
+            }
+            if expected == 401 {
+                *p.account_id.lock().unwrap() = None;
+            }
+            assert_eq!(p.handle_fashion_wear(fashion_req()).await.code, expected);
+            assert_eq!(p.handle_pet_sync(pet_req()).await.code, expected);
+            assert_eq!(p.handle_story_complete(story.clone()).await.code, expected);
+        }
     }
 
     #[tokio::test]
@@ -425,14 +258,12 @@ pub(super) mod tests {
             worn: true,
             ..Default::default()
         };
-        {
-            let mut guard = player.selected_character.lock().unwrap();
-            guard.as_mut().unwrap().fashions = vec![original.clone()];
-        }
-        player
-            .shared
-            .account
-            .set_selected_character_for_session(42, player.selected_character().unwrap());
+        let (before, selected) = player.ready_selection().unwrap();
+        assert!(
+            player.confirm_selection(before, &selected, |next| next.inventory.fashions =
+                vec![original.clone()])
+        );
+        let (identity, selected) = player.ready_selection().unwrap();
         player
             .shared
             .account
@@ -447,23 +278,21 @@ pub(super) mod tests {
             worn: true,
             ..Default::default()
         };
-        player
-            .refresh_selected_character_fashions(11, &[incoming.clone()])
-            .await;
-        assert_eq!(
-            player.selected_character().unwrap().fashions,
-            vec![original.clone()]
+        assert!(
+            !player.confirm_selection(identity, &selected, |next| next.inventory.fashions =
+                vec![incoming.clone()])
         );
+        assert!(player.selected_character().is_none());
         assert_eq!(
             player
                 .shared
                 .account
                 .character_for_session(42)
                 .unwrap()
+                .inventory
                 .fashions,
             vec![original]
         );
-
         player
             .shared
             .account
@@ -471,11 +300,12 @@ pub(super) mod tests {
             .lock()
             .unwrap()
             .insert(100, 42);
-        player
-            .refresh_selected_character_fashions(11, &[incoming.clone()])
-            .await;
+        assert!(
+            player.confirm_selection(identity, &selected, |next| next.inventory.fashions =
+                vec![incoming.clone()])
+        );
         assert_eq!(
-            player.selected_character().unwrap().fashions,
+            player.selected_character().unwrap().inventory.fashions,
             vec![incoming]
         );
     }
@@ -495,43 +325,38 @@ pub(super) mod tests {
             level: 1,
             star: 0,
         };
-        {
-            let mut guard = player.selected_character.lock().unwrap();
-            let character = guard.as_mut().unwrap();
-            character.fashions = vec![original_fashion.clone()];
-            character.pets = vec![original_pet.clone()];
-            character.active_pet_id = 3;
-        }
-        player
-            .shared
-            .account
-            .set_selected_character_for_session(42, player.selected_character().unwrap());
+        let (identity, selected) = player.ready_selection().unwrap();
+        assert!(player.confirm_selection(identity, &selected, |next| {
+            next.inventory.fashions = vec![original_fashion.clone()];
+            next.character.pets = vec![original_pet.clone()];
+            next.character.active_pet_id = Some(3);
+        }));
         player.shared.domain.town.bind_town_session(42, 7);
         let (sender, mut gateway_rx) = tokio::sync::mpsc::unbounded_channel();
         player.shared.session.set_gateway_tx(sender);
 
         let fashion = player
             .handle_fashion_wear(FashionWearReq {
-                fashions: vec![FashionInfo {
-                    config_id: 0,
-                    position: 2,
-                    worn: true,
-                    ..Default::default()
-                }],
+                character_id: 11,
+                outfit: Some(FashionOutfit {
+                    choices: vec![FashionChoice {
+                        config_id: Some(0),
+                        position: 2,
+                        instance_id: None,
+                    }],
+                }),
             })
             .await;
-        assert_eq!(
-            (fashion.code, fashion.message.as_str()),
-            (3, "fashion config_id must be positive")
-        );
+        assert_eq!(fashion.code, 3);
         let pet = player
             .handle_pet_sync(PetSyncReq {
-                pets: vec![PetInfo {
+                character_id: 11,
+                targets: vec![PetTarget {
                     config_id: -1,
-                    level: 1,
-                    star: 0,
+                    level: Some(1),
+                    star: Some(0),
                 }],
-                active_pet_id: 0,
+                target_active_pet_id: Some(0),
             })
             .await;
         assert_eq!(
@@ -540,19 +365,19 @@ pub(super) mod tests {
         );
 
         let cached = player.selected_character().unwrap();
-        assert_eq!(cached.fashions, vec![original_fashion.clone()]);
-        assert_eq!(cached.pets, vec![original_pet.clone()]);
-        assert_eq!(cached.active_pet_id, 3);
+        assert_eq!(cached.inventory.fashions, vec![original_fashion.clone()]);
+        assert_eq!(cached.character.pets, vec![original_pet.clone()]);
+        assert_eq!(cached.character.active_pet_id, Some(3));
         let shared = player.shared.account.character_for_session(42).unwrap();
-        assert_eq!(shared.fashions, vec![original_fashion]);
-        assert_eq!(shared.pets, vec![original_pet]);
-        assert_eq!(shared.active_pet_id, 3);
+        assert_eq!(shared.inventory.fashions, vec![original_fashion]);
+        assert_eq!(shared.character.pets, vec![original_pet]);
+        assert_eq!(shared.character.active_pet_id, Some(3));
         assert_eq!(
             gateway_rx.try_recv(),
             Err(tokio::sync::mpsc::error::TryRecvError::Empty)
         );
 
-        // Empty collections remain valid preflight and still hit PoolClosed at begin.
+        // Explicit cancellation and an empty outfit both reach the closed pool.
         assert_eq!(
             (
                 player.handle_fashion_wear(fashion_req()).await.code,
@@ -564,5 +389,44 @@ pub(super) mod tests {
             gateway_rx.try_recv(),
             Err(tokio::sync::mpsc::error::TryRecvError::Empty)
         );
+    }
+    #[tokio::test]
+    async fn progress_checks_snapshot_size_and_blocks_failed_reconciliation_until_reselection() {
+        let p = delegate().await;
+        let (key, selected) = p.ready_selection().unwrap();
+        assert!(snapshot_fits(key, &selected, |_| {}));
+        assert!(!snapshot_fits(key, &selected, |next| {
+            next.character.story_seen = vec![i64::MAX; 120_000];
+        }));
+        let failure = p
+            .finish_progress_write(
+                key,
+                &selected,
+                Err(sqlx::Error::Protocol("lost commit acknowledgement".into())),
+                |_| panic!("unexpected publication"),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (failure.status, failure.character_id(11)),
+            (CommitStatus::Unknown, 11)
+        );
+        assert!(p.ready_selection().is_none());
+        assert_eq!(
+            p.handle_pet_sync(pet_req()).await.commit_status(),
+            CommitStatus::Rejected
+        );
+        p.shared
+            .account
+            .seed_selection_for_test(100, 42, (*selected).clone());
+        let current = p.selected_character().unwrap();
+        let late = p
+            .finish_progress_write(key, &selected, Ok(()), |_| {
+                panic!("stale selection updated")
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(late.status, CommitStatus::CommittedNeedsReload);
+        assert!(Arc::ptr_eq(&current, &p.selected_character().unwrap()));
     }
 }

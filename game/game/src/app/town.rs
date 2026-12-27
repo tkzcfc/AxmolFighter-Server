@@ -31,22 +31,29 @@ impl PlayerSessionDelegate {
     }
 
     /// 通知 town 服：本 session 玩家外观已变化（转职 / 换装 / 切换宠物 / 切换武器）。
-    pub(crate) fn notify_town_appearance(&self) {
-        let Some(player_id) = self
-            .account_id()
-            .filter(|&id| self.shared.account.session_for_player(id) == Some(self.session_id))
-        else {
+    pub(crate) fn notify_town_appearance(&self, expected: crate::account::SelectionRef) {
+        let player_id = expected.player_id;
+        let sessions = self.shared.account.account_sessions.lock().unwrap();
+        if self.account_id() != Some(player_id)
+            || expected.session_id != self.session_id
+            || !self.identity.is_active()
+            || sessions.get(&player_id) != Some(&self.session_id)
+        {
+            return;
+        }
+        let towns = self.shared.domain.town.town_sessions.lock().unwrap();
+        let Some(town) = towns.get(&self.session_id) else {
             return;
         };
-        let Some(town_instance_id) = self
-            .shared
-            .domain
-            .town
-            .town_instance_for_session(self.session_id)
-        else {
+        let town_instance_id = town.instance_id;
+        let selections = self.shared.account.selections.lock().unwrap();
+        let Some((identity, value)) = selections.ready(self.session_id) else {
             return;
         };
-        let appearance = match self.build_town_appearance() {
+        if identity != expected {
+            return;
+        }
+        let appearance = match appearance_from_character(&self.shared.tables, value) {
             Ok(appearance) => appearance,
             Err(err) => {
                 warn!(
@@ -61,14 +68,16 @@ impl PlayerSessionDelegate {
             player_id,
             appearance: Some(appearance),
         });
-        self.shared
-            .session
-            .send_server_msg(
-                ServerSource::new(SERVICE_ID_TOWN, town_instance_id as i32),
-                &msg,
-                0,
-            )
-            .ok();
+        if let Err(error) = self.shared.session.send_server_msg(
+            ServerSource::new(SERVICE_ID_TOWN, town_instance_id as i32),
+            &msg,
+            0,
+        ) {
+            warn!(
+                session_id = self.session_id,
+                "Town appearance update failed: {error}"
+            );
+        }
     }
 
     pub(crate) async fn handle_enter_scene(&self, req: EnterSceneReq) -> EnterSceneResp {

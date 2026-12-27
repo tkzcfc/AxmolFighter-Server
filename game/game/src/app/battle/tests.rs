@@ -1,4 +1,4 @@
-use super::super::battle_spec::MAX_HERO_LEVEL;
+use super::super::battle_spec::{MAX_HERO_LEVEL, class_ids_by_slot};
 use crate::domain::rejoin::resolve_select_character;
 use crate::tables::{CharacterClassId, GameTables};
 use protocol::types::SkillSlotInfo;
@@ -22,22 +22,36 @@ fn tables() -> GameTables {
     crate::tables::tests::sample_tables()
 }
 
-fn character(id: i64, name: &str, class_id: i32, level: i32) -> protocol::types::CharacterInfo {
-    protocol::types::CharacterInfo {
+fn character(id: i64, name: &str, class_id: i32, level: i32) -> SelectedCharacter {
+    let tables = tables();
+    let profession = tables.base_profession(CharacterClassId(class_id));
+    SelectedCharacter::for_test(protocol::types::CharacterInfo {
+        active_pet_id: Some(0),
+        skill_slots: profession
+            .and_then(|id| tables.default_hotbar_full(id))
+            .unwrap_or_default(),
         current_weapon_id: Some(0),
         character_id: id,
         name: name.to_string(),
         class_id,
-        profession_id: tables()
-            .base_profession(CharacterClassId(class_id))
-            .map_or(0, |id| id.0),
+        profession_id: profession.map_or(0, |id| id.0),
         level,
         ..Default::default()
-    }
+    })
 }
 
 fn active(battle_id: u32, character_id: i64) -> ActivePlayerBattle {
+    let alice = character(11, "Alice", 2, 42);
+    let bob = character(22, "Bob", 4, 37);
+    let specs = build_duel_player_specs(&tables(), 7, 100, &alice, 8, 200, &bob).unwrap();
+    let seats = freeze_duel_seats(&tables(), &specs).unwrap();
     ActivePlayerBattle {
+        duel_seat: Some(
+            seats
+                .into_iter()
+                .find(|seat| seat.character_id == character_id)
+                .unwrap(),
+        ),
         battle_id,
         battle_instance_id: 1,
         room_id: PVP_DUEL_ROOM_ID,
@@ -89,7 +103,7 @@ fn login_town_player(
     shared: &Arc<crate::game_shared::GameShared>,
     session_id: u32,
     account_id: i64,
-    character: protocol::types::CharacterInfo,
+    character: SelectedCharacter,
 ) -> PlayerSessionDelegate {
     shared
         .account
@@ -100,12 +114,11 @@ fn login_town_player(
     shared.domain.town.bind_town_session(session_id, 7);
     shared
         .account
-        .set_selected_character_for_session(session_id, character.clone());
+        .seed_selection_for_test(account_id, session_id, character);
     let (identity, owner) = ConnectionIdentity::issue_owned(session_id);
     let player = PlayerSessionDelegate::new(session_id, shared.clone(), identity);
     player.bind_fixture_identity(owner);
     *player.account_id.lock().unwrap() = Some(account_id);
-    *player.selected_character.lock().unwrap() = Some(character);
     player
 }
 
@@ -250,7 +263,7 @@ async fn duel_invite_rejects_retained_active_during_start_bind_window() {
     let _transition = shared.account.try_begin_transition(&[7, 8]).unwrap();
 
     let specs = build_duel_player_specs(&tables(), 7, 100, &alice, 8, 200, &bob).unwrap();
-    let class_ids = class_ids_by_slot(&specs);
+    let seats = freeze_duel_seats(&tables(), &specs).unwrap();
     let pending = PendingDuel {
         challenger_session: 7,
         challenger_player_id: 100,
@@ -262,9 +275,7 @@ async fn duel_invite_rejects_retained_active_during_start_bind_window() {
         target
             .continue_duel_battle_after_create(
                 &pending,
-                &alice,
-                &bob,
-                class_ids,
+                seats,
                 9,
                 target.shared.domain.battle.battle_enrollment_epoch(),
                 BattleCreateResp {
@@ -430,19 +441,27 @@ fn select_character_in_active_battle_rejoins_with_battle_character() {
 #[test]
 fn duel_specs_carry_each_players_appearance() {
     let mut challenger = character(11, "Alice", 2, 42);
-    challenger.active_pet_id = 17102;
-    challenger.fashions.push(protocol::types::FashionInfo {
-        position: 2,
-        config_id: 900,
-        worn: true,
-        ..Default::default()
-    });
-    challenger.fashions.push(protocol::types::FashionInfo {
-        position: 3,
-        config_id: 901,
-        worn: false,
-        ..Default::default()
-    });
+    challenger.character.pets = tables().initial_pets();
+    let active = challenger.character.pets[0].config_id;
+    challenger.character.active_pet_id = Some(active);
+    challenger
+        .inventory
+        .fashions
+        .push(protocol::types::FashionInfo {
+            position: 2,
+            config_id: 900,
+            worn: true,
+            ..Default::default()
+        });
+    challenger
+        .inventory
+        .fashions
+        .push(protocol::types::FashionInfo {
+            position: 3,
+            config_id: 901,
+            worn: false,
+            ..Default::default()
+        });
     let target = character(22, "Bob", 4, 37);
 
     let specs =
@@ -451,7 +470,7 @@ fn duel_specs_carry_each_players_appearance() {
     let a = specs[0].appearance.as_ref().expect("challenger appearance");
     assert_eq!(a.class_id, 2);
     assert_eq!(a.name, "Alice");
-    assert_eq!(a.pet_id, 17102);
+    assert_eq!(a.pet_id, active);
     assert_eq!(a.current_weapon_id, Some(0));
     assert_eq!(specs[0].current_weapon_id, a.current_weapon_id);
     assert_eq!(a.fashions.len(), 1, "only worn fashions are carried");
@@ -502,9 +521,9 @@ fn duel_specs_validate_both_players_level_boundaries() {
     assert!(build_duel_player_specs(&tables, 100, 1000, &challenger, 200, 2000, &target).is_ok());
     for invalid in [i32::MIN, -1, 0, MAX_HERO_LEVEL + 1, i32::MAX] {
         let mut bad_challenger = challenger.clone();
-        bad_challenger.level = invalid;
+        bad_challenger.character.level = invalid;
         let mut bad_target = target.clone();
-        bad_target.level = invalid;
+        bad_target.character.level = invalid;
         for result in [
             build_duel_player_specs(&tables, 100, 1000, &bad_challenger, 200, 2000, &target),
             build_duel_player_specs(&tables, 100, 1000, &challenger, 200, 2000, &bad_target),
@@ -519,7 +538,7 @@ fn slot(slot: i32, leaf_id: i32) -> SkillSlotInfo {
 }
 
 #[test]
-fn duel_specs_use_current_profession_and_default_loadout_when_nothing_saved() {
+fn duel_specs_use_persisted_loadout_and_reject_missing_slots() {
     let challenger = character(11, "Alice", 2, 42);
     let target = character(22, "Bob", 4, 37);
 
@@ -533,14 +552,19 @@ fn duel_specs_use_current_profession_and_default_loadout_when_nothing_saved() {
         specs[1].hotbar,
         vec![slot(1, 400), slot(2, 401), slot(3, 402)]
     );
+    let mut incomplete = challenger;
+    incomplete.character.skill_slots.clear();
+    assert!(
+        build_duel_player_specs(&tables(), 100, 1000, &incomplete, 200, 2000, &target).is_err()
+    );
 }
 
 #[test]
 fn duel_specs_use_saved_hotbar_without_empty_slots() {
     let mut challenger = character(11, "Alice", 1, 42);
-    challenger.skill_slots = vec![slot(1, 0), slot(2, 200), slot(3, 0)];
+    challenger.character.skill_slots = vec![slot(1, 0), slot(2, 200), slot(3, 0)];
     let mut target = character(22, "Bob", 4, 37);
-    target.skill_slots = vec![slot(1, 0), slot(2, 0), slot(3, 0)];
+    target.character.skill_slots = vec![slot(1, 0), slot(2, 0), slot(3, 0)];
 
     let specs =
         build_duel_player_specs(&tables(), 100, 1000, &challenger, 200, 2000, &target).unwrap();
@@ -559,17 +583,18 @@ fn duel_specs_reject_unknown_or_cross_class_professions() {
     let mut challenger = character(11, "Alice", 1, 42);
     let target = character(22, "Bob", 4, 37);
 
-    challenger.profession_id = 999;
+    challenger.character.profession_id = 999;
     assert!(build_duel_player_specs(&tables, 100, 1000, &challenger, 200, 2000, &target).is_err());
 
-    challenger.profession_id = 2;
+    challenger.character.profession_id = 2;
     assert!(build_duel_player_specs(&tables, 100, 1000, &challenger, 200, 2000, &target).is_err());
 }
 
 #[test]
 fn duel_specs_use_configured_advanced_profession_and_its_loadout() {
     let mut challenger = character(11, "Alice", 1, 42);
-    challenger.profession_id = 12;
+    challenger.character.profession_id = 12;
+    challenger.character.skill_slots = vec![slot(1, 0), slot(2, 1200), slot(3, 0)];
 
     let specs = build_duel_player_specs(
         &tables(),
@@ -594,4 +619,30 @@ fn duel_specs_reject_class_without_base_profession() {
     assert!(
         build_duel_player_specs(&tables(), 100, 1000, &challenger, 200, 2000, &target).is_err()
     );
+}
+
+#[test]
+fn frozen_duel_seats_use_room_specs_preserving_zero_weapon_and_empty_slots() {
+    let tables = crate::tables::tests::sixteen_slot_tables();
+    let mut a = character(11, "Alice", 1, 42);
+    a.character.profession_id = 12;
+    a.character.skill_slots = tables.complete_hotbar(&[slot(16, 1200)]);
+    let mut b = character(22, "Bob", 2, 37);
+    b.character.skill_slots = tables.complete_hotbar(&[]);
+    let mut specs = build_duel_player_specs(&tables, 100, 1000, &a, 200, 2000, &b).unwrap();
+    let frozen = freeze_duel_seats(&tables, &specs).unwrap();
+    assert_eq!(frozen[0].slot, Some(0));
+    assert_eq!(frozen[0].player_id, 1000);
+    assert_eq!(frozen[0].character_id, 11);
+    assert_eq!((frozen[0].class_id, frozen[0].profession_id), (1, 12));
+    assert_eq!(frozen[0].current_weapon_id, Some(0));
+    assert_eq!(frozen[0].appearance, specs[0].appearance);
+    assert_eq!(frozen[0].skill_slots, a.character.skill_slots);
+    assert_eq!(frozen[1].skill_slots.len(), 16);
+    assert!(frozen[1].skill_slots.iter().all(|slot| slot.leaf_id == 0));
+    specs[0].current_weapon_id = None;
+    assert!(freeze_duel_seats(&tables, &specs).is_err());
+    specs[0].current_weapon_id = Some(0);
+    specs[1].slot = 0;
+    assert!(freeze_duel_seats(&tables, &specs).is_err());
 }

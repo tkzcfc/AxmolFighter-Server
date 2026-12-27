@@ -1,11 +1,14 @@
 use super::PlayerSessionDelegate;
 use crate::mapping::{character_summary, valid_character_identity};
 use crate::player::failed_commit_status;
-use crate::repository::character;
+use crate::repository::{character, progress, skills};
 use crate::tables::{CharacterClassId, ProfessionId, ResFashionId};
 use protocol::game::{CreateCharacterReq, CreateCharacterResp};
 use protocol::types::CommitStatus;
 use tracing::warn;
+
+#[cfg(test)]
+mod tests;
 
 fn rejected(code: i32, message: &str) -> CreateCharacterResp {
     CreateCharacterResp {
@@ -83,10 +86,30 @@ impl PlayerSessionDelegate {
         else {
             return Ok(rejected(1, "character name already exists"));
         };
+        // 刚插入的父行是首次初始化的依据。技能、宠物或装备任一失败均随创角回滚。
+        let slots = self
+            .shared
+            .tables
+            .default_hotbar_full(ProfessionId(row.profession_id))
+            .ok_or_else(|| sqlx::Error::Protocol("missing initial skill loadout".into()))?;
+        skills::validate_slots(&self.shared.tables, &slots)
+            .map_err(|e| sqlx::Error::Protocol(e.message().into()))?;
+        let pets = self.shared.tables.initial_pets();
+        progress::insert_initial_progress(&mut tx, row.id, &slots, &pets).await?;
         character::insert_empty_equipment_slots(&mut tx, row.id).await?;
         let summary = character_summary(&self.shared.tables, player_id, row, Vec::new())?;
         if !self.live_on_this_session(player_id) {
             return Ok(rejected(401, "session is no longer active"));
+        }
+        let response = CreateCharacterResp {
+            code: 0,
+            message: String::new(),
+            summary: Some(summary),
+            player_id,
+            commit_status: CommitStatus::Confirmed as i32,
+        };
+        if !super::response_fits(&response) {
+            return Ok(rejected(-1, "character summary exceeds packet limit"));
         }
         if let Err(e) = tx.commit().await {
             warn!(
@@ -104,12 +127,6 @@ impl PlayerSessionDelegate {
                 ..rejected(401, "session is no longer active")
             });
         }
-        Ok(CreateCharacterResp {
-            code: 0,
-            message: String::new(),
-            summary: Some(summary),
-            player_id,
-            commit_status: CommitStatus::Confirmed as i32,
-        })
+        Ok(response)
     }
 }

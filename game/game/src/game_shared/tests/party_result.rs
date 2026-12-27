@@ -127,15 +127,17 @@ async fn exercise_party_return_dispatch(case: DispatchCase) {
                 .lock()
                 .unwrap()
                 .insert(player_id, session_id);
-            shared.account.set_selected_character_for_session(
+            shared.account.seed_selection_for_test(
+                player_id,
                 session_id,
-                protocol::types::CharacterInfo {
+                crate::account::SelectedCharacter::for_test(protocol::types::CharacterInfo {
+                    active_pet_id: Some(0),
                     current_weapon_id: Some(0),
                     character_id: player_id + 1000,
                     class_id: 1,
                     profession_id: 1,
                     ..Default::default()
-                },
+                }),
             );
             shared.domain.battle.bind_battle_session(session_id, 71, 4);
             shared
@@ -191,14 +193,14 @@ async fn exercise_party_return_dispatch(case: DispatchCase) {
                     .unwrap()
                     .insert(100, 9);
                 let restored = shared
-                    .confirm_party_member_session(100, 9, character.character_id)
+                    .confirm_party_member_session(100, 9, character.character.character_id)
                     .unwrap()
                     .unwrap();
                 assert!(restored.members[0].online);
                 assert_eq!(restored.leader_player_id, 200);
                 shared
                     .account
-                    .set_selected_character_for_session(9, character);
+                    .seed_selection_for_test(100, 9, (*character).clone());
             }
             if case == AllOffline {
                 shared.on_session_offline(8);
@@ -581,6 +583,7 @@ async fn exercise_party_return_dispatch(case: DispatchCase) {
                 .account
                 .character_for_session(9)
                 .unwrap()
+                .character
                 .character_id,
             1100
         );

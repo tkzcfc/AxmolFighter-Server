@@ -114,14 +114,17 @@ impl PlayerSessionDelegate {
                 self.finish_party_dungeon_reservation(&reservation);
                 return error(409, "party member session changed");
             };
-            let Some(character) = (if session_id == self.session_id {
-                self.selected_character()
-            } else {
-                self.shared.account.character_for_session(session_id)
-            }) else {
+            let Some(character) = self.shared.account.character_for_session(session_id) else {
                 self.finish_party_dungeon_reservation(&reservation);
                 return error(402, "party member has no selected character");
             };
+            if character.character.character_id != member.character_id
+                || character.character.class_id != member.class_id
+                || character.character.profession_id != member.profession_id
+            {
+                self.finish_party_dungeon_reservation(&reservation);
+                return error(409, "party member character or profession changed");
+            }
             // Town 只确认在场和回程位置，外观可能落后于已提交的选择。
             let Some(movement) = town_snapshot
                 .players

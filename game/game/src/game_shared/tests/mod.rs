@@ -35,6 +35,7 @@ fn test_shared() -> Arc<GameShared> {
 
 fn battle(battle_id: u32, instance: u32, character_id: i64) -> ActivePlayerBattle {
     ActivePlayerBattle {
+        duel_seat: None,
         battle_id,
         battle_instance_id: instance,
         room_id: 30002,

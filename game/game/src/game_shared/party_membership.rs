@@ -151,8 +151,37 @@ impl GameShared {
         commit(&mut authority, &sessions)
     }
 
-    /// Publish the authoritative roster only after the current session confirms
-    /// the retained character, so login-time pushes cannot be lost by UI reset.
+    /// 选角回执和首次队伍推送使用同一个投影规则。最终提交前在队籍锁内复核原快照。
+    pub(crate) fn prepare_selection_party(
+        current: &Option<PartySnapshot>,
+        player_id: i64,
+        character_id: i64,
+        profession_id: i32,
+    ) -> Result<Option<protocol::game::PartyInfo>, PartyError> {
+        let Some(current) = current else {
+            return Ok(None);
+        };
+        let mut next = current.clone();
+        next.confirm_character(player_id, character_id, profession_id)?;
+        Ok(Some(next.to_info()))
+    }
+
+    pub(crate) fn publish_selection_party_locked(
+        &self,
+        authority: &mut PartyAuthority,
+        sessions: &HashMap<i64, u32>,
+        player_id: i64,
+        character_id: i64,
+        profession_id: i32,
+    ) -> PartySnapshot {
+        let (party, _) = authority
+            .confirm_character(player_id, character_id, profession_id)
+            .expect("selection member checked under party lock");
+        self.notify_party_with_sessions(&party, sessions);
+        party
+    }
+
+    #[cfg(test)]
     pub(crate) fn confirm_party_member_session(
         &self,
         player_id: i64,
@@ -167,19 +196,19 @@ impl GameShared {
         let Some(current) = authority.party_for(player_id) else {
             return Ok(None);
         };
-        if current
+        let profession_id = current
             .members
             .iter()
-            .find(|member| member.player_id == player_id)
-            .is_none_or(|member| member.character_id != character_id)
-        {
-            return Err(PartyError::PartyChanged);
-        }
-        let party = authority
-            .set_online(player_id, true)
-            .ok_or(PartyError::PartyChanged)?;
-        self.notify_party_with_sessions(&party, &sessions);
-        Ok(Some(party))
+            .find(|m| m.player_id == player_id && m.character_id == character_id)
+            .ok_or(PartyError::PartyChanged)?
+            .profession_id;
+        Ok(Some(self.publish_selection_party_locked(
+            &mut authority,
+            &sessions,
+            player_id,
+            character_id,
+            profession_id,
+        )))
     }
 
     pub(crate) fn remove_party_member(&self, player_id: i64) -> Option<PartyRemoval> {
@@ -357,9 +386,9 @@ impl GameShared {
                 &MessageType::GamePartyJoinRequestPush(protocol::game::PartyJoinRequestPush {
                     party_id: request.party_id,
                     requester_player_id: request.requester_player_id,
-                    requester_name: character.name,
-                    requester_class_id: character.class_id,
-                    requester_level: character.level,
+                    requester_name: character.character.name.clone(),
+                    requester_class_id: character.character.class_id,
+                    requester_level: character.character.level,
                     request_id: request.request_id,
                     remaining_ms: request.remaining_ms(now),
                 }),
@@ -561,5 +590,61 @@ impl GameShared {
             self.notify_pending_party_joins(authority, &party, sessions, Instant::now());
             Ok(party)
         })
+    }
+}
+
+impl crate::player::PlayerSessionDelegate {
+    /// SQL 等待期间不持有队籍锁。只更新原队中仍然在线的同一角色，保留期间其他成员的变动。
+    pub(crate) fn project_party_profession(
+        &self,
+        expected: crate::account::SelectionRef,
+        original_party: Option<u64>,
+    ) -> bool {
+        let Some(party_id) = original_party else {
+            return true;
+        };
+        let player_id = expected.player_id;
+        let sessions = self.shared.account.account_sessions.lock().unwrap();
+        if expected.session_id != self.session_id
+            || !self.identity.is_active()
+            || self.account_id() != Some(player_id)
+            || sessions.get(&player_id) != Some(&self.session_id)
+        {
+            return false;
+        }
+        let mut authority = self.shared.domain.party.party_authority.lock().unwrap();
+        let Some(party) = authority
+            .party_for(player_id)
+            .filter(|party| party.party_id == party_id)
+        else {
+            // 新队从当前选角资料创建，不能把原队操作写入新队。
+            return true;
+        };
+        let selections = self.shared.account.selections.lock().unwrap();
+        let Some((identity, selected)) = selections.ready(expected.session_id) else {
+            return false;
+        };
+        if identity != expected
+            || !party.members.iter().any(|member| {
+                member.player_id == player_id
+                    && member.character_id == identity.character_id
+                    && member.class_id == selected.character.class_id
+                    && member.online
+            })
+        {
+            return false;
+        }
+        let Ok((latest, changed)) = authority.confirm_character(
+            player_id,
+            identity.character_id,
+            selected.character.profession_id,
+        ) else {
+            return false;
+        };
+        drop(selections);
+        if changed {
+            self.shared.notify_party_with_sessions(&latest, &sessions);
+        }
+        true
     }
 }

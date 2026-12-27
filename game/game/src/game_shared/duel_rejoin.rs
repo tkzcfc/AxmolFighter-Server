@@ -1,6 +1,7 @@
 use super::GameShared;
 use crate::domain::battle::{ActivePlayerBattle, BattleRecord, BattleSessionState};
 use crate::domain::duel::PendingDuel;
+use crate::domain::rejoin::DuelRejoinAttempt;
 use backend_framework::server_source::ServerSource;
 use backend_framework::service_id::SERVICE_ID_BATTLE;
 use protocol::gateway_internal::UnbindServiceReq;
@@ -114,15 +115,6 @@ impl Drop for PreparingDuel<'_> {
             );
         }
     }
-}
-
-/// 一次 Duel 重连在发出 RPC 之前抓到的精确归属：只有回复仍落在同一 live 账号、同一玩家记录和同一场次时才能绑定或清本玩家。
-pub(crate) struct DuelRejoinAttempt {
-    account_id: i64,
-    session_id: u32,
-    active: ActivePlayerBattle,
-    record: BattleRecord,
-    lifecycle_epoch: u128,
 }
 
 /// 对权威 BattleRejoin 回复的本地落定。不从 epoch 或传输错误推断终局。
@@ -343,8 +335,22 @@ impl GameShared {
             return None;
         }
         let record = records.get(&active.battle_id)?.clone();
+        let seat = active.duel_seat.as_ref()?;
+        let slot = usize::try_from(seat.slot?).ok()?;
         if record.battle_instance_id != active.battle_instance_id
-            || !record.player_ids.contains(&account_id)
+            || record.player_ids.len() != 2
+            || active.class_ids.len() != 2
+            || record.player_ids.get(slot) != Some(&account_id)
+            || active.class_ids.get(slot) != Some(&seat.class_id)
+            || seat.player_id != account_id
+            || seat.character_id != active.character_id
+            || seat.current_weapon_id.is_none()
+            || seat.profession_id <= 0
+            || seat.appearance.as_ref().is_none_or(|a| {
+                a.class_id != seat.class_id || a.current_weapon_id != seat.current_weapon_id
+            })
+            || self.tables.validate_hotbar(&seat.skill_slots).is_err()
+            || self.domain.battle.session_in_battle(session_id)
         {
             return None;
         }
@@ -358,6 +364,55 @@ impl GameShared {
             record,
             lifecycle_epoch: lifecycle.epoch,
         })
+    }
+
+    pub(crate) fn duel_attempt_is_current(&self, attempt: &DuelRejoinAttempt) -> bool {
+        self.capture_duel_rejoin_attempt(attempt.account_id, attempt.session_id, &attempt.active)
+            .is_some_and(|current| {
+                current.lifecycle_epoch == attempt.lifecycle_epoch
+                    && current.record == attempt.record
+            })
+    }
+
+    /// Gateway 的解绑只携带会话号，首次 poll 入队前须证明归属未交给新登录或新场次。
+    pub(crate) async fn unbind_duel_attempt(&self, attempt: &DuelRejoinAttempt) -> bool {
+        let sid = attempt.session_id;
+        let request = self.request_gateway(MessageType::GatewayInternalUnbindServiceReq(
+            UnbindServiceReq {
+                session_id: sid,
+                service_id: SERVICE_ID_BATTLE,
+            },
+        ));
+        tokio::pin!(request);
+        let mut sent = false;
+        poll_fn(|cx| {
+            let mut poll_unbind = || request.as_mut().poll(cx).map(|reply| {
+                matches!(reply, Ok(MessageType::GatewayInternalUnbindServiceResp(resp))
+                    if resp.code == 0 && resp.session_id == sid && resp.service_id == SERVICE_ID_BATTLE)
+            });
+            if sent {
+                return poll_unbind();
+            }
+            let lifecycle = self.domain.battle.battle_service_lifecycle.lock().unwrap();
+            let sessions = self.account.account_sessions.lock().unwrap();
+            let records = self.domain.battle.active_battles.lock().unwrap();
+            let players = self.domain.battle.player_battles.lock().unwrap();
+            let routes = self.domain.battle.battle_sessions.lock().unwrap();
+            let active = players.get(&attempt.account_id);
+            let record = records.get(&attempt.active.battle_id);
+            if sessions.get(&attempt.account_id) != Some(&sid)
+                || routes.contains_key(&sid)
+                || active.is_some_and(|a| a != &attempt.active)
+                || record.is_some_and(|r| r != &attempt.record) {
+                return std::task::Poll::Ready(false);
+            }
+            if !lifecycle.battle_target_unchanged(attempt.active.battle_instance_id, attempt.lifecycle_epoch) {
+                // 实例下线会由 Gateway 移除全部旧路由，禁止对同编号的新进程解绑。
+                return std::task::Poll::Ready(active.is_none() && record.is_none());
+            }
+            sent = true;
+            poll_unbind()
+        }).await
     }
 
     /// 在同一锁边界上核对仍是同一 live 归属再决定绑定或清本玩家。不清 BattleRecord，不动队友。
@@ -379,26 +434,17 @@ impl GameShared {
             && current_record == Some(&attempt.record)
             && lifecycle.epoch == attempt.lifecycle_epoch
             && lifecycle.instances.get(&attempt.active.battle_instance_id) != Some(&false);
-        let already_cleared = live_session == Some(attempt.session_id) && current_active.is_none();
+        let already_cleared = live_session == Some(attempt.session_id)
+            && current_active.is_none()
+            && current_record.is_none();
+        if self.domain.battle.session_in_battle(attempt.session_id) {
+            return DuelRejoinDecision::KeepUnavailable;
+        }
 
         match code {
-            0 if same_run => {
-                drop(player_battles);
-                self.domain.battle.bind_battle_session(
-                    attempt.session_id,
-                    attempt.active.battle_id,
-                    attempt.active.battle_instance_id,
-                );
-                DuelRejoinDecision::Restore
-            }
+            0 if same_run => DuelRejoinDecision::Restore,
             1 | 2 | 3 if same_run => {
                 player_battles.remove(&attempt.account_id);
-                drop(player_battles);
-                self.domain.battle.clear_battle_session_for_run(
-                    attempt.session_id,
-                    attempt.active.battle_id,
-                    attempt.active.battle_instance_id,
-                );
                 DuelRejoinDecision::ReleaseThisPlayer
             }
             0 | 1 | 2 | 3 if already_cleared => DuelRejoinDecision::AlreadyCleared,
@@ -429,7 +475,9 @@ mod tests {
     use tokio::sync::mpsc::UnboundedReceiver;
 
     use super::*;
+    use crate::account::SelectedCharacter;
     use crate::player::PlayerSessionDelegate;
+    use protocol::types::{CharacterSnapshot, FrozenDuelSeat, InventoryInfo, TownAppearance};
 
     const BATTLE_ID: u32 = 5;
     const INSTANCE: u32 = 3;
@@ -453,6 +501,7 @@ mod tests {
 
     fn character(character_id: i64) -> CharacterInfo {
         CharacterInfo {
+            active_pet_id: Some(0),
             current_weapon_id: Some(0),
             character_id,
             class_id: 1,
@@ -463,7 +512,26 @@ mod tests {
     }
 
     fn active_for(character_id: i64) -> ActivePlayerBattle {
+        let (player_id, slot, class_id) = if character_id == CHARACTER {
+            (ACCOUNT, 0, 1)
+        } else {
+            (TEAMMATE, 1, 2)
+        };
         ActivePlayerBattle {
+            duel_seat: Some(FrozenDuelSeat {
+                player_id,
+                character_id,
+                slot: Some(slot),
+                class_id,
+                profession_id: class_id,
+                current_weapon_id: Some(0),
+                skill_slots: crate::tables::tests::sample_tables().complete_hotbar(&[]),
+                appearance: Some(TownAppearance {
+                    class_id,
+                    current_weapon_id: Some(0),
+                    ..Default::default()
+                }),
+            }),
             battle_id: BATTLE_ID,
             battle_instance_id: INSTANCE,
             room_id: ROOM_ID,
@@ -515,24 +583,26 @@ mod tests {
             .domain
             .battle
             .bind_battle_session(TEAMMATE_SESSION, BATTLE_ID, INSTANCE);
-        shared
-            .account
-            .set_selected_character_for_session(PLAYER_SESSION, character(CHARACTER));
-        shared
-            .account
-            .set_selected_character_for_session(TEAMMATE_SESSION, character(TEAMMATE_CHARACTER));
+        shared.account.seed_selection_for_test(
+            ACCOUNT,
+            PLAYER_SESSION,
+            SelectedCharacter::for_test(character(CHARACTER)),
+        );
+        shared.account.seed_selection_for_test(
+            TEAMMATE,
+            TEAMMATE_SESSION,
+            SelectedCharacter::for_test(character(TEAMMATE_CHARACTER)),
+        );
 
         let (identity, owner) = ConnectionIdentity::issue_owned(PLAYER_SESSION);
         let player = PlayerSessionDelegate::new(PLAYER_SESSION, shared.clone(), identity);
         player.bind_fixture_identity(owner);
         let player = Arc::new(player);
         *player.account_id.lock().unwrap() = Some(ACCOUNT);
-        *player.selected_character.lock().unwrap() = Some(character(CHARACTER));
         let (teammate_identity, teammate_owner) = ConnectionIdentity::issue_owned(TEAMMATE_SESSION);
         let teammate = PlayerSessionDelegate::new(TEAMMATE_SESSION, shared, teammate_identity);
         teammate.bind_fixture_identity(teammate_owner);
         *teammate.account_id.lock().unwrap() = Some(TEAMMATE);
-        *teammate.selected_character.lock().unwrap() = Some(character(TEAMMATE_CHARACTER));
         DuelFixture {
             player,
             teammate,
@@ -698,17 +768,33 @@ mod tests {
         active: ActivePlayerBattle,
     ) -> tokio::task::JoinHandle<ObservedRejoin> {
         tokio::spawn(async move {
-            let outcome = player.rejoin_active_battle(ACCOUNT, active).await;
-            if outcome.is_unavailable() {
-                ObservedRejoin::Unavailable
-            } else if outcome.is_stale() {
-                ObservedRejoin::Stale
-            } else {
-                let info = outcome.rejoined().expect("rejoin restored");
-                ObservedRejoin::Restored {
-                    battle_id: info.battle_id,
-                    room_id: info.room_id,
-                    class_ids: info.class_ids,
+            let expected = player
+                .shared
+                .account
+                .selection_ref_for_session(PLAYER_SESSION);
+            match player.rejoin_active_battle(ACCOUNT, active).await {
+                crate::domain::rejoin::RejoinOutcome::Stale => ObservedRejoin::Stale,
+                crate::domain::rejoin::RejoinOutcome::Unavailable => ObservedRejoin::Unavailable,
+                crate::domain::rejoin::RejoinOutcome::Rejoined(attempt) => {
+                    let snapshot = CharacterSnapshot {
+                        player_id: ACCOUNT,
+                        character: Some(character(CHARACTER)),
+                        inventory: Some(InventoryInfo::default()),
+                    };
+                    let response = player.finish_select_character(
+                        ACCOUNT,
+                        CHARACTER,
+                        expected,
+                        snapshot,
+                        Some(attempt),
+                    );
+                    let info = response.rejoin.expect("rejoin restored");
+                    assert_eq!(info.seat, active_for(CHARACTER).duel_seat);
+                    ObservedRejoin::Restored {
+                        battle_id: info.battle_id,
+                        room_id: info.room_id,
+                        class_ids: info.class_ids,
+                    }
                 }
             }
         })
@@ -1127,7 +1213,7 @@ mod tests {
             None
         );
         reply_rejoin(&held.fixture.player.shared, held.rejoin_serial, 0);
-        let (fixture, outcome) = complete_after_reply(held, true).await;
+        let (fixture, outcome) = complete_after_reply(held, false).await;
         assert_eq!(outcome, ObservedRejoin::Stale);
         assert_eq!(
             fixture
@@ -1211,7 +1297,7 @@ mod tests {
             Some(held.fixture.active.clone())
         );
         reply_rejoin(&held.fixture.player.shared, held.rejoin_serial, 0);
-        let (fixture, outcome) = complete_after_reply(held, true).await;
+        let (fixture, outcome) = complete_after_reply(held, false).await;
         assert_eq!(outcome, ObservedRejoin::Unavailable);
         assert_eq!(
             fixture
@@ -1260,6 +1346,7 @@ mod tests {
         result_task.await.unwrap();
 
         let new_active = ActivePlayerBattle {
+            duel_seat: active_for(CHARACTER).duel_seat,
             battle_id: 8,
             battle_instance_id: INSTANCE,
             room_id: ROOM_ID,
@@ -1283,6 +1370,7 @@ mod tests {
             TEAMMATE,
             ActivePlayerBattle {
                 character_id: TEAMMATE_CHARACTER,
+                duel_seat: active_for(TEAMMATE_CHARACTER).duel_seat,
                 ..new_active.clone()
             },
         );
@@ -1294,7 +1382,7 @@ mod tests {
             .bind_battle_session(TEAMMATE_SESSION, 8, INSTANCE);
 
         reply_rejoin(&held.fixture.player.shared, held.rejoin_serial, 0);
-        let (fixture, outcome) = complete_after_reply(held, true).await;
+        let (fixture, outcome) = complete_after_reply(held, false).await;
         assert_eq!(outcome, ObservedRejoin::Unavailable);
         assert_eq!(
             fixture
@@ -1438,5 +1526,45 @@ mod tests {
                 .capture_duel_rejoin_attempt(ACCOUNT, PLAYER_SESSION, &active)
                 .is_none()
         );
+    }
+
+    #[tokio::test]
+    async fn terminal_rejoin_requires_matching_unbind_ack() {
+        let mut held = hold_after_rejoin_rpc().await;
+        reply_rejoin(&held.fixture.player.shared, held.rejoin_serial, 1);
+        let (serial, _) = observe_unbind(&mut held.receiver).await;
+        reply_unbind(&held.fixture.player.shared, serial, TEAMMATE_SESSION);
+        assert_eq!(held.task.await.unwrap(), ObservedRejoin::Unavailable);
+        assert_teammate_run_retained(&held.fixture);
+    }
+
+    #[tokio::test]
+    async fn rejoin_rejects_missing_or_wrong_frozen_identity_before_bind() {
+        for invalid in [0, 1, 2, 3, 4, 5] {
+            let mut f = duel_fixture().await;
+            let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+            f.player.shared.session.set_gateway_tx(sender);
+            let seat = f.active.duel_seat.as_mut().unwrap();
+            match invalid {
+                0 => seat.player_id = TEAMMATE,
+                1 => seat.character_id = TEAMMATE_CHARACTER,
+                2 => seat.slot = None,
+                3 => seat.current_weapon_id = None,
+                4 => seat.skill_slots.clear(),
+                _ => f.active.duel_seat = None,
+            }
+            f.player
+                .shared
+                .domain
+                .battle
+                .bind_player_battle(ACCOUNT, f.active.clone());
+            assert!(
+                f.player
+                    .rejoin_active_battle(ACCOUNT, f.active)
+                    .await
+                    .is_unavailable()
+            );
+            assert!(receiver.try_recv().is_err());
+        }
     }
 }

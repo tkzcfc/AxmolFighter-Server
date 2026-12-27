@@ -1,10 +1,12 @@
-//! 游戏服读取的配置表（`AxmolFighter-Config/table/*.lua` 源表）。
+//! 游戏服从 table/ 与同级的 story/ 加载 Lua 源表。
 //!
-//! 加载职业、武器及普通装配规则，启动时一次性校验技能叶子引用。
+//! 加载创角、职业、武器、普通装配、时装与宠物规则，启动时一次性校验技能叶子引用。
 //! battle 服独立复核装配并负责施放；这里不读取技能伤害或消耗公式。
 
 mod creation;
+mod pets;
 mod selection;
+mod story;
 use selection::SelectionRules;
 #[cfg(test)]
 pub(crate) use selection::tests::selection_tables;
@@ -72,7 +74,9 @@ pub struct DefaultLoadoutRow {
 #[derive(Debug)]
 pub struct GameTables {
     selection: SelectionRules,
-    fashion_positions: HashMap<(creation::FashionId, CharacterClassId), i32>,
+    fashions: creation::FashionCatalog,
+    pets: pets::PetCatalog,
+    stories: story::StoryCatalog,
     hotbar_slots: Vec<HotbarSlotId>,
     professions: HashMap<ProfessionId, ProfessionRow>,
     base_professions: HashMap<CharacterClassId, ProfessionId>,
@@ -91,6 +95,10 @@ impl GameTables {
             .collect::<anyhow::Result<Vec<_>>>()
             .context("hotbar_slot")?;
 
+        ensure!(
+            hotbar_slots.len() == HOTBAR_KEY_COUNT as usize,
+            "hotbar_slot must contain exactly {HOTBAR_KEY_COUNT} rows"
+        );
         let professions = load_professions(&lua, dir)?;
 
         let loadouts = eval_rows(&lua, dir, "default_loadout")?
@@ -106,7 +114,10 @@ impl GameTables {
         )
         .with_context(|| format!("invalid config tables in {}", dir.display()))?;
         let resources = tables.validate_appearance_resources(&load_appearance_resources(&lua, dir)?)?;
-        tables.index_fashions(&eval_rows(&lua, dir, "fashion")?)?;
+        tables.pets = pets::PetCatalog::parse(&eval_rows(&lua, dir, "pet")?).context("pet")?;
+        tables.stories =
+            story::StoryCatalog::parse(&eval_rows(&lua, &dir.join("../story"), "other_story")?)
+                .context("other_story")?;
         tables.selection = SelectionRules::load(
             &lua,
             dir,
@@ -115,6 +126,10 @@ impl GameTables {
             &tables,
         )
             .with_context(|| format!("invalid selection tables in {}", dir.display()))?;
+        tables.index_fashions(
+            &eval_rows(&lua, dir, "fashion")?,
+            &eval_rows(&lua, dir, "fashion_suit")?,
+        )?;
         for (profession, entries) in &tables.default_loadouts {
             for entry in entries {
                 tables
@@ -240,7 +255,9 @@ impl GameTables {
 
         Ok(Self {
             selection: SelectionRules::default(),
-            fashion_positions: HashMap::new(),
+            fashions: creation::FashionCatalog::default(),
+            pets: pets::PetCatalog::default(),
+            stories: story::StoryCatalog::default(),
             hotbar_slots,
             professions: by_id,
             base_professions,
@@ -679,9 +696,9 @@ pub(crate) mod tests {
         )
         .unwrap();
         tables.selection = SelectionRules::sample();
-        let lua = Lua::new();
-        let rows = lua.load("{{id=11,occupation=1,position=2},{id=12,occupation=1,position=2},{id=13,occupation=0,position=4}}").eval().unwrap();
-        tables.index_fashions(&read_rows(&rows).unwrap()).unwrap();
+        tables.pets = pets::PetCatalog::sample();
+        tables.stories = story::StoryCatalog::sample();
+        tables.index_sample_fashions();
         tables
     }
 
@@ -972,6 +989,8 @@ pub(crate) mod tests {
     fn repository_tables_load() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../AxmolFighter-Config/table");
         let t = GameTables::load(&dir).unwrap();
+        assert!(t.known_story(10_001_010_101));
+        assert!(!t.known_story(i64::MAX));
         assert_eq!(
             t.hotbar_slots(),
             &(1..=16).map(HotbarSlotId).collect::<Vec<_>>()

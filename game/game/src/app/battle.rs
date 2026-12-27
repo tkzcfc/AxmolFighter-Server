@@ -1,19 +1,21 @@
+use crate::account::SelectedCharacter;
 use protocol::battle_internal::{BattleCreateReq, BattleCreateResp, BattleMode, BattleRejoinReq};
 use protocol::game::*;
-use protocol::gateway_internal::{BindServiceReq, UnbindServiceReq};
+use protocol::gateway_internal::BindServiceReq;
 use protocol::message_map::MessageType;
-use protocol::types::CharacterInfo;
+use protocol::types::FrozenDuelSeat;
+use std::sync::Arc;
 use tracing::warn;
 
 use crate::domain::battle::ActivePlayerBattle;
 use crate::domain::duel::PendingDuel;
-use crate::domain::rejoin::RejoinOutcome;
+use crate::domain::rejoin::{RejoinOutcome, freeze_duel_seats};
 use crate::game_shared::DuelRejoinDecision;
 use crate::player::PlayerSessionDelegate;
 use backend_framework::server_source::ServerSource;
 use backend_framework::service_id::SERVICE_ID_BATTLE;
 
-use super::battle_spec::{build_duel_player_specs, class_ids_by_slot};
+use super::battle_spec::build_duel_player_specs;
 
 /// PVP 决斗房间 id（1v1 竞技场）。
 const PVP_DUEL_ROOM_ID: i32 = 30002;
@@ -81,8 +83,8 @@ impl PlayerSessionDelegate {
 
         let push = MessageType::GameDuelInvitePush(DuelInvitePush {
             from_player_id: account_id,
-            from_name: character.name.clone(),
-            from_class_id: character.class_id,
+            from_name: character.character.name.clone(),
+            from_class_id: character.character.class_id,
         });
         self.shared.send_msg(&push, 0, target_session);
 
@@ -224,7 +226,7 @@ impl PlayerSessionDelegate {
             pending.target_player_id,
             &target_char,
         )?;
-        let class_ids = class_ids_by_slot(&players);
+        let seats = freeze_duel_seats(&self.shared.tables, &players)?;
 
         let battle_id = self
             .shared
@@ -263,25 +265,15 @@ impl PlayerSessionDelegate {
             });
         }
 
-        self.continue_duel_battle_after_create(
-            pending,
-            &challenger_char,
-            &target_char,
-            class_ids,
-            battle_id,
-            epoch,
-            create_resp,
-        )
-        .await
+        self.continue_duel_battle_after_create(pending, seats, battle_id, epoch, create_resp)
+            .await
     }
 
     /// Create 已成功之后的编排：登记战斗与参战玩家、gateway 绑定、离城、推送开战。
     async fn continue_duel_battle_after_create(
         &self,
         pending: &PendingDuel,
-        challenger_char: &CharacterInfo,
-        target_char: &CharacterInfo,
-        class_ids: Vec<i32>,
+        seats: [FrozenDuelSeat; 2],
         battle_id: u32,
         epoch: u128,
         create_resp: BattleCreateResp,
@@ -291,11 +283,24 @@ impl PlayerSessionDelegate {
         if create_resp.battle_id != battle_id || i32::try_from(battle_instance_id).is_err() {
             return Err("invalid duel create identity".into());
         }
-        let players = [challenger_char, target_char].map(|character| ActivePlayerBattle {
+        let class_ids: Vec<_> = seats.iter().map(|seat| seat.class_id).collect();
+        let opponents = [1, 0].map(|slot| {
+            let seat = &seats[slot];
+            (
+                seat.player_id,
+                seat.appearance
+                    .as_ref()
+                    .expect("validated duel appearance")
+                    .name
+                    .clone(),
+            )
+        });
+        let players = seats.map(|seat| ActivePlayerBattle {
             battle_id,
             battle_instance_id,
             room_id: PVP_DUEL_ROOM_ID,
-            character_id: character.character_id,
+            character_id: seat.character_id,
+            duel_seat: Some(seat),
             class_ids: class_ids.clone(),
         });
         let Some(start) = self.shared.prepare_duel(epoch, pending, players) else {
@@ -333,11 +338,7 @@ impl PlayerSessionDelegate {
         }
 
         // 按 session 下发 DuelStartPush（各自对手信息）
-        let pushes = [
-            (pending.target_player_id, target_char.name.clone()),
-            (pending.challenger_player_id, challenger_char.name.clone()),
-        ]
-        .map(|(opponent_player_id, opponent_name)| {
+        let pushes = opponents.map(|(opponent_player_id, opponent_name)| {
             MessageType::GameDuelStartPush(DuelStartPush {
                 battle_id,
                 room_id: PVP_DUEL_ROOM_ID,
@@ -388,40 +389,16 @@ impl PlayerSessionDelegate {
         }
     }
 
-    async fn unbind_battle_service(&self, session_id: u32) {
-        let unbind = MessageType::GatewayInternalUnbindServiceReq(UnbindServiceReq {
-            session_id,
-            service_id: SERVICE_ID_BATTLE,
-        });
-        if let Err(err) = self.shared.request_gateway(unbind).await {
-            warn!(
-                "unbind battle service failed session={}: {}",
-                session_id, err
-            );
-        }
-    }
-
-    /// Gateway Unbind 没有 battle_id。仅在调用当下本 session 没有本地 battle 路由时，
-    /// 才撤本次重连尝试留下的 Gateway 绑定。检查与 RPC 之间不是跨 await 原子：
-    /// 路由仍可能在 await 中变化；本调用不扩展解绑协议。
-    async fn unbind_rejoin_gateway_if_unrouted(&self) {
-        if self.shared.domain.battle.session_in_battle(self.session_id) {
-            return;
-        }
-        self.unbind_battle_service(self.session_id).await;
-    }
-
-    /// 选角时账号仍在进行中的战斗里：把本 session 重新接回 battle 实例。
-    ///
-    /// 顺序：先记下精确归属 → gateway 绑定（失败无本地副作用）→ 再通知 battle 改绑槽位 →
-    /// 回复后在同一锁边界核对仍是同一 live 账号/玩家记录/BattleRecord 再绑定或只清本玩家。
-    /// 开始参数与快照不在这里推：客户端此刻还没进入战斗界面，推送会丢；
-    /// 客户端进入战斗界面后发 `BattleReadyReq`，battle 服在 Running 状态下补发 `BattleStartPush` + `BattleSnapshotPush`。
+    /// Gateway、Battle 依次确认。最后由选角同步提交绑定本地路由、角色与队籍。
+    /// 客户端进入战斗后仍需 BattleReadyReq，恢复时由 Battle 下发同场开局与快照。
     pub(crate) async fn rejoin_active_battle(
         &self,
         account_id: i64,
         active: ActivePlayerBattle,
     ) -> RejoinOutcome {
+        if !self.identity.is_active() || self.account_id() != Some(account_id) {
+            return RejoinOutcome::Unavailable;
+        }
         let Some(attempt) =
             self.shared
                 .capture_duel_rejoin_attempt(account_id, self.session_id, &active)
@@ -451,6 +428,10 @@ impl PlayerSessionDelegate {
             return RejoinOutcome::Unavailable;
         }
 
+        if !self.identity.is_active() || !self.shared.duel_attempt_is_current(&attempt) {
+            self.shared.unbind_duel_attempt(&attempt).await;
+            return RejoinOutcome::Unavailable;
+        }
         let rejoin_req = MessageType::BattleInternalBattleRejoinReq(BattleRejoinReq {
             battle_id: active.battle_id,
             player_id: account_id,
@@ -467,59 +448,37 @@ impl PlayerSessionDelegate {
             Ok(MessageType::BattleInternalBattleRejoinResp(resp)) => resp,
             Ok(_) => {
                 warn!("unexpected battle rejoin response type");
-                self.unbind_rejoin_gateway_if_unrouted().await;
+                self.shared.unbind_duel_attempt(&attempt).await;
                 return RejoinOutcome::Unavailable;
             }
             Err(err) => {
                 warn!("battle rejoin request failed: {}", err);
-                self.unbind_rejoin_gateway_if_unrouted().await;
+                self.shared.unbind_duel_attempt(&attempt).await;
                 return RejoinOutcome::Unavailable;
             }
         };
 
-        let decision = match resp.code {
-            0 | 1 | 2 | 3 => self.shared.commit_duel_rejoin_reply(&attempt, resp.code),
-            4 | 5 => {
-                warn!(
-                    "battle {} rejected rejoin of player {}: code={} message={}",
-                    active.battle_id, account_id, resp.code, resp.message
-                );
-                DuelRejoinDecision::KeepUnavailable
-            }
-            code => {
-                warn!(
-                    "battle {} rejected rejoin of player {}: code={} message={}",
-                    active.battle_id, account_id, code, resp.message
-                );
-                DuelRejoinDecision::KeepUnavailable
-            }
-        };
-
-        match decision {
-            DuelRejoinDecision::Restore => RejoinOutcome::Rejoined(BattleRejoinInfo {
-                battle_id: active.battle_id,
-                room_id: active.room_id,
-                class_ids: active.class_ids,
-            }),
-            DuelRejoinDecision::ReleaseThisPlayer => {
-                self.unbind_rejoin_gateway_if_unrouted().await;
-                RejoinOutcome::Stale
-            }
-            DuelRejoinDecision::AlreadyCleared => {
-                self.unbind_rejoin_gateway_if_unrouted().await;
-                RejoinOutcome::Stale
+        match self.shared.commit_duel_rejoin_reply(&attempt, resp.code) {
+            DuelRejoinDecision::Restore => RejoinOutcome::Rejoined(attempt),
+            DuelRejoinDecision::ReleaseThisPlayer | DuelRejoinDecision::AlreadyCleared => {
+                if self.shared.unbind_duel_attempt(&attempt).await {
+                    RejoinOutcome::Stale
+                } else {
+                    RejoinOutcome::Unavailable
+                }
             }
             DuelRejoinDecision::KeepUnavailable => {
-                self.unbind_rejoin_gateway_if_unrouted().await;
+                warn!(
+                    "duel rejoin unavailable battle={} player={} code={}",
+                    active.battle_id, account_id, resp.code
+                );
+                self.shared.unbind_duel_attempt(&attempt).await;
                 RejoinOutcome::Unavailable
             }
         }
     }
 
-    fn character_for_session(
-        &self,
-        session_id: u32,
-    ) -> Result<protocol::types::CharacterInfo, String> {
+    fn character_for_session(&self, session_id: u32) -> Result<Arc<SelectedCharacter>, String> {
         if session_id == self.session_id {
             return self
                 .selected_character()

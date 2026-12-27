@@ -126,9 +126,9 @@ impl GameShared {
             .party_dungeon_member_status
             .lock()
             .unwrap();
-        let characters = self.account.selected_characters.lock().unwrap();
         let mut players = self.domain.battle.player_battles.lock().unwrap();
         let mut routes = self.domain.battle.battle_sessions.lock().unwrap();
+        let selections = self.account.selections.lock().unwrap();
         let class_ids: Vec<_> = party.members.iter().map(|m| m.class_id).collect();
         for (slot, (member, seat)) in party.members.iter().zip(&record.members).enumerate() {
             let sid = seat.session_id;
@@ -137,9 +137,10 @@ impl GameShared {
                 || !member.online
                 || sessions.get(&pid) != Some(&sid)
                 || statuses.get(&(id, sid)) != Some(&PartyDungeonMemberStatus::Active)
-                || characters.get(&sid).is_none_or(|character| {
-                    character.character_id != member.character_id
-                        || character.class_id != member.class_id
+                || selections.ready(sid).is_none_or(|(identity, selected)| {
+                    identity.player_id != pid
+                        || identity.character_id != member.character_id
+                        || selected.character.class_id != member.class_id
                 })
             {
                 return false;
@@ -165,6 +166,7 @@ impl GameShared {
                 return false;
             }
         }
+        drop(selections);
         if let Some(slot) = route_slot {
             let Some(seat) = record.members.get(slot) else {
                 return false;
@@ -188,6 +190,7 @@ impl GameShared {
                 players.insert(
                     member.player_id,
                     ActivePlayerBattle {
+                        duel_seat: None,
                         battle_id: id,
                         battle_instance_id: instance,
                         room_id: record.room_id,

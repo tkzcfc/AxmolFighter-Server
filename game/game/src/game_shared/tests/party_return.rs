@@ -23,14 +23,17 @@ async fn exercise_monotonic_party_return(lose_enter_response: bool, restart_town
                 .lock()
                 .unwrap()
                 .insert(player_id, session_id);
-            shared.account.selected_characters.lock().unwrap().insert(
+            shared.account.seed_selection_for_test(
+                player_id,
                 session_id,
-                protocol::types::CharacterInfo {
+                crate::account::SelectedCharacter::for_test(protocol::types::CharacterInfo {
+                    character_id: player_id + 1000,
+                    active_pet_id: Some(0),
                     current_weapon_id: Some(0),
                     class_id: 1,
                     profession_id: 1,
                     ..Default::default()
-                },
+                }),
             );
             PartyDungeonMemberReturn {
                 player_id,
@@ -154,12 +157,10 @@ async fn exercise_monotonic_party_return(lose_enter_response: bool, restart_town
                                     (0, Some(0))
                                 );
                                 let mut character =
-                                    shared.account.character_for_session(7).unwrap();
-                                character.active_pet_id = 42;
-                                character.current_weapon_id = Some(3001);
-                                shared
-                                    .account
-                                    .set_selected_character_for_session(7, character);
+                                    (*shared.account.character_for_session(7).unwrap()).clone();
+                                character.character.active_pet_id = Some(42);
+                                character.character.current_weapon_id = Some(3001);
+                                shared.account.seed_selection_for_test(100, 7, character);
                                 continue;
                             }
                             protocol::town_internal::TownEnterSceneResp {

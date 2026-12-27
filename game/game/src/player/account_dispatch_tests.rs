@@ -67,11 +67,11 @@ fn occupy(
         .lock()
         .unwrap()
         .insert(account_id, session_id);
-    *delegate.selected_character.lock().unwrap() = Some(selected.clone());
-    delegate
-        .shared
-        .account
-        .set_selected_character_for_session(session_id, selected.clone());
+    delegate.shared.account.seed_selection_for_test(
+        account_id,
+        session_id,
+        crate::account::SelectedCharacter::for_test(selected.clone()),
+    );
 }
 
 fn verified(delegate: &PlayerSessionDelegate, player_id: i64) -> super::VerifiedLogin<'_> {
@@ -98,11 +98,11 @@ fn captain_party(shared: &Arc<GameShared>) -> (Arc<PlayerSessionDelegate>, Party
             .bind_town_session(sid, presence.town_instance_id);
     }
     let member = |delegate: &PlayerSessionDelegate| {
-        let selected = delegate.selected_character().unwrap();
+        let selected = &delegate.selected_character().unwrap().character;
         PartyMember {
             player_id: delegate.account_id().unwrap(),
             character_id: selected.character_id,
-            name: selected.name,
+            name: selected.name.clone(),
             class_id: selected.class_id,
             profession_id: 1,
             level: 10,
@@ -158,6 +158,7 @@ fn handled_requests() -> Vec<MessageType> {
         MessageType::GameFetchCharacterListReq(FetchCharacterListReq::default()),
         MessageType::GameCreateCharacterReq(CreateCharacterReq::default()),
         MessageType::GameSelectCharacterReq(SelectCharacterReq::default()),
+        MessageType::GameReadSelectedCharacterReq(ReadSelectedCharacterReq::default()),
         MessageType::GameDuelInviteReq(DuelInviteReq::default()),
         MessageType::GameDuelRespondReq(DuelRespondReq::default()),
         MessageType::GamePartyCreateReq(PartyCreateReq::default()),
@@ -177,7 +178,10 @@ fn handled_requests() -> Vec<MessageType> {
             ..Default::default()
         }),
         MessageType::GameLeaveSceneReq(LeaveSceneReq::default()),
-        MessageType::GameFashionWearReq(FashionWearReq::default()),
+        MessageType::GameFashionWearReq(FashionWearReq {
+            character_id: 11,
+            outfit: Some(protocol::types::FashionOutfit::default()),
+        }),
         MessageType::GameWeaponSelectReq(WeaponSelectReq::default()),
         MessageType::GameSkillSlotsSyncReq(SkillSlotsSyncReq::default()),
         MessageType::GamePetSyncReq(PetSyncReq::default()),
@@ -186,12 +190,17 @@ fn handled_requests() -> Vec<MessageType> {
     ]
 }
 
-fn nine_write_list_select() -> Vec<MessageType> {
+fn account_operations() -> Vec<MessageType> {
     vec![
+        MessageType::GameStoryCompleteReq(StoryCompleteReq::default()),
         MessageType::GameFetchCharacterListReq(FetchCharacterListReq::default()),
         MessageType::GameCreateCharacterReq(CreateCharacterReq::default()),
         MessageType::GameSelectCharacterReq(SelectCharacterReq::default()),
-        MessageType::GameFashionWearReq(FashionWearReq::default()),
+        MessageType::GameReadSelectedCharacterReq(ReadSelectedCharacterReq::default()),
+        MessageType::GameFashionWearReq(FashionWearReq {
+            character_id: 11,
+            outfit: Some(protocol::types::FashionOutfit::default()),
+        }),
         MessageType::GameWeaponSelectReq(WeaponSelectReq::default()),
         MessageType::GameSkillSlotsSyncReq(SkillSlotsSyncReq::default()),
         MessageType::GamePetSyncReq(PetSyncReq::default()),
@@ -204,6 +213,7 @@ fn resp_code(msg: &MessageType) -> i32 {
         MessageType::GameFetchCharacterListResp(r) => r.code,
         MessageType::GameCreateCharacterResp(r) => r.code,
         MessageType::GameSelectCharacterResp(r) => r.code,
+        MessageType::GameReadSelectedCharacterResp(r) => r.code,
         MessageType::GameDuelInviteResp(r) => r.code,
         MessageType::GameDuelRespondResp(r) => r.code,
         MessageType::GamePartyCreateResp(r) => r.code,
@@ -238,7 +248,7 @@ async fn abort_join(join: tokio::task::JoinHandle<anyhow::Result<MessageType>>) 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn queued_all_handled_non_login_register_requests_cannot_dispatch_while_permit_held() {
     let requests = handled_requests();
-    assert_eq!(requests.len(), 25);
+    assert_eq!(requests.len(), 26);
     let shared = closed_pool_shared().await;
     let delegate = Arc::new(player(SESSION, shared.clone()));
     occupy(&delegate, ACCOUNT, SESSION, &character(11));
@@ -251,7 +261,7 @@ async fn queued_all_handled_non_login_register_requests_cannot_dispatch_while_pe
     shared
         .account
         .account_gate
-        .wait_until_waiting(ACCOUNT, 25)
+        .wait_until_waiting(ACCOUNT, 26)
         .await;
     assert_eq!(delegate.handler_entries(), 0);
     for join in joins {
@@ -275,7 +285,10 @@ async fn queued_all_handled_non_login_register_requests_cannot_dispatch_while_pe
         let join = tokio::spawn(async move { queued.on_client_request(req).await });
         shared.account.account_gate.wait_until_waiting(acc, 1).await;
         assert_eq!(d.handler_entries(), 0);
-        assert_eq!(d.selected_character().map(|c| c.character_id), Some(11));
+        assert_eq!(
+            d.selected_character().map(|c| c.character.character_id),
+            Some(11)
+        );
         abort_join(join).await;
         assert_eq!(shared.account.account_gate.waiting_count(acc), 0);
         drop(permit);
@@ -284,9 +297,9 @@ async fn queued_all_handled_non_login_register_requests_cannot_dispatch_while_pe
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn queued_nine_writes_list_select_return_replaced_401_without_sql_on_closed_pool() {
-    let requests = nine_write_list_select();
-    assert_eq!(requests.len(), 8);
+async fn queued_account_operations_return_replaced_401_without_sql_on_closed_pool() {
+    let requests = account_operations();
+    assert_eq!(requests.len(), 10);
     let shared = closed_pool_shared().await;
     let delegate = Arc::new(player(SESSION, shared.clone()));
     occupy(&delegate, ACCOUNT, SESSION, &character(11));
@@ -299,7 +312,7 @@ async fn queued_nine_writes_list_select_return_replaced_401_without_sql_on_close
     shared
         .account
         .account_gate
-        .wait_until_waiting(ACCOUNT, 8)
+        .wait_until_waiting(ACCOUNT, 10)
         .await;
     shared
         .account
@@ -317,11 +330,29 @@ async fn queued_nine_writes_list_select_return_replaced_401_without_sql_on_close
         );
         match resp {
             MessageType::GameCreateCharacterResp(r) => {
-                assert_eq!(r.commit_status, protocol::types::CommitStatus::Rejected as i32);
+                assert_eq!(
+                    r.commit_status,
+                    protocol::types::CommitStatus::Rejected as i32
+                );
                 assert_eq!(r.player_id, 0);
                 assert!(r.summary.is_none());
             }
             MessageType::GameFetchCharacterListResp(r) => assert!(r.roster.is_none()),
+            MessageType::GameReadSelectedCharacterResp(r) => assert!(r.snapshot.is_none()),
+            MessageType::GameSelectCharacterResp(r) => {
+                assert_eq!(
+                    r.result,
+                    protocol::types::SelectionResult::ResyncRequired as i32
+                );
+                assert!(r.snapshot.is_none() && r.party.is_none() && r.rejoin.is_none());
+            }
+            MessageType::GameFashionWearResp(r) => {
+                assert_eq!(
+                    r.commit_status,
+                    protocol::types::CommitStatus::Rejected as i32
+                );
+                assert!(r.wardrobe.is_none());
+            }
             _ => {}
         }
     }
@@ -337,7 +368,10 @@ async fn accepted_write_then_replacement_then_read_preserve_storage_order() {
     let writer = original.clone();
     let write = tokio::spawn(async move {
         writer
-            .on_client_request(MessageType::GameFashionWearReq(FashionWearReq::default()))
+            .on_client_request(MessageType::GameFashionWearReq(FashionWearReq {
+                character_id: 11,
+                outfit: Some(protocol::types::FashionOutfit::default()),
+            }))
             .await
     });
     seam.accepted.await.unwrap();
@@ -386,14 +420,17 @@ async fn accepted_write_then_replacement_then_read_preserve_storage_order() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn accepted_disconnect_completes_storage_and_purges_original_cache() {
+async fn disconnect_before_handler_rejects_storage_and_purges_original_cache() {
     let shared = closed_pool_shared().await;
     let (original, initial) = captain_party(&shared);
     let seam = original.install_storage_seam();
     let writer = original.clone();
     let write = tokio::spawn(async move {
         writer
-            .on_client_request(MessageType::GameFashionWearReq(FashionWearReq::default()))
+            .on_client_request(MessageType::GameFashionWearReq(FashionWearReq {
+                character_id: 11,
+                outfit: Some(protocol::types::FashionOutfit::default()),
+            }))
             .await
     });
     seam.accepted.await.unwrap();
@@ -407,7 +444,10 @@ async fn accepted_disconnect_completes_storage_and_purges_original_cache() {
     seam.go.send(()).unwrap();
     seam.done.await.unwrap();
     let write_resp = write.await.unwrap().unwrap();
-    assert_eq!(resp_code(&write_resp), -1);
+    // 邮箱已接纳，处理函数尚未运行。原会话被撤销后不得进入存储层。
+    assert!(matches!(write_resp,MessageType::GameFashionWearResp(resp)
+        if resp.code==401 && resp.commit_status==protocol::types::CommitStatus::Rejected as i32
+            && resp.wardrobe.is_none()));
     assert_captain_handoff(&shared, &initial);
     shared.on_session_offline(SESSION);
     assert_captain_handoff(&shared, &initial);
@@ -424,7 +464,10 @@ async fn revoked_captain_dispatch_and_offline_callback_hand_off_once_in_either_o
         let queued = captain.clone();
         let request = tokio::spawn(async move {
             queued
-                .on_client_request(MessageType::GameFashionWearReq(FashionWearReq::default()))
+                .on_client_request(MessageType::GameFashionWearReq(FashionWearReq {
+                    character_id: 11,
+                    outfit: Some(protocol::types::FashionOutfit::default()),
+                }))
                 .await
         });
         shared
@@ -467,6 +510,7 @@ async fn captain_stop_before_offline_retains_slot_and_late_callback_spares_retur
         shared.domain.battle.bind_player_battle(
             member.player_id,
             ActivePlayerBattle {
+                duel_seat: None,
                 battle_id: 71,
                 battle_instance_id: 4,
                 room_id: 20017,
@@ -530,9 +574,11 @@ async fn captain_stop_before_offline_retains_slot_and_late_callback_spares_retur
     assert!(shared.account.character_for_session(SESSION).is_none());
 
     shared.bind_account(REPLACEMENT_SESSION, ACCOUNT).await;
-    shared
-        .account
-        .set_selected_character_for_session(REPLACEMENT_SESSION, character(11));
+    shared.account.seed_selection_for_test(
+        ACCOUNT,
+        REPLACEMENT_SESSION,
+        crate::account::SelectedCharacter::for_test(character(11)),
+    );
     shared.domain.town.bind_town_session(REPLACEMENT_SESSION, 3);
     let returned = shared
         .confirm_party_member_session(ACCOUNT, REPLACEMENT_SESSION, 11)
@@ -552,7 +598,10 @@ async fn captain_stop_before_offline_retains_slot_and_late_callback_spares_retur
     );
     assert!(shared.domain.town.session_in_town(REPLACEMENT_SESSION));
     assert_eq!(
-        shared.account.character_for_session(REPLACEMENT_SESSION),
+        shared
+            .account
+            .character_for_session(REPLACEMENT_SESSION)
+            .map(|v| v.character.clone()),
         Some(character(11))
     );
 }
@@ -584,35 +633,42 @@ async fn direct_replacement_keeps_online_captain_despite_late_old_session_cleanu
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn captured_account_and_character_are_not_switched_during_wait() {
-    let shared = closed_pool_shared().await;
-    let delegate = Arc::new(player(SESSION, shared.clone()));
-    occupy(&delegate, ACCOUNT, SESSION, &character(11));
-    let permit = shared.account.account_gate.acquire(ACCOUNT).await;
-    let queued = delegate.clone();
-    let join = tokio::spawn(async move {
-        queued
-            .on_client_request(MessageType::GameFashionWearReq(FashionWearReq::default()))
-            .await
-    });
-    shared
-        .account
-        .account_gate
-        .wait_until_waiting(ACCOUNT, 1)
-        .await;
-    *delegate.selected_character.lock().unwrap() = Some(character(22));
-    delegate
-        .shared
-        .account
-        .set_selected_character_for_session(SESSION, character(22));
-    drop(permit);
-    let resp = join.await.unwrap().unwrap();
-    assert_eq!(resp_code(&resp), 401);
-    assert_eq!(delegate.handler_entries(), 0);
-    assert_eq!(
-        delegate.selected_character().map(|c| c.character_id),
-        Some(22)
-    );
+async fn captured_selection_rejects_same_and_different_character_reselection_during_wait() {
+    for next_id in [11, 22] {
+        let shared = closed_pool_shared().await;
+        let delegate = Arc::new(player(SESSION, shared.clone()));
+        occupy(&delegate, ACCOUNT, SESSION, &character(11));
+        let permit = shared.account.account_gate.acquire(ACCOUNT).await;
+        let queued = delegate.clone();
+        let join = tokio::spawn(async move {
+            queued
+                .on_client_request(MessageType::GameFashionWearReq(FashionWearReq {
+                    character_id: 11,
+                    outfit: Some(protocol::types::FashionOutfit::default()),
+                }))
+                .await
+        });
+        shared
+            .account
+            .account_gate
+            .wait_until_waiting(ACCOUNT, 1)
+            .await;
+        delegate.shared.account.seed_selection_for_test(
+            ACCOUNT,
+            SESSION,
+            crate::account::SelectedCharacter::for_test(character(next_id)),
+        );
+        drop(permit);
+        let resp = join.await.unwrap().unwrap();
+        assert_eq!(resp_code(&resp), 401);
+        assert_eq!(delegate.handler_entries(), 0);
+        assert_eq!(
+            delegate
+                .selected_character()
+                .map(|c| c.character.character_id),
+            Some(next_id)
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

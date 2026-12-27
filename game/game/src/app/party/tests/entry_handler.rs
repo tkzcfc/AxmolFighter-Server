@@ -4,6 +4,7 @@ use super::*;
 enum Failure {
     Replacement,
     InvalidLevel,
+    StaleProfession,
     ClosedPool,
 }
 
@@ -11,12 +12,20 @@ async fn assert_entry_failure(failure: Failure, code: i32, message: &str) {
     let (shared, mut expected_party, _) = join_fixture();
     shared.pool.close().await;
     let captain = join_delegate(&shared, 100, 7);
-    let mut member = shared.account.character_for_session(8).unwrap();
-    if failure == Failure::InvalidLevel {
-        member.level = 0;
+    let mut member = (*shared.account.character_for_session(8).unwrap()).clone();
+    if matches!(failure, Failure::InvalidLevel | Failure::StaleProfession) {
+        if failure == Failure::InvalidLevel {
+            member.character.level = 0;
+        } else {
+            member.character.profession_id = 12;
+            member.character.skill_slots = shared
+                .tables
+                .default_hotbar_full(crate::tables::ProfessionId(12))
+                .unwrap();
+        }
         shared
             .account
-            .set_selected_character_for_session(8, member.clone());
+            .seed_selection_for_test(200, 8, member.clone());
     }
     let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
     shared.session.set_gateway_tx(sender);
@@ -52,7 +61,7 @@ async fn assert_entry_failure(failure: Failure, code: i32, message: &str) {
                     shared.domain.town.bind_town_session(11, 3);
                     shared
                         .account
-                        .set_selected_character_for_session(11, member.clone());
+                        .seed_selection_for_test(200, 11, member.clone());
                     shared
                         .account
                         .account_sessions
@@ -181,10 +190,10 @@ async fn reservation_release_after_offline_handoff_allows_reconnected_retry() {
     assert_eq!(handed_off.party_id, initial.party_id);
 
     shared.bind_account(11, 100).await;
-    let character_id = character.character_id;
+    let character_id = character.character.character_id;
     shared
         .account
-        .set_selected_character_for_session(11, character);
+        .seed_selection_for_test(100, 11, (*character).clone());
     let mut online = shared
         .confirm_party_member_session(100, 11, character_id)
         .unwrap()
@@ -300,4 +309,14 @@ async fn old_guard_drop_after_gateway_disconnect_preserves_reacquired_session_lo
     assert!(shared.account.try_begin_transition(&[7]).is_none());
     drop(current);
     assert!(shared.account.try_begin_transition(&[7]).is_some());
+}
+
+#[tokio::test]
+async fn stale_member_profession_releases_reservation_before_battle_creation() {
+    assert_entry_failure(
+        Failure::StaleProfession,
+        409,
+        "party member character or profession changed",
+    )
+    .await;
 }

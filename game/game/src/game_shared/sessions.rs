@@ -71,11 +71,7 @@ impl GameShared {
         self.domain
             .duel
             .remove_pending_duels_for_session(session_id);
-        self.account
-            .selected_characters
-            .lock()
-            .unwrap()
-            .remove(&session_id);
+        self.account.clear_selection(session_id);
     }
 
     // gateway 重连会换掉会话路由，战斗及玩家归属仍用于接收迟到结果和重新登录。
@@ -101,7 +97,7 @@ impl GameShared {
         self.account.clear_session_transitions();
         self.domain.duel.pending_duels.lock().unwrap().clear();
         self.domain.party.party_authority.lock().unwrap().clear();
-        self.account.selected_characters.lock().unwrap().clear();
+        self.account.clear_selections();
         self.domain.town.town_sessions.lock().unwrap().clear();
         self.domain
             .town
@@ -155,6 +151,7 @@ impl GameShared {
             {
                 // Direct replacement preserves the account's party slot and captaincy.
                 self.clear_party_player_battle_for_session(old_session);
+                self.account.clear_selection(old_session);
             }
             account_sessions.insert(account_id, session_id)
         };

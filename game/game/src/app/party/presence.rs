@@ -138,11 +138,7 @@ impl PlayerSessionDelegate {
             {
                 return Err((406, "players must be in the same town"));
             }
-            let character = if session_id == self.session_id {
-                self.selected_character()
-            } else {
-                self.shared.account.character_for_session(session_id)
-            };
+            let character = self.shared.account.character_for_session(session_id);
             if character.is_none() {
                 return Err((402, "please select character first"));
             }

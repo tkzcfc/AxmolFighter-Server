@@ -33,7 +33,7 @@ impl PlayerSessionDelegate {
             Ok(presence) => presence,
             Err((code, message)) => return party_create_error(code, message),
         };
-        let member = party_member(player_id, &character);
+        let member = party_member(player_id, &character.character);
         let party = match self.shared.create_party(name, member, &presence) {
             Ok(party) => party,
             Err(error) => {
@@ -87,7 +87,7 @@ impl PlayerSessionDelegate {
             return party_invite_error(400, "invalid party participants");
         }
         let invitation = match self.shared.invite_to_party(
-            party_member(player_id, &character),
+            party_member(player_id, &character.character),
             req.target_player_id,
             &party,
             &presence,
@@ -198,7 +198,7 @@ impl PlayerSessionDelegate {
             invitation,
             req.invitation_id,
             req.accept == 1,
-            party_member(target_player_id, &character),
+            party_member(target_player_id, &character.character),
             &party,
             presence.as_ref(),
             Instant::now(),
@@ -337,10 +337,10 @@ impl PlayerSessionDelegate {
                 let character = self.shared.account.character_for_session(session)?;
                 Some(PartyMemberInfo {
                     player_id: id,
-                    name: character.name,
-                    class_id: character.class_id,
-                    profession_id: character.profession_id,
-                    level: character.level,
+                    name: character.character.name.clone(),
+                    class_id: character.character.class_id,
+                    profession_id: character.character.profession_id,
+                    level: character.character.level,
                     slot: -1,
                     captain: false,
                     online: true,
@@ -455,7 +455,7 @@ impl PlayerSessionDelegate {
         };
         let request = match self.shared.request_party_join(
             &party,
-            party_member(player_id, &character),
+            party_member(player_id, &character.character),
             &presence,
             Instant::now(),
         ) {
@@ -623,7 +623,7 @@ impl PlayerSessionDelegate {
                     request_id: req.request_id,
                 };
             };
-            party_member(req.requester_player_id, &character)
+            party_member(req.requester_player_id, &character.character)
         } else {
             PartyMember {
                 player_id: req.requester_player_id,

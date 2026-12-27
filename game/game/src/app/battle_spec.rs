@@ -1,8 +1,9 @@
-use protocol::types::{BattlePlayerSpec, CharacterInfo, SkillSlotInfo};
+use crate::account::SelectedCharacter;
+use protocol::types::{BattlePlayerSpec, SkillSlotInfo};
 use tracing::warn;
 
 use crate::mapping::appearance_from_character;
-use crate::tables::{GameTables, ProfessionId};
+use crate::tables::GameTables;
 
 /// 与属性导入使用的养成上限一致（other_level_limit.lv_max）。
 pub(super) const MAX_HERO_LEVEL: i32 = 150;
@@ -20,10 +21,10 @@ pub(super) fn build_duel_player_specs(
     tables: &GameTables,
     challenger_session: u32,
     challenger_player_id: i64,
-    challenger: &CharacterInfo,
+    challenger: &SelectedCharacter,
     target_session: u32,
     target_player_id: i64,
-    target: &CharacterInfo,
+    target: &SelectedCharacter,
 ) -> Result<Vec<BattlePlayerSpec>, String> {
     Ok(vec![
         battle_player_spec(
@@ -42,10 +43,11 @@ pub(super) fn battle_player_spec(
     tables: &GameTables,
     session_id: u32,
     player_id: i64,
-    character: &CharacterInfo,
+    selected: &SelectedCharacter,
     slot: i32,
     camp: i32,
 ) -> Result<BattlePlayerSpec, String> {
+    let character = &selected.character;
     if !(1..=MAX_HERO_LEVEL).contains(&character.level) {
         warn!(
             character_id = character.character_id,
@@ -54,9 +56,12 @@ pub(super) fn battle_player_spec(
         );
         return Err(format!("hero level must be in 1..={MAX_HERO_LEVEL}"));
     }
-    let profession = ProfessionId(character.profession_id);
     let appearance =
-        appearance_from_character(tables, character).map_err(|(_, message)| message.to_string())?;
+        appearance_from_character(tables, selected).map_err(|(_, message)| message.to_string())?;
+    // 旧档允许保留未知配置并在城镇取消跟随，冻结开局则必须能解析当前跟随。
+    if !tables.valid_follower(&character.pets, appearance.pet_id) {
+        return Err("active pet is unavailable for battle".into());
+    }
     Ok(BattlePlayerSpec {
         current_weapon_id: character.current_weapon_id,
         session_id,
@@ -68,28 +73,17 @@ pub(super) fn battle_player_spec(
         camp,
         level: character.level,
         appearance: Some(appearance),
-        profession_id: profession.0,
-        hotbar: battle_hotbar(tables, profession, &character.skill_slots)?,
+        profession_id: character.profession_id,
+        hotbar: battle_hotbar(tables, &character.skill_slots)?,
         click_run_mode: 0,
     })
 }
 
-/// 进战斗的装配栏：有保存记录则用保存的（空栏位不下发）；从未保存过则用职业的默认装配。
-/// 保存记录里只有空栏位时也是玩家的选择，按空装配下发，不回退默认装配。
+/// 完整确认后只发送非空项。空列表不代表首次档，禁止在建房时推断或补写。
 fn battle_hotbar(
     tables: &GameTables,
-    profession: crate::tables::ProfessionId,
-    saved: &[SkillSlotInfo],
+    slots: &[SkillSlotInfo],
 ) -> Result<Vec<SkillSlotInfo>, String> {
-    let defaults;
-    let slots = if saved.is_empty() {
-        defaults = tables
-            .default_hotbar_full(profession)
-            .ok_or_else(|| format!("profession {} has no default loadout", profession.0))?;
-        defaults.as_slice()
-    } else {
-        saved
-    };
     // 默认栏含 PvP 禁用叶。普通栏按原装配进房，战斗端在施法时统一检查所有入口。
     crate::repository::skills::validate_slots(tables, slots)
         .map_err(|err| err.message().to_string())?;
@@ -99,7 +93,8 @@ fn battle_hotbar(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use protocol::types::{DefaultSkin, FashionInfo, TownFashionItem};
+    use crate::tables::ProfessionId;
+    use protocol::types::{CharacterInfo, DefaultSkin, FashionInfo, TownFashionItem};
 
     #[test]
     fn save_preflight_and_room_specs_share_weapon_and_hotbar_access() {
@@ -119,7 +114,8 @@ mod tests {
                 leaf_id: 207,
             },
         ];
-        let mut hero = CharacterInfo {
+        let hero = CharacterInfo {
+            active_pet_id: Some(0),
             current_weapon_id: Some(8),
             class_id: 2,
             profession_id: 2,
@@ -134,8 +130,10 @@ mod tests {
         };
         // 同一把武器的两个职业变体均可进房；其中一个禁用叶还出现在双方普通栏。
         validate_slots(&tables, &saved).unwrap();
+        let mut hero = SelectedCharacter::for_test(hero);
+        let other = SelectedCharacter::for_test(other);
         let duel = build_duel_player_specs(&tables, 42, 100, &hero, 43, 101, &other).unwrap();
-        hero.current_weapon_id = Some(0);
+        hero.character.current_weapon_id = Some(0);
         let next = battle_player_spec(&tables, 42, 100, &hero, 0, 2).unwrap();
         assert_eq!(next.current_weapon_id, Some(0));
         assert_eq!(next.hotbar, saved);
@@ -145,8 +143,8 @@ mod tests {
             assert_eq!(frozen.hotbar, saved);
         }
         for leaf in [204, 205] {
-            hero.skill_slots[0].leaf_id = leaf;
-            assert!(validate_slots(&tables, &hero.skill_slots).is_err());
+            hero.character.skill_slots[0].leaf_id = leaf;
+            assert!(validate_slots(&tables, &hero.character.skill_slots).is_err());
             assert!(battle_player_spec(&tables, 42, 100, &hero, 0, 2).is_err());
             assert!(build_duel_player_specs(&tables, 42, 100, &other, 43, 101, &hero).is_err());
         }
@@ -161,6 +159,7 @@ mod tests {
         }
         assert_eq!(tables.validate_hotbar(&saved), Ok(()));
         let character = CharacterInfo {
+            active_pet_id: Some(0),
             current_weapon_id: Some(0),
             class_id: 1,
             profession_id: 1,
@@ -168,6 +167,7 @@ mod tests {
             skill_slots: saved.clone(),
             ..Default::default()
         };
+        let character = SelectedCharacter::for_test(character);
         let spec = battle_player_spec(&tables, 42, 100, &character, 0, 2).unwrap();
         assert_eq!(
             spec.hotbar,
@@ -189,6 +189,7 @@ mod tests {
     fn profession_appearance_is_shared_by_town_and_battle_output() {
         let tables = crate::tables::tests::sample_tables();
         let character = CharacterInfo {
+            active_pet_id: Some(0),
             current_weapon_id: Some(0),
             class_id: 1,
             profession_id: 12,
@@ -197,14 +198,16 @@ mod tests {
                 position: 7,
                 res_fashion_id: 107,
             }],
-            fashions: vec![FashionInfo {
-                position: 2,
-                config_id: 88,
-                worn: true,
-                ..Default::default()
-            }],
+            skill_slots: tables.default_hotbar_full(ProfessionId(12)).unwrap(),
             ..Default::default()
         };
+        let mut character = SelectedCharacter::for_test(character);
+        character.inventory.fashions = vec![FashionInfo {
+            position: 2,
+            config_id: 88,
+            worn: true,
+            ..Default::default()
+        }];
         let town = appearance_from_character(&tables, &character).unwrap();
         let battle = battle_player_spec(&tables, 42, 100, &character, 0, 2).unwrap();
         assert_eq!(battle.appearance.as_ref(), Some(&town));
@@ -233,10 +236,8 @@ mod tests {
             }]
         );
         for profession_id in [999, 2] {
-            let invalid = CharacterInfo {
-                profession_id,
-                ..character.clone()
-            };
+            let mut invalid = character.clone();
+            invalid.character.profession_id = profession_id;
             assert!(battle_player_spec(&tables, 42, 100, &invalid, 0, 2).is_err());
         }
     }
@@ -244,25 +245,66 @@ mod tests {
     #[test]
     fn reject_missing_or_invalid_weapon_and_invalid_saved_hotbar() {
         let tables = crate::tables::tests::sample_tables();
-        let mut c = CharacterInfo {
+        let mut c = SelectedCharacter::for_test(CharacterInfo {
+            active_pet_id: Some(0),
             class_id: 1,
             profession_id: 12,
             level: 10,
+            skill_slots: tables.default_hotbar_full(ProfessionId(12)).unwrap(),
             ..Default::default()
-        };
+        });
         for weapon in [None, Some(-1), Some(i32::MAX)] {
-            c.current_weapon_id = weapon;
+            c.character.current_weapon_id = weapon;
             assert!(battle_player_spec(&tables, 42, 100, &c, 0, 2).is_err());
         }
-        c.current_weapon_id = Some(3001);
+        c.character.current_weapon_id = Some(3001);
         let spec = battle_player_spec(&tables, 42, 100, &c, 0, 2).unwrap();
         assert_eq!(spec.current_weapon_id, Some(3001));
         assert_eq!(spec.appearance.unwrap().current_weapon_id, Some(3001));
-        c.skill_slots = tables.default_hotbar_full(ProfessionId(12)).unwrap();
-        c.skill_slots[0].leaf_id = i32::MAX;
+        let full = std::mem::take(&mut c.character.skill_slots);
         assert!(battle_player_spec(&tables, 42, 100, &c, 0, 2).is_err());
-        c.skill_slots[0].leaf_id = 0;
-        c.skill_slots.pop();
+        c.character.skill_slots = full;
+        for entry in &mut c.character.skill_slots {
+            entry.leaf_id = 0;
+        }
+        assert!(
+            battle_player_spec(&tables, 42, 100, &c, 0, 2)
+                .unwrap()
+                .hotbar
+                .is_empty()
+        );
+        c.character.skill_slots[0].leaf_id = i32::MAX;
         assert!(battle_player_spec(&tables, 42, 100, &c, 0, 2).is_err());
+        c.character.skill_slots[0].leaf_id = 0;
+        c.character.skill_slots.pop();
+        assert!(battle_player_spec(&tables, 42, 100, &c, 0, 2).is_err());
+    }
+
+    #[test]
+    fn battle_and_duel_require_a_real_owned_follower_or_explicit_zero() {
+        let tables = crate::tables::tests::sample_tables();
+        let mut hero = SelectedCharacter::for_test(CharacterInfo {
+            active_pet_id: Some(0),
+            current_weapon_id: Some(0),
+            class_id: 1,
+            profession_id: 12,
+            level: 10,
+            skill_slots: tables.default_hotbar_full(ProfessionId(12)).unwrap(),
+            ..Default::default()
+        });
+        let other = hero.clone();
+        let spec = |hero: &SelectedCharacter| battle_player_spec(&tables, 42, 100, hero, 0, 2);
+        hero.character.active_pet_id = Some(10);
+        assert!(spec(&hero).is_err());
+        hero.character.pets = tables.initial_pets();
+        assert_eq!(spec(&hero).unwrap().appearance.unwrap().pet_id, 10);
+        hero.character.pets[0].level = 101;
+        assert!(spec(&hero).is_err());
+        hero.character.pets[0].config_id = 99;
+        hero.character.active_pet_id = Some(99);
+        assert!(spec(&hero).is_err());
+        assert!(build_duel_player_specs(&tables, 42, 100, &other, 43, 101, &hero).is_err());
+        hero.character.active_pet_id = Some(0);
+        assert_eq!(spec(&hero).unwrap().appearance.unwrap().pet_id, 0);
     }
 }

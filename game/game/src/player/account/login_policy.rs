@@ -65,6 +65,7 @@ fn character(character_id: i64) -> CharacterInfo {
 
 fn player_battle(battle_id: u32, character_id: i64) -> ActivePlayerBattle {
     ActivePlayerBattle {
+        duel_seat: None,
         battle_id,
         battle_instance_id: 1,
         room_id: 30002,
@@ -112,11 +113,11 @@ fn occupy(
         .lock()
         .unwrap()
         .insert(account_id, session_id);
-    *delegate.selected_character.lock().unwrap() = Some(selected.clone());
-    delegate
-        .shared
-        .account
-        .set_selected_character_for_session(session_id, selected.clone());
+    delegate.shared.account.seed_selection_for_test(
+        account_id,
+        session_id,
+        crate::account::SelectedCharacter::for_test(selected.clone()),
+    );
     delegate
         .shared
         .domain
@@ -172,7 +173,7 @@ fn assert_occupied(occupied: &Occupied) {
     let delegate = &occupied.delegate;
     assert_eq!(delegate.account_id(), Some(ACCOUNT));
     assert_eq!(
-        delegate.selected_character(),
+        delegate.selected_character().map(|v| v.character.clone()),
         Some(occupied.character.clone())
     );
     assert_eq!(
@@ -180,7 +181,11 @@ fn assert_occupied(occupied: &Occupied) {
         Some(SESSION)
     );
     assert_eq!(
-        delegate.shared.account.character_for_session(SESSION),
+        delegate
+            .shared
+            .account
+            .character_for_session(SESSION)
+            .map(|v| v.character.clone()),
         Some(occupied.character.clone())
     );
     assert_eq!(
@@ -271,11 +276,11 @@ async fn verified_stale_session_cannot_reacquire_account_or_kick_new_owner() {
         .lock()
         .unwrap()
         .insert(ACCOUNT, OTHER_SESSION);
-    occupied
-        .delegate
-        .shared
-        .account
-        .set_selected_character_for_session(OTHER_SESSION, owner_character.clone());
+    occupied.delegate.shared.account.seed_selection_for_test(
+        ACCOUNT,
+        OTHER_SESSION,
+        crate::account::SelectedCharacter::for_test(owner_character.clone()),
+    );
     occupied
         .delegate
         .shared
@@ -305,10 +310,7 @@ async fn verified_stale_session_cannot_reacquire_account_or_kick_new_owner() {
     );
 
     assert_eq!(occupied.delegate.account_id(), Some(ACCOUNT));
-    assert_eq!(
-        occupied.delegate.selected_character(),
-        Some(occupied.character.clone())
-    );
+    assert!(occupied.delegate.selected_character().is_none());
     assert_eq!(
         occupied.delegate.shared.account.session_for_player(ACCOUNT),
         Some(OTHER_SESSION)
@@ -318,7 +320,8 @@ async fn verified_stale_session_cannot_reacquire_account_or_kick_new_owner() {
             .delegate
             .shared
             .account
-            .character_for_session(SESSION),
+            .character_for_session(SESSION)
+            .map(|v| v.character.clone()),
         Some(occupied.character.clone())
     );
     assert_eq!(
@@ -326,7 +329,8 @@ async fn verified_stale_session_cannot_reacquire_account_or_kick_new_owner() {
             .delegate
             .shared
             .account
-            .character_for_session(OTHER_SESSION),
+            .character_for_session(OTHER_SESSION)
+            .map(|v| v.character.clone()),
         Some(owner_character)
     );
     assert_eq!(
@@ -452,10 +456,11 @@ async fn verified_first_login_of_elsewhere_bound_account_uses_bind_account() {
         .lock()
         .unwrap()
         .insert(ACCOUNT, OTHER_SESSION);
-    delegate
-        .shared
-        .account
-        .set_selected_character_for_session(OTHER_SESSION, character(22));
+    delegate.shared.account.seed_selection_for_test(
+        ACCOUNT,
+        OTHER_SESSION,
+        crate::account::SelectedCharacter::for_test(character(22)),
+    );
     delegate
         .shared
         .domain

@@ -281,11 +281,13 @@ impl GameShared {
         // Appearance writers commit their cache before looking up the Town route.
         // Serialize the latest read and enqueue with both operations, including
         // when a lost Enter ACK was recovered via the accepted entry ID.
-        let characters = self.account.selected_characters.lock().unwrap();
+        let selections = self.account.selections.lock().unwrap();
         if let Some(previous) = sent.as_ref() {
-            let latest =
-                crate::mapping::appearance_from_character(&self.tables, characters.get(&sid)?)
-                    .ok()?;
+            let (identity, selected) = selections.ready(sid)?;
+            if identity.player_id != player_id {
+                return None;
+            }
+            let latest = crate::mapping::appearance_from_character(&self.tables, selected).ok()?;
             if previous != &latest {
                 let update =
                     MessageType::TownInternalTownUpdateAppearanceReq(TownUpdateAppearanceReq {

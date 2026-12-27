@@ -104,6 +104,34 @@ pub struct FashionInfo {
     #[prost(bool, tag = "4")]
     pub worn: bool,
 }
+/// 同一部位只允许一个目标。保留两个字段各自的存在性，双填或全缺均拒绝。
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct FashionChoice {
+    #[prost(int32, tag = "1")]
+    pub position: i32,
+    #[prost(int64, optional, tag = "2")]
+    pub instance_id: ::core::option::Option<i64>,
+    #[prost(int32, optional, tag = "3")]
+    pub config_id: ::core::option::Option<i32>,
+}
+/// 完整目标穿戴，空集合表示卸下所有时装。
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct FashionOutfit {
+    #[prost(message, repeated, tag = "1")]
+    pub choices: ::prost::alloc::vec::Vec<FashionChoice>,
+}
+/// 由 Game 确认的完整衣橱，包含所有未穿戴的实例。
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct Wardrobe {
+    #[prost(message, repeated, tag = "1")]
+    pub fashions: ::prost::alloc::vec::Vec<FashionInfo>,
+}
 /// 背包信息。
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
 #[allow(clippy::derive_partial_eq_without_eq)]
@@ -183,21 +211,15 @@ pub struct CharacterInfo {
     /// 创角默认外观（发/衣/皮肤）。
     #[prost(message, repeated, tag = "8")]
     pub default_skins: ::prost::alloc::vec::Vec<DefaultSkin>,
-    /// 拥有的全部装扮。
-    #[prost(message, repeated, tag = "9")]
-    pub fashions: ::prost::alloc::vec::Vec<FashionInfo>,
-    /// 拥有+穿上的全部装备。
-    #[prost(message, repeated, tag = "10")]
-    pub equipments: ::prost::alloc::vec::Vec<EquipmentInfo>,
     /// 已保存的装配栏绑定（按 HotbarSlotId）。
     #[prost(message, repeated, tag = "13")]
     pub skill_slots: ::prost::alloc::vec::Vec<SkillSlotInfo>,
     /// 宠物进度。
     #[prost(message, repeated, tag = "14")]
     pub pets: ::prost::alloc::vec::Vec<PetInfo>,
-    /// 跟随宠物 config_id（0=无）。
-    #[prost(int32, tag = "15")]
-    pub active_pet_id: i32,
+    /// 显式 0 表示没有跟随宠物，缺失无效。
+    #[prost(int32, optional, tag = "15")]
+    pub active_pet_id: ::core::option::Option<i32>,
     /// 当前职业（profession 表 id）。
     #[prost(int32, tag = "16")]
     pub profession_id: i32,
@@ -207,6 +229,18 @@ pub struct CharacterInfo {
     /// 服务端确认的武器选择，显式 0 为默认，缺失无效。
     #[prost(int32, optional, tag = "20")]
     pub current_weapon_id: ::core::option::Option<i32>,
+}
+/// 角色与持有物来自同一次读取，空背包也必须有 inventory。
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct CharacterSnapshot {
+    #[prost(int64, tag = "1")]
+    pub player_id: i64,
+    #[prost(message, optional, tag = "2")]
+    pub character: ::core::option::Option<CharacterInfo>,
+    #[prost(message, optional, tag = "3")]
+    pub inventory: ::core::option::Option<InventoryInfo>,
 }
 /// 装配栏位绑定。
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
@@ -220,7 +254,19 @@ pub struct SkillSlotInfo {
     #[prost(int32, tag = "2")]
     pub leaf_id: i32,
 }
-/// 宠物实例。
+/// 每个目标至少提供一个字段。省略的字段保持不变，显式 0 星与省略不同。
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PetTarget {
+    #[prost(int32, tag = "1")]
+    pub config_id: i32,
+    #[prost(int32, optional, tag = "2")]
+    pub level: ::core::option::Option<i32>,
+    #[prost(int32, optional, tag = "3")]
+    pub star: ::core::option::Option<i32>,
+}
+/// 完整宠物记录，星级 0 为有效值。
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
 #[allow(clippy::derive_partial_eq_without_eq)]
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -353,6 +399,31 @@ pub struct SceneInfo {
     /// 家园拥有者玩家 id，type 为 Home 时有效。
     #[prost(uint64, tag = "3")]
     pub owner_uid: u64,
+}
+/// 来自决斗建房时本方的 BattlePlayerSpec，持久角色快照不能重建这些原局数据。
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct FrozenDuelSeat {
+    #[prost(int64, tag = "1")]
+    pub player_id: i64,
+    /// 角色实例由 Game 核实，BattleStartPush 不回传此实例 id。
+    #[prost(int64, tag = "2")]
+    pub character_id: i64,
+    /// 从 0 开始，缺失无效。
+    #[prost(int32, optional, tag = "3")]
+    pub slot: ::core::option::Option<i32>,
+    #[prost(int32, tag = "4")]
+    pub class_id: i32,
+    #[prost(int32, tag = "5")]
+    pub profession_id: i32,
+    #[prost(int32, optional, tag = "6")]
+    pub current_weapon_id: ::core::option::Option<i32>,
+    /// 建房装配按 HotbarSlotId 补齐全部 16 槽，空槽 leaf_id 为 0。
+    #[prost(message, repeated, tag = "7")]
+    pub skill_slots: ::prost::alloc::vec::Vec<SkillSlotInfo>,
+    #[prost(message, optional, tag = "8")]
+    pub appearance: ::core::option::Option<TownAppearance>,
 }
 /// 创建战斗时传给 battle 服的玩家描述。
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
@@ -496,6 +567,45 @@ impl CommitStatus {
             "COMMIT_STATUS_CONFIRMED" => Some(Self::Confirmed),
             "COMMIT_STATUS_UNKNOWN" => Some(Self::Unknown),
             "COMMIT_STATUS_COMMITTED_NEEDS_RELOAD" => Some(Self::CommittedNeedsReload),
+            _ => None,
+        }
+    }
+}
+/// 只有普通进入和获准决斗重入可以发布选中角色。
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum SelectionResult {
+    Unspecified = 0,
+    Enter = 1,
+    DuelRejoin = 2,
+    /// 已拒绝且未改绑，原会话仍需有效才能继续使用。
+    Rejected = 3,
+    /// 无法确认当前绑定，禁止沿用原选角。
+    ResyncRequired = 4,
+}
+impl SelectionResult {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            SelectionResult::Unspecified => "SELECTION_RESULT_UNSPECIFIED",
+            SelectionResult::Enter => "SELECTION_RESULT_ENTER",
+            SelectionResult::DuelRejoin => "SELECTION_RESULT_DUEL_REJOIN",
+            SelectionResult::Rejected => "SELECTION_RESULT_REJECTED",
+            SelectionResult::ResyncRequired => "SELECTION_RESULT_RESYNC_REQUIRED",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "SELECTION_RESULT_UNSPECIFIED" => Some(Self::Unspecified),
+            "SELECTION_RESULT_ENTER" => Some(Self::Enter),
+            "SELECTION_RESULT_DUEL_REJOIN" => Some(Self::DuelRejoin),
+            "SELECTION_RESULT_REJECTED" => Some(Self::Rejected),
+            "SELECTION_RESULT_RESYNC_REQUIRED" => Some(Self::ResyncRequired),
             _ => None,
         }
     }

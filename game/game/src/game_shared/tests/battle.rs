@@ -317,7 +317,7 @@ async fn gateway_disconnect_preserves_battles_and_accepts_late_result_once() {
     shared.domain.town.bind_town_session(9, 2);
     shared
         .account
-        .set_selected_character_for_session(7, Default::default());
+        .seed_selection_for_test(100, 7, Default::default());
     shared.domain.duel.add_pending_duel(PendingDuel {
         challenger_session: 9,
         challenger_player_id: 300,
@@ -359,14 +359,7 @@ async fn gateway_disconnect_preserves_battles_and_accepts_late_result_once() {
             .is_empty()
     );
     assert!(shared.domain.duel.pending_duels.lock().unwrap().is_empty());
-    assert!(
-        shared
-            .account
-            .selected_characters
-            .lock()
-            .unwrap()
-            .is_empty()
-    );
+    assert!(shared.account.selection_ref_for_session(7).is_none());
     assert!(shared.account.session_transitions_empty());
     assert_eq!(
         shared.domain.battle.active_battle_for_player(100),

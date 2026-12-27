@@ -19,7 +19,14 @@ pub(crate) fn replaced_401(msg: &MessageType) -> MessageType {
             ..Default::default()
         }
         .into(),
+        MessageType::GameReadSelectedCharacterReq(_) => ReadSelectedCharacterResp {
+            code: 401,
+            message: MESSAGE.to_string(),
+            snapshot: None,
+        }
+        .into(),
         MessageType::GameSelectCharacterReq(_) => SelectCharacterResp {
+            result: protocol::types::SelectionResult::ResyncRequired as i32,
             code: 401,
             message: MESSAGE.to_string(),
             ..Default::default()
@@ -123,26 +130,34 @@ pub(crate) fn replaced_401(msg: &MessageType) -> MessageType {
         MessageType::GameFashionWearReq(_) => FashionWearResp {
             code: 401,
             message: MESSAGE.to_string(),
+            commit_status: protocol::types::CommitStatus::Rejected as i32,
+            ..Default::default()
         }
         .into(),
         MessageType::GameSkillSlotsSyncReq(_) => SkillSlotsSyncResp {
             code: 401,
+            commit_status: protocol::types::CommitStatus::Rejected as i32,
             message: MESSAGE.to_string(),
+            ..Default::default()
         }
         .into(),
         MessageType::GamePetSyncReq(_) => PetSyncResp {
             code: 401,
+            commit_status: protocol::types::CommitStatus::Rejected as i32,
             message: MESSAGE.to_string(),
+            ..Default::default()
         }
         .into(),
         MessageType::GameProfessionChangeReq(_) => ProfessionChangeResp {
             code: 401,
+            commit_status: protocol::types::CommitStatus::Rejected as i32,
             message: MESSAGE.to_string(),
             ..Default::default()
         }
         .into(),
         MessageType::GameStoryCompleteReq(req) => StoryCompleteResp {
             code: 401,
+            commit_status: protocol::types::CommitStatus::Rejected as i32,
             message: MESSAGE.to_string(),
             story_id: req.story_id,
             ..Default::default()
@@ -150,6 +165,7 @@ pub(crate) fn replaced_401(msg: &MessageType) -> MessageType {
         .into(),
         MessageType::GameWeaponSelectReq(_) => WeaponSelectResp {
             code: 401,
+            commit_status: protocol::types::CommitStatus::Rejected as i32,
             message: MESSAGE.to_string(),
             ..Default::default()
         }
@@ -158,5 +174,72 @@ pub(crate) fn replaced_401(msg: &MessageType) -> MessageType {
             code: 401,
             message: MESSAGE.to_string(),
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use protocol::types::CommitStatus;
+
+    #[test]
+    fn rejected_character_commands_never_claim_a_committed_domain() {
+        macro_rules! check {
+            ($request:expr, $variant:ident, $response:ident $(, $field:ident = $value:expr)*) => {{
+                let MessageType::$variant(response) = replaced_401(&$request.into()) else {
+                    panic!("wrong replacement response type");
+                };
+                assert_eq!(response, $response {
+                    code: 401,
+                    commit_status: CommitStatus::Rejected.into(),
+                    message: "session is no longer active".into(),
+                    $($field: $value,)*
+                    ..Default::default()
+                });
+            }};
+        }
+        check!(
+            SkillSlotsSyncReq {
+                character_id: 11,
+                ..Default::default()
+            },
+            GameSkillSlotsSyncResp,
+            SkillSlotsSyncResp
+        );
+        check!(
+            ProfessionChangeReq {
+                character_id: 11,
+                ..Default::default()
+            },
+            GameProfessionChangeResp,
+            ProfessionChangeResp
+        );
+        check!(
+            WeaponSelectReq {
+                character_id: 11,
+                current_weapon_id: Some(0),
+                ..Default::default()
+            },
+            GameWeaponSelectResp,
+            WeaponSelectResp
+        );
+        check!(
+            PetSyncReq {
+                character_id: 11,
+                target_active_pet_id: Some(0),
+                ..Default::default()
+            },
+            GamePetSyncResp,
+            PetSyncResp
+        );
+        check!(
+            StoryCompleteReq {
+                character_id: 11,
+                story_id: 10_001_010_101
+            },
+            GameStoryCompleteResp,
+            StoryCompleteResp,
+            story_id = 10_001_010_101
+        );
     }
 }

@@ -34,6 +34,7 @@ fn reserved_pair() -> (Arc<GameShared>, PartySnapshot) {
     );
     let [captain, member] = [(100, 7), (200, 8)].map(|(pid, sid)| {
         let character = CharacterInfo {
+            active_pet_id: Some(0),
             current_weapon_id: Some(0),
             character_id: pid + 1000,
             name: format!("Member{pid}"),
@@ -47,9 +48,11 @@ fn reserved_pair() -> (Arc<GameShared>, PartySnapshot) {
             .lock()
             .unwrap()
             .insert(pid, sid);
-        shared
-            .account
-            .set_selected_character_for_session(sid, character.clone());
+        shared.account.seed_selection_for_test(
+            pid,
+            sid,
+            crate::account::SelectedCharacter::for_test(character.clone()),
+        );
         party_member(pid, &character)
     });
     let now = Instant::now();

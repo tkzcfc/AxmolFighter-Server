@@ -1,6 +1,9 @@
 pub(crate) mod character;
+pub(crate) mod fashion;
+pub(crate) mod pets;
 pub(crate) mod progress;
 pub(crate) mod skills;
+pub(crate) mod story;
 
 /// 从数据库序列取下一个战斗 id：跨重启、跨 game 实例唯一。
 pub(crate) async fn next_battle_id(pool: &sqlx::PgPool) -> Result<u32, sqlx::Error> {

@@ -16,13 +16,19 @@ use sqlx::postgres::PgPoolOptions;
 use super::*;
 use crate::game_shared::GameShared;
 
-fn town_character() -> CharacterInfo {
-    CharacterInfo {
-        current_weapon_id: Some(0),
-        class_id: 1,
-        profession_id: 1,
-        ..Default::default()
-    }
+fn select_town_character(delegate: &PlayerSessionDelegate) {
+    delegate.shared.account.seed_selection_for_test(
+        100,
+        42,
+        crate::account::SelectedCharacter::for_test(CharacterInfo {
+            character_id: 11,
+            active_pet_id: Some(0),
+            current_weapon_id: Some(0),
+            class_id: 1,
+            profession_id: 1,
+            ..Default::default()
+        }),
+    );
 }
 
 fn test_delegate() -> PlayerSessionDelegate {
@@ -76,7 +82,7 @@ async fn ordinary_enter_commit_rejects_offline_even_after_same_instance_restart(
         for restart in [false, true] {
             let delegate = test_delegate();
             *delegate.account_id.lock().unwrap() = Some(100);
-            *delegate.selected_character.lock().unwrap() = Some(town_character());
+            select_town_character(&delegate);
             let shared = &delegate.shared;
             let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
             shared.session.set_gateway_tx(sender);
@@ -146,13 +152,7 @@ fn create_test_party(shared: &GameShared, session_id: u32) -> crate::domain::par
 pub(super) fn grouped_delegate() -> std::sync::Arc<PlayerSessionDelegate> {
     let delegate = std::sync::Arc::new(test_delegate());
     *delegate.account_id.lock().unwrap() = Some(100);
-    *delegate.selected_character.lock().unwrap() = Some(CharacterInfo {
-        current_weapon_id: Some(0),
-        character_id: 11,
-        class_id: 1,
-        profession_id: 1,
-        ..Default::default()
-    });
+    select_town_character(&delegate);
     create_test_party(&delegate.shared, 42);
     delegate
 }
@@ -388,7 +388,7 @@ async fn enter_scene_forwards_ids_through_success_errors_and_gateway_binding() {
     ] {
         let delegate = std::sync::Arc::new(test_delegate());
         *delegate.account_id.lock().unwrap() = Some(100);
-        *delegate.selected_character.lock().unwrap() = Some(town_character());
+        select_town_character(&delegate);
         let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
         delegate.shared.session.set_gateway_tx(sender);
         let request = enter_request(enter_id);
@@ -549,7 +549,7 @@ async fn enter_scene_rejects_zero_and_echoes_ids_for_local_and_transport_errors(
     *delegate.account_id.lock().unwrap() = Some(100);
     let no_character = delegate.handle_enter_scene(enter_request(9)).await;
     assert_eq!((no_character.code, no_character.enter_id), (402, 9));
-    *delegate.selected_character.lock().unwrap() = Some(town_character());
+    select_town_character(&delegate);
     let disconnected = delegate.handle_enter_scene(enter_request(10)).await;
     assert_eq!((disconnected.code, disconnected.enter_id), (-1, 10));
 }
@@ -568,7 +568,7 @@ async fn enter_scene_requires_login() {
 async fn enter_scene_rejected_while_in_battle() {
     let delegate = test_delegate();
     *delegate.account_id.lock().unwrap() = Some(100);
-    *delegate.selected_character.lock().unwrap() = Some(town_character());
+    select_town_character(&delegate);
     delegate.shared.domain.battle.bind_battle_session(42, 5, 1);
 
     let resp = delegate.handle_enter_scene(enter_request(2)).await;
@@ -580,10 +580,11 @@ async fn enter_scene_rejected_while_in_battle() {
 async fn enter_scene_rejected_while_disconnected_battle_pending() {
     let delegate = test_delegate();
     *delegate.account_id.lock().unwrap() = Some(100);
-    *delegate.selected_character.lock().unwrap() = Some(town_character());
+    select_town_character(&delegate);
     delegate.shared.domain.battle.bind_player_battle(
         100,
         crate::domain::battle::ActivePlayerBattle {
+            duel_seat: None,
             battle_id: 5,
             battle_instance_id: 1,
             room_id: 30002,
@@ -601,7 +602,7 @@ async fn enter_scene_rejected_while_disconnected_battle_pending() {
 async fn enter_scene_rejected_during_transition() {
     let delegate = test_delegate();
     *delegate.account_id.lock().unwrap() = Some(100);
-    *delegate.selected_character.lock().unwrap() = Some(town_character());
+    select_town_character(&delegate);
     let _guard = delegate.shared.account.try_begin_transition(&[42]).unwrap();
 
     let resp = delegate.handle_enter_scene(enter_request(4)).await;
@@ -1045,6 +1046,7 @@ async fn ordinary_leave_rejects_both_battle_indices_before_absent_town_party_cle
             delegate.shared.domain.battle.bind_player_battle(
                 100,
                 crate::domain::battle::ActivePlayerBattle {
+                    duel_seat: None,
                     battle_id: 5,
                     battle_instance_id: 1,
                     room_id: 20017,
