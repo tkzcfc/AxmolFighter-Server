@@ -88,6 +88,12 @@ impl Selections {
         true
     }
 
+    pub(crate) fn identity(&self, session_id: u32) -> Option<SelectionRef> {
+        self.by_session
+            .get(&session_id)
+            .map(|record| record.identity)
+    }
+
     pub(crate) fn ready(&self, session_id: u32) -> Option<(SelectionRef, &Arc<SelectedCharacter>)> {
         let record = self.by_session.get(&session_id)?;
         match &record.state {
@@ -182,12 +188,7 @@ impl AccountRuntime {
     }
 
     pub(crate) fn selection_ref_for_session(&self, session_id: u32) -> Option<SelectionRef> {
-        self.selections
-            .lock()
-            .unwrap()
-            .by_session
-            .get(&session_id)
-            .map(|record| record.identity)
+        self.selections.lock().unwrap().identity(session_id)
     }
 
     pub(crate) fn ready_selection_ref_for_session(&self, session_id: u32) -> Option<SelectionRef> {

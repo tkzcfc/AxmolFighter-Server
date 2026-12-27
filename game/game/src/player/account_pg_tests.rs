@@ -386,10 +386,61 @@ async fn row_versions(f: &Fixture) -> Vec<(String, String)> {
         .fetch_all(&f.pool).await.unwrap()
 }
 
+async fn dispatch_read(p: &PlayerSessionDelegate, character_id: i64) -> ReadSelectedCharacterResp {
+    let response = p
+        .on_client_request(ReadSelectedCharacterReq { character_id }.into())
+        .await
+        .unwrap();
+    let MessageType::GameReadSelectedCharacterResp(response) = response else {
+        panic!("wrong read response")
+    };
+    response
+}
+
+async fn verify_sealed_read_after_sql_wait(f: &Fixture) {
+    // 即便新选角选的是同一角色，它的封存也不能使旧请求返回 412。
+    for (reselect, revoke, expected_code) in
+        [(false, false, 412), (true, false, 409), (false, true, 401)]
+    {
+        let p = f.player(42, f.shared()).await;
+        let (original, selected) = p.ready_selection().unwrap();
+        let mut tx = f.pool.begin().await.unwrap();
+        let pid: i32 =
+            sqlx::query_scalar("SELECT pg_backend_pid() FROM characters WHERE id=$1 FOR UPDATE")
+                .bind(f.character)
+                .fetch_one(&mut *tx)
+                .await
+                .unwrap();
+        let reader = p.clone();
+        let pending =
+            tokio::spawn(async move { dispatch_read(&reader, original.character_id).await });
+        blocked(f, pid, 1).await;
+        let account = &p.shared.account;
+        if reselect {
+            account.seed_selection_for_test(f.account, p.session_id, (*selected).clone());
+        }
+        let current = p.captured_selection().unwrap();
+        assert_eq!(current != original, reselect);
+        assert!(account.selections.lock().unwrap().require_reload(current));
+        if revoke {
+            p.revoke_identity();
+        }
+        tx.rollback().await.unwrap();
+        let response = pending.await.unwrap();
+        assert_eq!(response.code, expected_code);
+        assert!(response.snapshot.is_none());
+        if !revoke {
+            assert_eq!(p.captured_selection(), Some(current));
+            assert!(p.ready_selection().is_none());
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires dedicated attested PostgreSQL manifest; controller runs centrally"]
 async fn progress_postgres_weapon_rechecks_locked_profession() {
     let f = Fixture::new().await;
+    verify_sealed_read_after_sql_wait(&f).await;
     let p = f.player(42, f.shared()).await;
     assert_eq!(consistent(&p).await.character.current_weapon_id, Some(0));
     let original = p.captured_selection().unwrap();
@@ -437,6 +488,16 @@ async fn progress_postgres_weapon_rechecks_locked_profession() {
         ),
         (412, CommitStatus::Rejected, 0, 0, None)
     );
+    // 客户端丢失写回执时只能重读核对。重复读也不能解封旧装配或泄露其他角色状态。
+    for (id, code) in [
+        (f.character, 412),
+        (f.character + 1, 409),
+        (f.character, 412),
+    ] {
+        let read = dispatch_read(&p, id).await;
+        assert_eq!(read.code, code);
+        assert!(read.snapshot.is_none());
+    }
     assert_eq!(p.captured_selection(), Some(original));
     assert!(p.ready_selection().is_none());
     assert!(

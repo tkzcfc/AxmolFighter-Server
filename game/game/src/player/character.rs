@@ -276,7 +276,12 @@ mod tests {
                 .unwrap()
                 .require_reload(expected.unwrap())
         );
-        assert_eq!(read(11).await.code, 409);
+        // 仅当前角色可得知必须重登。封存期间也不能把其他角色当成当前角色。
+        for (id, code) in [(11, 412), (22, 409), (0, 409)] {
+            let response = read(id).await;
+            assert_eq!(response.code, code);
+            assert!(response.snapshot.is_none());
+        }
         assert_eq!(
             delegate.handle_select_character(request(11)).await.result,
             SelectionResult::ResyncRequired as i32

@@ -378,7 +378,7 @@ async fn assert_stale_request(player: &PlayerSessionDelegate, request: MessageTy
     let read = player
         .handle_read_selected_character(ReadSelectedCharacterReq { character_id })
         .await;
-    assert_eq!(read.code, 409);
+    assert_eq!(read.code, 412);
     assert!(read.snapshot.is_none());
     let select = player
         .handle_select_character(SelectCharacterReq { character_id })
