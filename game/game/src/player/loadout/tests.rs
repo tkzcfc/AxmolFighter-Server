@@ -1,4 +1,5 @@
 use super::*;
+use crate::game_shared::GameShared;
 use crate::tables::CharacterClassId;
 use backend_framework::codec::try_extract_frame;
 use backend_framework::connection_identity::ConnectionIdentity;

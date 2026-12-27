@@ -1,9 +1,9 @@
-use protocol::game::{SelectCharacterReq, SelectCharacterResp};
+use protocol::game::{BattleRejoinInfo, PartyInfo, SelectCharacterReq, SelectCharacterResp};
 use protocol::types::{CharacterSnapshot, SelectionResult};
 use tracing::warn;
 
 use super::{PlayerSessionDelegate, response_fits};
-use crate::account::SelectionRef;
+use crate::account::{SelectedCharacter, SelectionRef};
 use crate::domain::rejoin::{DuelRejoinAttempt, RejoinOutcome, resolve_select_character};
 use crate::game_shared::{GameShared, SnapshotLoad};
 
@@ -21,7 +21,58 @@ fn failed(code: i32, message: &str, resync: bool) -> SelectCharacterResp {
     }
 }
 
+fn selection_response(
+    snapshot: CharacterSnapshot,
+    party: Option<PartyInfo>,
+    rejoin: Option<BattleRejoinInfo>,
+) -> SelectCharacterResp {
+    let result = if rejoin.is_some() {
+        SelectionResult::DuelRejoin
+    } else {
+        SelectionResult::Enter
+    };
+    SelectCharacterResp {
+        result: result.into(),
+        snapshot: Some(snapshot),
+        party,
+        rejoin,
+        ..Default::default()
+    }
+}
+
 impl PlayerSessionDelegate {
+    /// 按本次写入后的职业和现有队籍预演普通选角。真正重登时仍会重新核对队伍和包长。
+    pub(in crate::player) fn validate_selection_after_write(
+        &self,
+        expected: SelectionRef,
+        selected: &SelectedCharacter,
+        apply: impl FnOnce(&mut SelectedCharacter),
+    ) -> Result<(), (i32, &'static str)> {
+        let mut next = selected.clone();
+        apply(&mut next);
+        let current = self
+            .shared
+            .domain
+            .party
+            .party_for_player(expected.player_id);
+        let party = GameShared::prepare_selection_party(
+            &current,
+            expected.player_id,
+            expected.character_id,
+            next.character.profession_id,
+        )
+        .map_err(|_| (409, "party changed during character update"))?;
+        let snapshot = CharacterSnapshot {
+            player_id: expected.player_id,
+            character: Some(next.character),
+            inventory: Some(next.inventory),
+        };
+        if !response_fits(&selection_response(snapshot, party, None)) {
+            return Err((413, "character snapshot exceeds frame size"));
+        }
+        Ok(())
+    }
+
     pub(crate) async fn handle_select_character(
         &self,
         req: SelectCharacterReq,
@@ -146,12 +197,7 @@ impl PlayerSessionDelegate {
             {
                 return failed(409, "duel conflicts with party membership", true);
             }
-            let preview = SelectCharacterResp {
-                result: SelectionResult::DuelRejoin as i32,
-                rejoin: Some(active.rejoin_info()),
-                snapshot: Some(snapshot),
-                ..Default::default()
-            };
+            let preview = selection_response(snapshot, None, Some(active.rejoin_info()));
             if !response_fits(&preview) {
                 return failed(-1, "character snapshot exceeds frame size", false);
             }
@@ -242,18 +288,11 @@ impl PlayerSessionDelegate {
         else {
             return failed(409, "party changed during selection", external);
         };
-        let result = if external {
-            SelectionResult::DuelRejoin
-        } else {
-            SelectionResult::Enter
-        };
-        let response = SelectCharacterResp {
-            result: result as i32,
-            rejoin: restored.as_ref().map(|grant| grant.active.rejoin_info()),
+        let response = selection_response(
+            snapshot.clone(),
             party,
-            snapshot: Some(snapshot.clone()),
-            ..Default::default()
-        };
+            restored.as_ref().map(|grant| grant.active.rejoin_info()),
+        );
         if !response_fits(&response) {
             return failed(-1, "character snapshot exceeds frame size", external);
         }

@@ -149,12 +149,16 @@ async fn transition_rejects_temporarily_and_retry_rechecks_battle_membership() {
 async fn wardrobe_confirmation_requires_a_readable_snapshot_and_explicit_empty_collection() {
     let p = delegate().await;
     let (key, selected) = p.ready_selection().unwrap();
-    let response = prepare_confirmation(key, &selected, vec![]).unwrap();
+    let response = p
+        .prepare_wardrobe_confirmation(key, &selected, vec![])
+        .unwrap();
     assert_eq!(response.commit_status(), CommitStatus::Confirmed);
     assert_eq!(response.wardrobe, Some(Wardrobe::default()));
     let mut huge = (*selected).clone();
     huge.character.story_seen = vec![i64::MAX; 120_000];
-    let failure = prepare_confirmation(key, &huge, vec![]).unwrap_err();
+    let failure = p
+        .prepare_wardrobe_confirmation(key, &huge, vec![])
+        .unwrap_err();
     assert_eq!(
         (failure.code, failure.commit_status()),
         (413, CommitStatus::Rejected)
@@ -168,7 +172,9 @@ async fn failed_reconciliation_seals_only_original_selection_and_never_notifies_
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     p.shared.session.set_gateway_tx(tx);
     p.shared.domain.town.bind_town_session(42, 7);
-    let response = prepare_confirmation(key, &selected, vec![item(1, 11, 2, true)]).unwrap();
+    let response = p
+        .prepare_wardrobe_confirmation(key, &selected, vec![item(1, 11, 2, true)])
+        .unwrap();
     let unknown = p
         .finish_fashion_wear(
             key,

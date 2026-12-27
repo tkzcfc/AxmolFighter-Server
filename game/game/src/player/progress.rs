@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
-use protocol::game::SelectCharacterResp;
-use protocol::types::{CharacterSnapshot, CommitStatus, SelectionResult};
+use protocol::types::CommitStatus;
 use sqlx::{Postgres, Transaction};
 use tracing::warn;
 
@@ -44,23 +43,10 @@ impl From<sqlx::Error> for WriteFailure {
     }
 }
 
-/// 选角比只读多一个结果字段。提交前确保新进度仍能通过完整选角和重读返回。
-pub(super) fn snapshot_fits(
-    expected: SelectionRef,
-    selected: &SelectedCharacter,
-    apply: impl FnOnce(&mut SelectedCharacter),
-) -> bool {
-    let mut next = selected.clone();
-    apply(&mut next);
-    response_fits(&SelectCharacterResp {
-        snapshot: Some(CharacterSnapshot {
-            player_id: expected.player_id,
-            character: Some(next.character),
-            inventory: Some(next.inventory),
-        }),
-        result: SelectionResult::Enter.into(),
-        ..Default::default()
-    })
+impl From<(i32, &'static str)> for WriteFailure {
+    fn from((code, message): (i32, &'static str)) -> Self {
+        Self::reject(code, message)
+    }
 }
 
 impl PlayerSessionDelegate {
@@ -394,10 +380,14 @@ pub(super) mod tests {
     async fn progress_checks_snapshot_size_and_blocks_failed_reconciliation_until_reselection() {
         let p = delegate().await;
         let (key, selected) = p.ready_selection().unwrap();
-        assert!(snapshot_fits(key, &selected, |_| {}));
-        assert!(!snapshot_fits(key, &selected, |next| {
-            next.character.story_seen = vec![i64::MAX; 120_000];
-        }));
+        p.validate_selection_after_write(key, &selected, |_| {})
+            .unwrap();
+        let error = p
+            .validate_selection_after_write(key, &selected, |next| {
+                next.character.story_seen = vec![i64::MAX; 120_000];
+            })
+            .unwrap_err();
+        assert_eq!(error.0, 413);
         let failure = p
             .finish_progress_write(
                 key,

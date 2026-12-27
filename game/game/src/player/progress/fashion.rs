@@ -1,10 +1,8 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use protocol::game::{FashionWearReq, FashionWearResp, SelectCharacterResp};
-use protocol::types::{
-    CharacterSnapshot, CommitStatus, FashionInfo, FashionOutfit, SelectionResult, Wardrobe,
-};
+use protocol::game::{FashionWearReq, FashionWearResp};
+use protocol::types::{CommitStatus, FashionInfo, FashionOutfit, Wardrobe};
 use sqlx::{Postgres, Transaction};
 use tracing::warn;
 
@@ -111,36 +109,29 @@ fn storage_error(error: sqlx::Error) -> FashionWearResp {
     rejected(-1, "internal server error")
 }
 
-/// 完整选角响应比只读快照还多一个选择结果，换装后仍须能重读和正常选角。
-fn prepare_confirmation(
-    expected: SelectionRef,
-    selected: &SelectedCharacter,
-    fashions: Vec<FashionInfo>,
-) -> Result<FashionWearResp, FashionWearResp> {
-    let mut inventory = selected.inventory.clone();
-    inventory.fashions.clone_from(&fashions);
-    let select = SelectCharacterResp {
-        snapshot: Some(CharacterSnapshot {
-            player_id: expected.player_id,
-            character: Some(selected.character.clone()),
-            inventory: Some(inventory),
-        }),
-        result: SelectionResult::Enter.into(),
-        ..Default::default()
-    };
-    let response = FashionWearResp {
-        character_id: expected.character_id,
-        wardrobe: Some(Wardrobe { fashions }),
-        commit_status: CommitStatus::Confirmed.into(),
-        ..Default::default()
-    };
-    if !response_fits(&response) || !response_fits(&select) {
-        return Err(rejected(413, "wardrobe exceeds the packet size limit"));
-    }
-    Ok(response)
-}
-
 impl PlayerSessionDelegate {
+    fn prepare_wardrobe_confirmation(
+        &self,
+        expected: SelectionRef,
+        selected: &SelectedCharacter,
+        fashions: Vec<FashionInfo>,
+    ) -> Result<FashionWearResp, FashionWearResp> {
+        self.validate_selection_after_write(expected, selected, |next| {
+            next.inventory.fashions.clone_from(&fashions);
+        })
+        .map_err(|(code, message)| rejected(code, message))?;
+        let response = FashionWearResp {
+            character_id: expected.character_id,
+            wardrobe: Some(Wardrobe { fashions }),
+            commit_status: CommitStatus::Confirmed.into(),
+            ..Default::default()
+        };
+        if !response_fits(&response) {
+            return Err(rejected(413, "wardrobe exceeds the packet size limit"));
+        }
+        Ok(response)
+    }
+
     pub(crate) async fn handle_fashion_wear(&self, req: FashionWearReq) -> FashionWearResp {
         let Some(player_id) = self
             .account_id()
@@ -220,7 +211,7 @@ impl PlayerSessionDelegate {
             .await
             .map_err(storage_error)?;
         validate_wardrobe(tables, class, &confirmed).map_err(storage_error)?;
-        prepare_confirmation(expected, selected, confirmed)
+        self.prepare_wardrobe_confirmation(expected, selected, confirmed)
     }
 
     /// 账号许可持续到此处结束，失去提交应答或缓存版本失配时只核对，不重发写入。

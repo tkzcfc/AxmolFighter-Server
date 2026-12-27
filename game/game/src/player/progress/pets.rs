@@ -1,7 +1,7 @@
 use protocol::game::{PetSyncReq, PetSyncResp};
 use protocol::types::{CommitStatus, PetInfo};
 
-use super::{PlayerSessionDelegate, WriteFailure, response_fits, snapshot_fits};
+use super::{PlayerSessionDelegate, WriteFailure, response_fits};
 use crate::repository::pets;
 use crate::tables::GameTables;
 
@@ -110,9 +110,7 @@ impl PlayerSessionDelegate {
     }
 
     async fn update_pets(&self, req: &mut PetSyncReq) -> Result<PetSyncResp, WriteFailure> {
-        let (expected, selected) = self
-            .write_selection(req.character_id)
-            .map_err(|(code, message)| WriteFailure::reject(code, message))?;
+        let (expected, selected) = self.write_selection(req.character_id)?;
         let tables = &self.shared.tables;
         validate_request(tables, req)?;
         // 开局只冻结跟随 ID；独立的等级和星级变更不占用场景切换许可。
@@ -150,12 +148,11 @@ impl PlayerSessionDelegate {
             commit_status: CommitStatus::Confirmed.into(),
             ..Default::default()
         };
-        if !response_fits(&response)
-            || !snapshot_fits(expected, &selected, |next| {
-                next.character.pets.clone_from(&all);
-                next.character.active_pet_id = Some(active);
-            })
-        {
+        self.validate_selection_after_write(expected, &selected, |next| {
+            next.character.pets.clone_from(&all);
+            next.character.active_pet_id = Some(active);
+        })?;
+        if !response_fits(&response) {
             return Err(WriteFailure::reject(
                 413,
                 "pet progress exceeds the packet size limit",

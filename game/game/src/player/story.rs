@@ -2,7 +2,7 @@ use protocol::game::{StoryCompleteReq, StoryCompleteResp};
 use protocol::types::CommitStatus;
 
 use super::PlayerSessionDelegate;
-use super::progress::{WriteFailure, snapshot_fits};
+use super::progress::WriteFailure;
 use crate::repository::story;
 
 impl PlayerSessionDelegate {
@@ -25,23 +25,16 @@ impl PlayerSessionDelegate {
     }
 
     async fn complete_story(&self, req: &StoryCompleteReq) -> Result<(), WriteFailure> {
-        let (expected, selected) = self
-            .write_selection(req.character_id)
-            .map_err(|(code, message)| WriteFailure::reject(code, message))?;
+        let (expected, selected) = self.write_selection(req.character_id)?;
         if !self.shared.tables.known_story(req.story_id) {
             return Err(WriteFailure::reject(3, "invalid story id"));
         }
         // 剧情不改变开局资料，完成记录与场景切换互不占用。
         let mut tx = self.begin_progress_write(expected).await?;
         let seen = story::complete(&mut tx, expected.character_id, req.story_id).await?;
-        if !snapshot_fits(expected, &selected, |next| {
-            next.character.story_seen.clone_from(&seen)
-        }) {
-            return Err(WriteFailure::reject(
-                413,
-                "story progress exceeds the packet size limit",
-            ));
-        }
+        self.validate_selection_after_write(expected, &selected, |next| {
+            next.character.story_seen.clone_from(&seen);
+        })?;
         self.finish_progress_write(expected, &selected, tx.commit().await, |next| {
             next.character.story_seen = seen;
         })

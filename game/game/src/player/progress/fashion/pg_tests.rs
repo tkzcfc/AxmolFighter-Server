@@ -297,5 +297,93 @@ async fn wardrobe_postgres_rollback_and_post_commit_reconciliation() {
             .inventory,
         restored.inventory
     );
+    check_grouped_progress_rollback(&f).await;
     f.clean().await;
+}
+
+async fn check_grouped_progress_rollback(f: &Fixture) {
+    use crate::domain::party::{PartyMember, PartyPresence};
+    use crate::player::character::tests::full_party_snapshot;
+    use protocol::game::{PetSyncReq, SelectCharacterReq, StoryCompleteReq};
+    use protocol::types::PetTarget;
+
+    sqlx::query(
+        "INSERT INTO character_pets (character_id,config_id,level,star) VALUES ($1,10,1,0)",
+    )
+    .bind(f.character)
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    let p = f.player(44, f.shared()).await;
+    let original = p.selected_character().unwrap();
+    let c = &original.character;
+    p.shared.domain.town.bind_town_session(44, 7);
+    p.shared
+        .create_party(
+            "Party".into(),
+            PartyMember {
+                player_id: f.account,
+                character_id: f.character,
+                name: c.name.clone(),
+                class_id: c.class_id,
+                profession_id: c.profession_id,
+                level: c.level,
+                online: true,
+            },
+            &PartyPresence {
+                participants: vec![(f.account, 44)],
+                town_instance_id: 7,
+            },
+        )
+        .unwrap();
+    let response = p
+        .handle_select_character(SelectCharacterReq {
+            character_id: f.character,
+        })
+        .await;
+    let snapshot = full_party_snapshot(response);
+    let (key, _) = p.ready_selection().unwrap();
+    let full = p.finish_select_character(f.account, f.character, Some(key), snapshot, None);
+    assert_eq!(full.code, 0);
+    let (key, selected) = p.ready_selection().unwrap();
+    let party = p.shared.domain.party.party_for_player(f.account);
+    let before = revisions(f).await;
+    let (tx, mut town) = tokio::sync::mpsc::unbounded_channel();
+    p.shared.session.set_gateway_tx(tx);
+
+    // 衣橱和剧情已执行 INSERT，宠物在 UPDATE 前校验。三者都不能留下确认或通知。
+    let outfit = dispatch(&p, request(f.character, vec![config(4, 13)])).await;
+    let story = p
+        .handle_story_complete(StoryCompleteReq {
+            character_id: f.character,
+            story_id: 10_001_010_101,
+        })
+        .await;
+    let pet = p
+        .handle_pet_sync(PetSyncReq {
+            character_id: f.character,
+            targets: vec![PetTarget {
+                config_id: 10,
+                level: None,
+                star: Some(1),
+            }],
+            target_active_pet_id: None,
+        })
+        .await;
+    for rejection in [
+        (outfit.code, outfit.commit_status(), outfit.character_id),
+        (story.code, story.commit_status(), story.character_id),
+        (pet.code, pet.commit_status(), pet.character_id),
+    ] {
+        assert_eq!(rejection, (413, CommitStatus::Rejected, 0));
+    }
+    assert!(outfit.wardrobe.is_none() && pet.pets.is_empty());
+    assert!(town.try_recv().is_err());
+    assert_eq!(p.shared.domain.party.party_for_player(f.account), party);
+    let (current, confirmed) = p.ready_selection().unwrap();
+    assert_eq!(current, key);
+    assert!(Arc::ptr_eq(&selected, &confirmed));
+    assert_eq!(revisions(f).await, before);
+    let fresh = f.player(45, f.shared()).await;
+    assert_eq!(fresh.selected_character().unwrap(), original);
 }

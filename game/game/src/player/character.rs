@@ -12,7 +12,7 @@ pub(crate) fn response_fits(message: &impl Message) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::sync::Arc;
 
     use backend_framework::codec::{BackendFrame, encode_frame, try_extract_frame};
@@ -317,6 +317,56 @@ mod tests {
         assert!(resp.snapshot.is_none() && resp.party.is_none());
         assert!(delegate.selected_character().is_none());
         assert_eq!(delegate.shared.domain.party.party_for_player(100), offline);
+    }
+
+    /// 仅在测试快照内用名字填充编码长度，免去在事务夹具中写入十万条背包行。
+    pub(in crate::player) fn full_party_snapshot(
+        mut response: SelectCharacterResp,
+    ) -> CharacterSnapshot {
+        assert_eq!(response.code, 0);
+        assert!(response.party.is_some());
+        let limit = MAX_PACKET_SIZE as usize - BACKEND_HEADER_SIZE;
+        let set_name = |response: &mut SelectCharacterResp, length| {
+            let snapshot = response.snapshot.as_mut().unwrap();
+            snapshot.character.as_mut().unwrap().name = "x".repeat(length);
+        };
+        set_name(&mut response, limit);
+        let overhead = response.encoded_len() - limit;
+        set_name(&mut response, limit - overhead);
+        assert_eq!(response.encoded_len(), limit);
+        response.snapshot.unwrap()
+    }
+
+    #[tokio::test]
+    async fn write_preview_includes_retained_party_and_accepts_exact_frame_limit() {
+        let p = retained_captain().await;
+        let full = full_party_snapshot(commit(&p, 11));
+        let (key, selected) = p.ready_selection().unwrap();
+        let party = p.shared.domain.party.party_for_player(100);
+        let name = full.character.unwrap().name;
+        p.validate_selection_after_write(key, &selected, |next| {
+            next.character.name.clone_from(&name);
+        })
+        .unwrap();
+        let overflow = p
+            .validate_selection_after_write(key, &selected, |next| {
+                next.character.name = name;
+                next.character.name.push('x');
+            })
+            .unwrap_err();
+        assert_eq!(overflow.0, 413);
+        let mut other = key;
+        other.character_id = 22;
+        assert_eq!(
+            p.validate_selection_after_write(other, &selected, |_| {})
+                .unwrap_err()
+                .0,
+            409
+        );
+        let (current, confirmed) = p.ready_selection().unwrap();
+        assert_eq!(current, key);
+        assert!(Arc::ptr_eq(&confirmed, &selected));
+        assert_eq!(p.shared.domain.party.party_for_player(100), party);
     }
 
     #[test]

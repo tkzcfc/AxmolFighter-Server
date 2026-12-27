@@ -1,15 +1,12 @@
 use std::sync::Arc;
 
-use protocol::game::{SelectCharacterResp, SkillSlotsSyncReq, SkillSlotsSyncResp};
-use protocol::types::{
-    CharacterInfo, CharacterSnapshot, CommitStatus, SelectionResult, SkillSlotInfo,
-};
+use protocol::game::{SkillSlotsSyncReq, SkillSlotsSyncResp};
+use protocol::types::{CharacterInfo, CommitStatus, SkillSlotInfo};
 use sqlx::{Postgres, Transaction};
 use tracing::warn;
 
-use super::{PlayerSessionDelegate, character::response_fits, failed_commit_status};
+use super::{PlayerSessionDelegate, failed_commit_status};
 use crate::account::{SelectedCharacter, SelectionRef};
-use crate::game_shared::GameShared;
 use crate::repository::skills::{self, Loadout, WeaponId};
 use crate::tables::{GameTables, ProfessionChange, ProfessionId};
 
@@ -209,29 +206,9 @@ impl PlayerSessionDelegate {
                 }
             }
         }
-        // 业务回执只有固定上限的槽位和标量，重新选角还需装入背包和队伍。
-        let mut character = original.clone();
-        apply_loadout(&mut character, &target);
-        let party = GameShared::prepare_selection_party(
-            &self.shared.domain.party.party_for_player(owner.player_id),
-            owner.player_id,
-            owner.character_id,
-            character.profession_id,
-        )
-        .map_err(|_| (409, "party changed during loadout update"))?;
-        let preview = SelectCharacterResp {
-            result: SelectionResult::Enter.into(),
-            snapshot: Some(CharacterSnapshot {
-                player_id: owner.player_id,
-                character: Some(character),
-                inventory: Some(selected.inventory.clone()),
-            }),
-            party,
-            ..Default::default()
-        };
-        if !response_fits(&preview) {
-            return Err((413, "character snapshot exceeds frame size").into());
-        }
+        self.validate_selection_after_write(owner, selected, |next| {
+            apply_loadout(&mut next.character, &target);
+        })?;
         Ok(skills::store_loadout(tx, owner, current, target).await?)
     }
 
