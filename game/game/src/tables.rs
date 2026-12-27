@@ -3,6 +3,7 @@
 //! 加载职业、武器及普通装配规则，启动时一次性校验技能叶子引用。
 //! battle 服独立复核装配并负责施放；这里不读取技能伤害或消耗公式。
 
+mod creation;
 mod selection;
 use selection::SelectionRules;
 #[cfg(test)]
@@ -71,6 +72,7 @@ pub struct DefaultLoadoutRow {
 #[derive(Debug)]
 pub struct GameTables {
     selection: SelectionRules,
+    fashion_positions: HashMap<(creation::FashionId, CharacterClassId), i32>,
     hotbar_slots: Vec<HotbarSlotId>,
     professions: HashMap<ProfessionId, ProfessionRow>,
     base_professions: HashMap<CharacterClassId, ProfessionId>,
@@ -103,11 +105,13 @@ impl GameTables {
             loadouts,
         )
         .with_context(|| format!("invalid config tables in {}", dir.display()))?;
-        tables.validate_appearance_resources(&load_appearance_resources(&lua, dir)?)?;
+        let resources = tables.validate_appearance_resources(&load_appearance_resources(&lua, dir)?)?;
+        tables.index_fashions(&eval_rows(&lua, dir, "fashion")?)?;
         tables.selection = SelectionRules::load(
             &lua,
             dir,
             &eval_rows(&lua, dir, "skill_leaf")?,
+            &resources,
             &tables,
         )
             .with_context(|| format!("invalid selection tables in {}", dir.display()))?;
@@ -236,6 +240,7 @@ impl GameTables {
 
         Ok(Self {
             selection: SelectionRules::default(),
+            fashion_positions: HashMap::new(),
             hotbar_slots,
             professions: by_id,
             base_professions,
@@ -247,7 +252,7 @@ impl GameTables {
         &self.hotbar_slots
     }
 
-    fn validate_appearance_resources(&self, resources: &[ResFashionId]) -> anyhow::Result<()> {
+    fn validate_appearance_resources(&self, resources: &[ResFashionId]) -> anyhow::Result<HashSet<ResFashionId>> {
         let known: HashSet<_> = resources.iter().copied().collect();
         ensure!(known.len() == resources.len(), "duplicate res_fashion id");
         ensure!(
@@ -264,7 +269,7 @@ impl GameTables {
                 );
             }
         }
-        Ok(())
+        Ok(known)
     }
 
     /// 创角职业对应的基础职业（parentProfessionId 为 0 的那一行）。
@@ -674,6 +679,9 @@ pub(crate) mod tests {
         )
         .unwrap();
         tables.selection = SelectionRules::sample();
+        let lua = Lua::new();
+        let rows = lua.load("{{id=11,occupation=1,position=2},{id=12,occupation=1,position=2},{id=13,occupation=0,position=4}}").eval().unwrap();
+        tables.index_fashions(&read_rows(&rows).unwrap()).unwrap();
         tables
     }
 

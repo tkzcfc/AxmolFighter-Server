@@ -2288,7 +2288,7 @@ async fn replacement_login_during_pending_party_removal_keeps_the_new_session_an
                 VerifiedLogin {
                     player_id: 100,
                     nickname: character.name.clone(),
-                    account: "captain".into(),
+                    attempt: replacement.shared.account.login_orders.begin("captain"),
                 },
                 4,
             )

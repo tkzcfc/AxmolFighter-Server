@@ -5,7 +5,7 @@ use backend_framework::service_id::SERVICE_ID_GAME;
 use backend_framework::session::BackendSession;
 use bytes::Bytes;
 use protocol::game::LoginReq;
-use protocol::types::CharacterInfo;
+use protocol::types::{CharacterInfo, CommitStatus, LoginResult};
 use sqlx::postgres::PgPoolOptions;
 use tokio::sync::mpsc::{UnboundedReceiver, error::TryRecvError};
 
@@ -73,11 +73,16 @@ fn player_battle(battle_id: u32, character_id: i64) -> ActivePlayerBattle {
     }
 }
 
-fn verified(player_id: i64, account: &str, nickname: &str) -> VerifiedLogin {
+fn verified<'a>(
+    delegate: &'a PlayerSessionDelegate,
+    player_id: i64,
+    account: &'a str,
+    nickname: &str,
+) -> VerifiedLogin<'a> {
     VerifiedLogin {
         player_id,
         nickname: nickname.to_string(),
-        account: account.to_string(),
+        attempt: delegate.shared.account.login_orders.begin(account),
     }
 }
 
@@ -214,11 +219,15 @@ async fn verified_same_account_login_keeps_selected_town_party_and_battle_withou
     let mut occupied = occupied_session().await;
     let resp = occupied
         .delegate
-        .complete_authenticated_login(verified(ACCOUNT, "alice", "Alice"), MAX_CHARACTERS)
+        .complete_authenticated_login(
+            verified(&occupied.delegate, ACCOUNT, "alice", "Alice"),
+            MAX_CHARACTERS,
+        )
         .await;
     assert_eq!(resp.code, 0);
-    assert_eq!(resp.player_id, ACCOUNT);
-    assert_eq!(resp.nickname, "Alice");
+    assert_eq!(resp.result, LoginResult::Authenticated as i32);
+    assert_eq!(resp.account_info.as_ref().unwrap().player_id, ACCOUNT);
+    assert_eq!(resp.account_info.as_ref().unwrap().nickname, "Alice");
     assert_eq!(
         resp.server_config.as_ref().map(|c| c.max_character_count),
         Some(MAX_CHARACTERS)
@@ -232,11 +241,18 @@ async fn verified_different_account_login_is_rejected_and_preserves_identity() {
     let mut occupied = occupied_session().await;
     let resp = occupied
         .delegate
-        .complete_authenticated_login(verified(OTHER_ACCOUNT, "bob", "Bob"), MAX_CHARACTERS)
+        .complete_authenticated_login(
+            verified(&occupied.delegate, OTHER_ACCOUNT, "bob", "Bob"),
+            MAX_CHARACTERS,
+        )
         .await;
     assert_eq!(
         resp,
-        login_error(401, "account switch requires a new connection")
+        login_error(
+            LoginResult::AlreadyBound,
+            401,
+            "account switch requires a new connection"
+        )
     );
     assert_occupied(&occupied);
     assert_no_gateway(&mut occupied.gateway_rx);
@@ -274,11 +290,18 @@ async fn verified_stale_session_cannot_reacquire_account_or_kick_new_owner() {
 
     let resp = occupied
         .delegate
-        .complete_authenticated_login(verified(ACCOUNT, "alice", "Alice"), MAX_CHARACTERS)
+        .complete_authenticated_login(
+            verified(&occupied.delegate, ACCOUNT, "alice", "Alice"),
+            MAX_CHARACTERS,
+        )
         .await;
     assert_eq!(
         resp,
-        login_error(401, "session is no longer the live account session")
+        login_error(
+            LoginResult::SessionInvalid,
+            401,
+            "session is no longer the live account session"
+        )
     );
 
     assert_eq!(occupied.delegate.account_id(), Some(ACCOUNT));
@@ -374,10 +397,14 @@ async fn verified_first_login_binds_account_without_gateway_commands() {
     let mut gateway_rx = attach_gateway(&delegate);
 
     let resp = delegate
-        .complete_authenticated_login(verified(ACCOUNT, "alice", "Alice"), MAX_CHARACTERS)
+        .complete_authenticated_login(
+            verified(&delegate, ACCOUNT, "alice", "Alice"),
+            MAX_CHARACTERS,
+        )
         .await;
     assert_eq!(resp.code, 0);
-    assert_eq!(resp.player_id, ACCOUNT);
+    assert_eq!(resp.result, LoginResult::Authenticated as i32);
+    assert_eq!(resp.account_info.as_ref().unwrap().player_id, ACCOUNT);
     assert_eq!(delegate.account_id(), Some(ACCOUNT));
     assert!(delegate.selected_character().is_none());
     assert_eq!(
@@ -437,7 +464,10 @@ async fn verified_first_login_of_elsewhere_bound_account_uses_bind_account() {
     let mut gateway_rx = attach_gateway(&delegate);
 
     let resp = delegate
-        .complete_authenticated_login(verified(ACCOUNT, "alice", "Alice"), MAX_CHARACTERS)
+        .complete_authenticated_login(
+            verified(&delegate, ACCOUNT, "alice", "Alice"),
+            MAX_CHARACTERS,
+        )
         .await;
     assert_eq!(resp.code, 0);
     assert_eq!(delegate.account_id(), Some(ACCOUNT));
@@ -461,7 +491,10 @@ async fn login_database_error_preserves_prior_identity() {
             password: "secret".to_string(),
         })
         .await;
-    assert_eq!(resp, login_error(-1, "internal server error"));
+    assert_eq!(
+        resp,
+        login_error(LoginResult::Unavailable, -1, "internal server error")
+    );
     assert_occupied(&occupied);
     assert_no_gateway(&mut occupied.gateway_rx);
 }
@@ -477,6 +510,7 @@ async fn login_invalid_credentials_length_preserves_prior_identity() {
         })
         .await;
     assert_eq!(resp.code, 3);
+    assert_eq!(resp.result, LoginResult::CredentialsRejected as i32);
     assert_eq!(resp.message, "account length is invalid");
     assert_occupied(&occupied);
     assert_no_gateway(&mut occupied.gateway_rx);
@@ -488,11 +522,18 @@ async fn verified_revoked_unbound_login_is_rejected() {
     delegate.revoke_identity();
     let mut gateway_rx = attach_gateway(&delegate);
     let resp = delegate
-        .complete_authenticated_login(verified(ACCOUNT, "alice", "Alice"), MAX_CHARACTERS)
+        .complete_authenticated_login(
+            verified(&delegate, ACCOUNT, "alice", "Alice"),
+            MAX_CHARACTERS,
+        )
         .await;
     assert_eq!(
         resp,
-        login_error(401, "session is no longer the live account session")
+        login_error(
+            LoginResult::SessionInvalid,
+            401,
+            "session is no longer the live account session"
+        )
     );
     assert!(delegate.account_id().is_none());
     assert!(
@@ -503,4 +544,80 @@ async fn verified_revoked_unbound_login_is_rejected() {
             .is_none()
     );
     assert_no_gateway(&mut gateway_rx);
+}
+
+#[tokio::test]
+async fn delayed_verified_login_cannot_replace_a_newer_success_or_kick_the_owner() {
+    let old = new_delegate(SESSION).await;
+    let (identity, owner) = ConnectionIdentity::issue_owned(OTHER_SESSION);
+    let fresh = PlayerSessionDelegate::new(OTHER_SESSION, old.shared.clone(), identity);
+    fresh.bind_fixture_identity(owner);
+    let mut gateway_rx = attach_gateway(&old);
+    let delayed = verified(&old, ACCOUNT, "alice", "Alice");
+    let newer = verified(&fresh, ACCOUNT, "alice", "Alice");
+    let accepted = fresh
+        .complete_authenticated_login(newer, MAX_CHARACTERS)
+        .await;
+    assert_eq!(accepted.result, LoginResult::Authenticated as i32);
+    let stale = old
+        .complete_authenticated_login(delayed, MAX_CHARACTERS)
+        .await;
+    assert_eq!(stale, super::invalid_session());
+    assert_eq!(old.account_id(), None);
+    assert_eq!(fresh.account_id(), Some(ACCOUNT));
+    assert_eq!(
+        fresh.shared.account.session_for_player(ACCOUNT),
+        Some(OTHER_SESSION)
+    );
+    assert_no_gateway(&mut gateway_rx);
+}
+
+#[tokio::test]
+async fn login_rejects_invalid_server_config_and_id_without_binding() {
+    let delegate = new_delegate(SESSION).await;
+    for (id, limit) in [(0, 4), (-1, 4), (ACCOUNT, 0), (ACCOUNT, -1)] {
+        let reply = delegate
+            .complete_authenticated_login(verified(&delegate, id, "alice", "Alice"), limit)
+            .await;
+        assert_eq!(reply, super::unavailable());
+        assert_eq!(delegate.account_id(), None);
+        assert_eq!(delegate.shared.account.session_for_player(id), None);
+    }
+}
+
+#[tokio::test]
+async fn revoked_or_replaced_auth_requests_fail_before_password_or_database_work() {
+    let delegate = new_delegate(SESSION).await;
+    for replaced in [true, false] {
+        if replaced {
+            *delegate.account_id.lock().unwrap() = Some(ACCOUNT);
+            delegate
+                .shared
+                .account
+                .account_sessions
+                .lock()
+                .unwrap()
+                .insert(ACCOUNT, OTHER_SESSION);
+        } else {
+            *delegate.account_id.lock().unwrap() = None;
+            delegate.revoke_identity();
+        }
+        assert_eq!(
+            delegate.handle_login(LoginReq::default()).await,
+            super::invalid_session()
+        );
+        let register = delegate
+            .handle_register(protocol::game::RegisterReq::default())
+            .await;
+        assert_eq!(
+            (register.code, register.player_id, register.commit_status),
+            (401, 0, CommitStatus::Rejected as i32)
+        );
+    }
+}
+
+#[test]
+fn lost_commit_reply_is_not_a_rejection() {
+    let lost = sqlx::Error::Io(std::io::ErrorKind::ConnectionReset.into());
+    assert_eq!(super::failed_commit_status(&lost), CommitStatus::Unknown);
 }

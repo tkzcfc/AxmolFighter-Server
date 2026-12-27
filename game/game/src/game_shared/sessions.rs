@@ -139,9 +139,17 @@ impl GameShared {
 
     /// Permit-aware synchronous bind. Map commit and kick enqueue only; never
     /// awaits on_stop or a kick RPC. Callers must already hold the account permit.
-    pub(crate) fn bind_account_commit(&self, session_id: u32, account_id: i64) {
+    pub(crate) fn bind_account_commit(
+        &self,
+        session_id: u32,
+        account_id: i64,
+        claim: impl FnOnce(Option<u32>) -> bool,
+    ) -> bool {
         let old_binding = {
             let mut account_sessions = self.account.account_sessions.lock().unwrap();
+            if !claim(account_sessions.get(&account_id).copied()) {
+                return false;
+            }
             if let Some(old_session) = account_sessions.get(&account_id).copied()
                 && old_session != session_id
             {
@@ -180,6 +188,7 @@ impl GameShared {
                 warn!("failed to kick old session {}: {}", old_session_id, err);
             }
         }
+        true
     }
 
     /// Test-only bind. Acquires the account permit so fixtures cannot bypass
@@ -187,6 +196,6 @@ impl GameShared {
     #[cfg(test)]
     pub async fn bind_account(&self, session_id: u32, account_id: i64) {
         let _permit = self.account.account_gate.acquire(account_id).await;
-        self.bind_account_commit(session_id, account_id);
+        assert!(self.bind_account_commit(session_id, account_id, |_| true));
     }
 }

@@ -61,7 +61,7 @@ fn slots(leaves: [i32; 3]) -> Vec<SkillSlotInfo> {
 async fn seed(pool: PgPool) -> (PlayerSessionDelegate, CharacterInfo) {
     let account_id: i64 = sqlx::query_scalar("INSERT INTO accounts (account, password_hash) VALUES ('profession_test', 'test_hash') RETURNING id")
         .fetch_one(&pool).await.unwrap();
-    let character_id: i64 = sqlx::query_scalar("INSERT INTO characters (player_id, name, class_id, profession_id, level) VALUES ($1, 'profession_test', 1, 1, 100) RETURNING id")
+    let character_id: i64 = sqlx::query_scalar("INSERT INTO characters (player_id, name, class_id, profession_id, level, hair_fashion_id, clothes_fashion_id, skin_fashion_id) VALUES ($1, 'profession_test', 1, 1, 100, 101004, 101002, 101007) RETURNING id")
         .bind(account_id).fetch_one(&pool).await.unwrap();
     sqlx::query("INSERT INTO character_skill_slots (character_id, slot, leaf_id) VALUES ($1, 1, 100), ($1, 2, 0), ($1, 3, 300)")
         .bind(character_id).execute(&pool).await.unwrap();
@@ -136,9 +136,9 @@ async fn weapon_postgres_rejects_invalid_records_and_preserves_manual_slots() {
             assert_eq!(
                 player
                     .shared
-                    .load_characters_for_player(account)
+                    .load_roster(account)
                     .await
-                    .unwrap()[0]
+                    .unwrap().characters[0]
                     .current_weapon_id,
                 Some(weapon)
             );
@@ -153,7 +153,7 @@ async fn weapon_postgres_rejects_invalid_records_and_preserves_manual_slots() {
         assert!(
             player
                 .shared
-                .load_characters_for_player(account)
+                .load_roster(account)
                 .await
                 .is_err()
         );

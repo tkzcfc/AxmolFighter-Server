@@ -1,28 +1,30 @@
-use crate::account::{hash_password, validate_credentials, verify_password};
+use crate::account::{LoginAttempt, hash_password, validate_credentials, verify_password};
+use crate::player::{PlayerSessionDelegate, failed_commit_status};
 use protocol::game::*;
 use protocol::types::*;
 use tracing::{info, warn};
 
-use crate::player::PlayerSessionDelegate;
-
-/// 昵称字节上限，与 accounts.nickname 列宽一致。
 const MAX_NICKNAME_BYTES: usize = 64;
-
 const LOGIN_INVALID_CREDENTIALS: &str = "invalid account or password";
 const INTERNAL_ERROR: &str = "internal server error";
-/// LoginResp.code=401，与其它 game RPC 的 invalid login/session 相同。
 const LOGIN_ACCOUNT_SWITCH: &str = "account switch requires a new connection";
 const LOGIN_STALE_SESSION: &str = "session is no longer the live account session";
 
-fn login_error(code: i32, message: &str) -> LoginResp {
+fn login_error(result: LoginResult, code: i32, message: &str) -> LoginResp {
     LoginResp {
         code,
         message: message.to_string(),
-        player_id: 0,
-        nickname: String::new(),
-        server_config: None,
-        account_info: None,
+        result: result as i32,
+        ..Default::default()
     }
+}
+
+fn invalid_session() -> LoginResp {
+    login_error(LoginResult::SessionInvalid, 401, LOGIN_STALE_SESSION)
+}
+
+fn unavailable() -> LoginResp {
+    login_error(LoginResult::Unavailable, -1, INTERNAL_ERROR)
 }
 
 fn register_error(code: i32, message: &str) -> RegisterResp {
@@ -30,189 +32,163 @@ fn register_error(code: i32, message: &str) -> RegisterResp {
         code,
         message: message.to_string(),
         player_id: 0,
+        commit_status: CommitStatus::Rejected as i32,
     }
 }
 
-/// 账号行与密码均已确认后的身份；角色上限由调用方在查询后传入。
-pub(crate) struct VerifiedLogin {
+pub(crate) struct VerifiedLogin<'a> {
     pub(crate) player_id: i64,
     pub(crate) nickname: String,
-    pub(crate) account: String,
-}
-
-fn login_success(verified: &VerifiedLogin, max_character_count: i32) -> LoginResp {
-    LoginResp {
-        code: 0,
-        message: String::new(),
-        player_id: verified.player_id,
-        nickname: verified.nickname.clone(),
-        server_config: Some(ServerConfig {
-            max_character_count,
-        }),
-        account_info: Some(AccountInfo {
-            player_id: verified.player_id,
-            account: verified.account.clone(),
-            nickname: verified.nickname.clone(),
-        }),
-    }
+    pub(crate) attempt: LoginAttempt<'a>,
 }
 
 impl PlayerSessionDelegate {
+    fn auth_session_active(&self) -> bool {
+        self.identity.is_active()
+            && self.account_id().is_none_or(|id| {
+                self.shared.account.session_for_player(id) == Some(self.session_id)
+            })
+    }
+
     pub(crate) async fn handle_login(&self, req: LoginReq) -> LoginResp {
-        info!(
-            "login request from session={}: account={}",
-            self.session_id, req.account
-        );
-
-        if let Err(message) = validate_credentials(&req.account, &req.password) {
-            return login_error(3, message);
+        info!("login request from session={}", self.session_id);
+        if !self.auth_session_active() {
+            return invalid_session();
         }
-
-        let login_result = sqlx::query_as::<_, (i64, String, String)>(
+        if let Err(message) = validate_credentials(&req.account, &req.password) {
+            return login_error(LoginResult::CredentialsRejected, 3, message);
+        }
+        let attempt = self.shared.account.login_orders.begin(&req.account);
+        let row = match sqlx::query_as::<_, (i64, String, String)>(
             "SELECT id, password_hash, nickname FROM accounts WHERE account = $1",
         )
         .bind(&req.account)
         .fetch_optional(&self.shared.pool)
-        .await;
-
-        let (player_id, stored_hash, nickname) = match login_result {
-            Ok(Some(row)) => row,
-            Ok(None) => {
-                let password = req.password.clone();
-                let dummy_hash = self.shared.account.dummy_password_hash.clone();
-                let _ = self
-                    .shared
-                    .account
-                    .run_password_work(move || verify_password(&password, &dummy_hash))
-                    .await;
-                return login_error(1, LOGIN_INVALID_CREDENTIALS);
-            }
+        .await
+        {
+            Ok(row) => row,
             Err(e) => {
                 warn!("database error during login: {}", e);
-                return login_error(-1, INTERNAL_ERROR);
+                return unavailable();
             }
         };
 
-        let password = req.password.clone();
-        let verified = self
+        // 未注册账号也执行一次同成本的口令校验，但占位哈希永远不能签发身份。
+        let hash = row
+            .as_ref()
+            .map_or(&self.shared.account.dummy_password_hash, |(_, hash, _)| {
+                hash
+            })
+            .clone();
+        let password = req.password;
+        let accepted = match self
             .shared
             .account
-            .run_password_work(move || verify_password(&password, &stored_hash))
-            .await;
-        match verified {
-            Ok(Ok(true)) => {}
-            Ok(Ok(false)) => return login_error(1, LOGIN_INVALID_CREDENTIALS),
-            Ok(Err(e)) => {
+            .run_password_work(move || verify_password(&password, &hash))
+            .await
+        {
+            Ok(Ok(result)) => result,
+            Ok(Err(_)) | Err(_) => {
                 warn!(
-                    "stored password hash of account {} is invalid: {}",
-                    player_id, e
+                    "password verification failed for session={}",
+                    self.session_id
                 );
-                return login_error(-1, INTERNAL_ERROR);
+                return unavailable();
             }
-            Err(e) => {
-                warn!("password verification task failed: {}", e);
-                return login_error(-1, INTERNAL_ERROR);
-            }
+        };
+        if !self.auth_session_active() {
+            return invalid_session();
         }
-
+        let Some((player_id, _, nickname)) = row.filter(|_| accepted) else {
+            return login_error(
+                LoginResult::CredentialsRejected,
+                1,
+                LOGIN_INVALID_CREDENTIALS,
+            );
+        };
         let max_character_count = match self.shared.query_max_character_count().await {
             Ok(v) => v,
             Err(e) => {
                 warn!("query max_character_count failed during login: {}", e);
-                return login_error(-1, INTERNAL_ERROR);
+                return unavailable();
             }
         };
-
-        // 查询与 Argon2 都已通过；身份提交不再读库，失败路径也不会走到这里。
         self.complete_authenticated_login(
             VerifiedLogin {
                 player_id,
                 nickname,
-                account: req.account,
+                attempt,
             },
             max_character_count,
         )
         .await
     }
 
-    /// 本连接的 live 身份以 account_sessions 为准，避免仅凭本地残留账号去抢已易主的绑定。
-    /// Credential SQL/Argon2 stays outside the gate; bind and same-account retry serialize here.
+    /// 同一连接只能重试原账号。账号许可排在旧写之后，映射锁内再次检查离线及认证顺序。
     pub(crate) async fn complete_authenticated_login(
         &self,
-        verified: VerifiedLogin,
+        verified: VerifiedLogin<'_>,
         max_character_count: i32,
     ) -> LoginResp {
-        if !self.identity.is_active() {
-            return login_error(401, LOGIN_STALE_SESSION);
+        if verified.player_id <= 0 || max_character_count <= 0 {
+            return unavailable();
         }
-        let local_account_id = self.account_id();
-        let live_account_id = local_account_id
-            .filter(|&id| self.shared.account.session_for_player(id) == Some(self.session_id));
-
-        if let Some(current) = live_account_id {
-            if current != verified.player_id {
-                return login_error(401, LOGIN_ACCOUNT_SWITCH);
-            }
-            let _permit = self
-                .shared
-                .account
-                .account_gate
-                .acquire(verified.player_id)
-                .await;
-            if !self.identity.is_active()
-                || self.shared.account.session_for_player(current) != Some(self.session_id)
-            {
-                return login_error(401, LOGIN_STALE_SESSION);
-            }
-            return login_success(&verified, max_character_count);
+        if !self.auth_session_active() {
+            return invalid_session();
         }
-
-        if local_account_id.is_some() {
-            return login_error(401, LOGIN_STALE_SESSION);
+        if self.account_id().is_some_and(|id| id != verified.player_id) {
+            return login_error(LoginResult::AlreadyBound, 401, LOGIN_ACCOUNT_SWITCH);
         }
-
         let _permit = self
             .shared
             .account
             .account_gate
             .acquire(verified.player_id)
             .await;
-        if !self.identity.is_active() {
-            return login_error(401, LOGIN_STALE_SESSION);
+        let committed =
+            self.shared
+                .bind_account_commit(self.session_id, verified.player_id, |owner| {
+                    let mut local = self.account_id.lock().unwrap();
+                    if local.is_some_and(|id| {
+                        id != verified.player_id || owner != Some(self.session_id)
+                    }) || !self.identity.is_active()
+                        || !verified.attempt.claim()
+                    {
+                        return false;
+                    }
+                    *local = Some(verified.player_id);
+                    true
+                });
+        if !committed {
+            return invalid_session();
         }
-        let local_account_id = self.account_id();
-        let live_account_id = local_account_id
-            .filter(|&id| self.shared.account.session_for_player(id) == Some(self.session_id));
-        if let Some(current) = live_account_id {
-            if current != verified.player_id {
-                return login_error(401, LOGIN_ACCOUNT_SWITCH);
-            }
-            return login_success(&verified, max_character_count);
+        LoginResp {
+            code: 0,
+            message: String::new(),
+            result: LoginResult::Authenticated as i32,
+            server_config: Some(ServerConfig {
+                max_character_count,
+            }),
+            account_info: Some(AccountInfo {
+                player_id: verified.player_id,
+                account: verified.attempt.account.to_owned(),
+                nickname: verified.nickname,
+            }),
         }
-        if local_account_id.is_some() {
-            return login_error(401, LOGIN_STALE_SESSION);
-        }
-
-        *self.account_id.lock().unwrap() = Some(verified.player_id);
-        self.shared
-            .bind_account_commit(self.session_id, verified.player_id);
-        login_success(&verified, max_character_count)
     }
 
     pub(crate) async fn handle_register(&self, req: RegisterReq) -> RegisterResp {
-        info!(
-            "register request from session={}: account={}",
-            self.session_id, req.account
-        );
-
+        info!("register request from session={}", self.session_id);
+        if !self.auth_session_active() {
+            return register_error(401, LOGIN_STALE_SESSION);
+        }
         if let Err(message) = validate_credentials(&req.account, &req.password) {
             return register_error(2, message);
         }
         if req.nickname.len() > MAX_NICKNAME_BYTES {
             return register_error(2, "nickname is too long");
         }
-
-        let password = req.password.clone();
+        let password = req.password;
         let password_hash = match self
             .shared
             .account
@@ -220,39 +196,51 @@ impl PlayerSessionDelegate {
             .await
         {
             Ok(Ok(hash)) => hash,
-            Ok(Err(e)) => {
-                warn!("password hashing failed: {}", e);
-                return register_error(-1, INTERNAL_ERROR);
-            }
-            Err(e) => {
-                warn!("password hashing task failed: {}", e);
+            Ok(Err(_)) | Err(_) => {
+                warn!("password hashing failed for session={}", self.session_id);
                 return register_error(-1, INTERNAL_ERROR);
             }
         };
-
-        match sqlx::query_scalar::<_, i64>(
-            "INSERT INTO accounts (account, password_hash, nickname) VALUES ($1, $2, $3) RETURNING id",
+        let mut tx = match self.shared.pool.begin().await {
+            Ok(tx) => tx,
+            Err(e) => {
+                warn!("registration transaction begin failed: {}", e);
+                return register_error(-1, INTERNAL_ERROR);
+            }
+        };
+        if !self.auth_session_active() {
+            return register_error(401, LOGIN_STALE_SESSION);
+        }
+        let player_id = match sqlx::query_scalar::<_, i64>(
+            "INSERT INTO accounts (account, password_hash, nickname) VALUES ($1, $2, $3) ON CONFLICT (account) DO NOTHING RETURNING id",
         )
         .bind(&req.account)
         .bind(&password_hash)
         .bind(&req.nickname)
-        .fetch_one(&self.shared.pool)
-        .await
-        {
-            Ok(player_id) => RegisterResp {
-                code: 0,
-                message: String::new(),
-                player_id,
-            },
-            Err(e) => {
-                if let Some(db_err) = e.as_database_error()
-                    && db_err.is_unique_violation()
-                {
-                    return register_error(1, "account already exists");
-                }
-                warn!("database error during register: {}", e);
-                register_error(-1, INTERNAL_ERROR)
+        .fetch_optional(&mut *tx)
+        .await {
+            Ok(Some(id)) if id > 0 => id,
+            Ok(None) => return register_error(1, "account already exists"),
+            Ok(Some(_)) | Err(_) => {
+                warn!("account insertion failed for session={}", self.session_id);
+                return register_error(-1, INTERNAL_ERROR);
             }
+        };
+        if !self.auth_session_active() {
+            return register_error(401, LOGIN_STALE_SESSION);
+        }
+        if let Err(e) = tx.commit().await {
+            warn!("registration commit failed for session={}", self.session_id);
+            return RegisterResp {
+                commit_status: failed_commit_status(&e) as i32,
+                ..register_error(-1, INTERNAL_ERROR)
+            };
+        }
+        RegisterResp {
+            code: 0,
+            message: String::new(),
+            player_id,
+            commit_status: CommitStatus::Confirmed as i32,
         }
     }
 }

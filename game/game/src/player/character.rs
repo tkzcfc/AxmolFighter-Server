@@ -3,203 +3,12 @@ use protocol::types::*;
 use tracing::warn;
 
 use super::PlayerSessionDelegate;
-use super::fashion_defaults;
 use crate::domain::rejoin::{resolve_select_character, select_rejoin_payload};
-use crate::tables::{CharacterClassId, ProfessionId};
+
+mod create;
+mod roster;
 
 impl PlayerSessionDelegate {
-    pub(crate) async fn handle_fetch_character_list(
-        &self,
-        _req: FetchCharacterListReq,
-    ) -> FetchCharacterListResp {
-        let Some(account_id) = self
-            .account_id()
-            .filter(|&id| self.shared.account.session_for_player(id) == Some(self.session_id))
-        else {
-            return FetchCharacterListResp {
-                code: 401,
-                message: "please log in first".to_string(),
-                characters: vec![],
-            };
-        };
-
-        match self.shared.load_characters_for_player(account_id).await {
-            Ok(characters) => FetchCharacterListResp {
-                code: 0,
-                message: String::new(),
-                characters,
-            },
-            Err(e) => {
-                warn!("fetch character list failed: {}", e);
-                FetchCharacterListResp {
-                    code: -1,
-                    message: "internal server error".to_string(),
-                    characters: vec![],
-                }
-            }
-        }
-    }
-
-    pub(crate) async fn handle_create_character(
-        &self,
-        req: CreateCharacterReq,
-    ) -> CreateCharacterResp {
-        let Some(account_id) = self
-            .account_id()
-            .filter(|&id| self.shared.account.session_for_player(id) == Some(self.session_id))
-        else {
-            return CreateCharacterResp {
-                code: 401,
-                message: "please log in first".to_string(),
-                character: None,
-            };
-        };
-
-        if !fashion_defaults::is_selectable_class(req.class_id) {
-            return CreateCharacterResp {
-                code: 4,
-                message: "invalid character class".to_string(),
-                character: None,
-            };
-        }
-
-        let Some(profession) = self
-            .shared
-            .tables
-            .base_profession(CharacterClassId(req.class_id))
-        else {
-            return Self::create_character_error(4, "character class has no base profession");
-        };
-
-        let Some(appearance) =
-            fashion_defaults::resolve_create_appearance(req.class_id, req.hair_id, req.clothes_id)
-        else {
-            return CreateCharacterResp {
-                code: 3,
-                message: "invalid hair or clothes look".to_string(),
-                character: None,
-            };
-        };
-
-        let max_count = match self.shared.query_max_character_count().await {
-            Ok(v) => i64::from(v),
-            Err(e) => {
-                warn!("query max_character_count failed: {}", e);
-                return Self::create_character_error(-1, "internal server error");
-            }
-        };
-
-        match self
-            .create_character_tx(account_id, &req, profession, &appearance, max_count)
-            .await
-        {
-            Ok(CreateOutcome::Created(character)) => CreateCharacterResp {
-                code: 0,
-                message: String::new(),
-                character: Some(character),
-            },
-            Ok(CreateOutcome::LimitReached) => {
-                Self::create_character_error(2, "character limit reached")
-            }
-            Err(e) => {
-                if let Some(db_err) = e.as_database_error()
-                    && db_err.is_unique_violation()
-                {
-                    return Self::create_character_error(1, "character name already exists");
-                }
-                warn!("create character failed: {}", e);
-                Self::create_character_error(-1, "internal server error")
-            }
-        }
-    }
-
-    /// 数量检查、角色行与初始装备栏在同一事务内完成：任何一步失败都不留下半成品角色。
-    /// 先锁账号行，使同一账号的并发创角串行化，数量上限不会被并发突破。
-    async fn create_character_tx(
-        &self,
-        account_id: i64,
-        req: &CreateCharacterReq,
-        profession: ProfessionId,
-        appearance: &fashion_defaults::CreateAppearance,
-        max_count: i64,
-    ) -> Result<CreateOutcome, sqlx::Error> {
-        let mut tx = self.shared.pool.begin().await?;
-
-        sqlx::query("SELECT id FROM accounts WHERE id = $1 FOR UPDATE")
-            .bind(account_id)
-            .fetch_one(&mut *tx)
-            .await?;
-
-        let current_count =
-            sqlx::query_scalar::<_, i64>("SELECT COUNT(1) FROM characters WHERE player_id = $1")
-                .bind(account_id)
-                .fetch_one(&mut *tx)
-                .await?;
-        if current_count >= max_count {
-            return Ok(CreateOutcome::LimitReached);
-        }
-
-        let (id, name, class_id, gender, level, exp, gold, hair_id, clothes_id, skin_id, current_weapon_id) =
-            sqlx::query_as::<_, (i64, String, i32, i32, i32, i64, i64, i32, i32, i32, i32)>(
-                "INSERT INTO characters (player_id, name, class_id, gender, hair_fashion_id, clothes_fashion_id, skin_fashion_id, profession_id) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
-                 RETURNING id, name, class_id, gender, level, exp, gold, hair_fashion_id, clothes_fashion_id, skin_fashion_id, current_weapon_id",
-            )
-            .bind(account_id)
-            .bind(&req.name)
-            .bind(req.class_id)
-            .bind(req.gender)
-            .bind(appearance.hair_id)
-            .bind(appearance.clothes_id)
-            .bind(appearance.skin_id)
-            .bind(profession.0)
-            .fetch_one(&mut *tx)
-            .await?;
-        self.shared
-            .tables
-            .validate_weapon_selection(profession.0, current_weapon_id)
-            .map_err(|err| sqlx::Error::Protocol(err.to_string()))?;
-        for slot in 0..6 {
-            sqlx::query(
-                "INSERT INTO equipments (owner_character_id, config_id, enhance_level, refine_level, enchant_props_json, slot, in_bag) VALUES ($1, 0, 0, 0, '[]', $2, false)",
-            )
-            .bind(id)
-            .bind(slot)
-            .execute(&mut *tx)
-            .await?;
-        }
-
-        tx.commit().await?;
-
-        let (fashions, equipments) = self.shared.load_character_lists(id).await?;
-        Ok(CreateOutcome::Created(crate::mapping::character_to_proto(
-            id,
-            name,
-            class_id,
-            profession.0,
-            current_weapon_id,
-            0,
-            gender,
-            level,
-            exp,
-            gold,
-            hair_id,
-            clothes_id,
-            skin_id,
-            fashions,
-            equipments,
-            crate::values::CharacterProgress::default(),
-        )))
-    }
-
-    fn create_character_error(code: i32, message: &str) -> CreateCharacterResp {
-        CreateCharacterResp {
-            code,
-            message: message.to_string(),
-            character: None,
-        }
-    }
-
     pub(crate) async fn handle_select_character(
         &self,
         req: SelectCharacterReq,
@@ -470,11 +279,6 @@ impl PlayerSessionDelegate {
             party: None,
         }
     }
-}
-
-enum CreateOutcome {
-    Created(CharacterInfo),
-    LimitReached,
 }
 
 #[cfg(test)]
@@ -1070,13 +874,15 @@ mod tests {
             .handle_fetch_character_list(FetchCharacterListReq {})
             .await;
         assert_eq!(list.code, 401);
-        assert!(list.characters.is_empty());
+        assert!(list.roster.is_none());
 
         let created = delegate
             .handle_create_character(create_req(1, 101004, 101002))
             .await;
         assert_eq!(created.code, 401);
-        assert!(created.character.is_none());
+        assert!(created.summary.is_none());
+        assert_eq!(created.commit_status, CommitStatus::Rejected as i32);
+        assert_eq!(created.player_id, 0);
         assert_eq!(
             delegate
                 .handle_create_character(create_req(3, 0, 0))

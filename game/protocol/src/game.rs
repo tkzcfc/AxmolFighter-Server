@@ -175,18 +175,15 @@ pub struct LoginResp {
     /// 结果说明。
     #[prost(string, tag = "2")]
     pub message: ::prost::alloc::string::String,
-    /// 玩家 id。
-    #[prost(int64, tag = "3")]
-    pub player_id: i64,
-    /// 玩家昵称。
-    #[prost(string, tag = "4")]
-    pub nickname: ::prost::alloc::string::String,
     /// 登录后下发的服务器配置。
     #[prost(message, optional, tag = "5")]
     pub server_config: ::core::option::Option<super::types::ServerConfig>,
     /// 登录账号信息。
     #[prost(message, optional, tag = "6")]
     pub account_info: ::core::option::Option<super::types::AccountInfo>,
+    /// 仅认证通过且账号和服务器配置均有效时才建立会话。
+    #[prost(enumeration = "super::types::LoginResult", tag = "7")]
+    pub result: i32,
 }
 /// Nested message and enum types in `LoginResp`.
 pub mod login_resp {
@@ -300,9 +297,11 @@ pub struct RegisterResp {
     /// 结果说明。
     #[prost(string, tag = "2")]
     pub message: ::prost::alloc::string::String,
-    /// 新建玩家 id。
+    /// 仅确认创建时返回玩家 id。注册不建立登录会话。
     #[prost(int64, tag = "3")]
     pub player_id: i64,
+    #[prost(enumeration = "super::types::CommitStatus", tag = "4")]
+    pub commit_status: i32,
 }
 /// Nested message and enum types in `RegisterResp`.
 pub mod register_resp {
@@ -483,9 +482,13 @@ pub struct CreateCharacterResp {
     /// 结果说明。
     #[prost(string, tag = "2")]
     pub message: ::prost::alloc::string::String,
-    /// 创建成功后的角色信息。
-    #[prost(message, optional, tag = "3")]
-    pub character: ::core::option::Option<super::types::CharacterInfo>,
+    /// 仅确认创建时返回新角色摘要和所属玩家 id。
+    #[prost(message, optional, tag = "4")]
+    pub summary: ::core::option::Option<super::types::CharacterSummary>,
+    #[prost(int64, tag = "5")]
+    pub player_id: i64,
+    #[prost(enumeration = "super::types::CommitStatus", tag = "6")]
+    pub commit_status: i32,
 }
 /// Nested message and enum types in `CreateCharacterResp`.
 pub mod create_character_resp {
@@ -589,9 +592,9 @@ pub struct FetchCharacterListResp {
     /// 结果说明。
     #[prost(string, tag = "2")]
     pub message: ::prost::alloc::string::String,
-    /// 角色列表。
-    #[prost(message, repeated, tag = "3")]
-    pub characters: ::prost::alloc::vec::Vec<super::types::CharacterInfo>,
+    /// 读取成功时始终返回，空列表也携带玩家归属。
+    #[prost(message, optional, tag = "4")]
+    pub roster: ::core::option::Option<super::types::CharacterRoster>,
 }
 /// Nested message and enum types in `FetchCharacterListResp`.
 pub mod fetch_character_list_resp {

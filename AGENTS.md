@@ -9,7 +9,7 @@ The current topology is exactly **1 gateway + 1 game + 1 town + N battle process
 | Service | Lang | service_id | Notes |
 |---|---|---|---|
 | gateway | Rust | — | Clients on `0.0.0.0:17000`, internal services on `127.0.0.1:17100` by default. Config: `game/gateway/gateway.toml`. Binding to 17100 is not a trust boundary: `ServerRegReq.auth_token` must match `gateway.auth_token` (constant-time compare); mismatch disconnects. Game/town/battle send the same secret from their configs. A listener bind or accept failure is fatal; normal signal shutdown is successful. |
-| game | Rust | 0 | PostgreSQL (`postgres:123456@127.0.0.1:5432/axmol_fighter`, development only). Config: `game/game/game.toml` (`[tables] dir` points at `AxmolFighter-Config/table`; `game/src/tables.rs` loads `hotbar_slot`, `profession`, `default_loadout` and `res_fashion` via mlua and passes `skill_leaf` to `tables/selection.rs`, which also loads `skill` / `weapon` / `create_role` / `avatar_class` / `res_spine`. Game does not load `skill_tree`.) |
+| game | Rust | 0 | PostgreSQL (`postgres:123456@127.0.0.1:5432/axmol_fighter`, development only). Config: `game/game/game.toml` (`[tables] dir` points at `AxmolFighter-Config/table`; `game/src/tables.rs` loads `hotbar_slot`, `profession`, `default_loadout`, `res_fashion` and `fashion` via mlua and passes `skill_leaf` to `tables/selection.rs`, which also loads `skill` / `weapon` / `create_role` / `avatar_class` / `res_spine`. Game does not load `skill_tree`.) |
 | battle | C++20 | 1 | `battle/`. Compiles the client's `AxmolFighter-Client/Source/mugen` (`mugen::sim`) with `RUNTIME_IN_AXMOL=0` |
 | town | Rust | 2 | Config: `game/town/town.toml` (gateway + `[sync]` movement/AOI + required `[tables] dir`). At startup town loads `town.lua` for valid town map ids; relative table paths resolve from the config file's directory |
 
@@ -37,6 +37,10 @@ Migration `game/game/migrations/20261223000022_character_current_weapon.sql` loc
 Accounts store salted Argon2 hashes in `accounts.password_hash VARCHAR(255) NOT NULL`. The initial accounts migration creates `password VARCHAR(128)`; `20261217000009_accounts_password_hash.sql` deletes existing plaintext rows (they cannot be converted) and renames the column. Development databases apply this on the next game-service start; they do not need a manual rebuild.
 
 D08 retired skill-level progression and persistence. Historical migration `20261219000011_character_skill_levels.sql` remains immutable. `20261226000023_drop_character_skill_levels.sql` locks `character_skill_levels` in ACCESS EXCLUSIVE mode, sets `row_security=off` and requires READ COMMITTED. Any row aborts migration pending approved offline handling; only an empty table reaches `DROP TABLE … RESTRICT`. Skill slots remain server-validated and persisted in `character_skill_slots`.
+
+## Login and roster
+
+Game checks login order at account binding. Only a confirmed login binds the account. Registration and character creation report commit status. Roster reads validate ownership and load worn previews in a batch. Validate `hairLooks` and `clothLooks.skinId` against `res_fashion` and check worn items against `fashion.lua` by id, occupation and position. A successful empty roster still carries the owner.
 
 ## Disconnect semantics
 - Game reconnects to its gateway through `backend-framework/src/gateway_client.rs`. A gateway disconnect clears account/session routes, battle/town session indices, pending duels, selected characters and scene transition locks; it preserves run/result ownership for late results and Duel rejoin. PartyDungeon reconnect follows ordinary login/Town flow and never re-enters the current run; abnormal disconnect marks retained party members offline, dissolving the party once all are offline. A game process restart loses those in-progress indices. Accepted results remove the `battle_id` record for deduplication, including when no player session is live.

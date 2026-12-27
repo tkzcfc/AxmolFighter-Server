@@ -119,6 +119,41 @@ pub struct InventoryInfo {
     #[prost(message, repeated, tag = "3")]
     pub fashions: ::prost::alloc::vec::Vec<FashionInfo>,
 }
+/// 大厅预览只需要创角外观和已穿部位，转职覆盖由当前职业决定。
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct CharacterSummary {
+    #[prost(int64, tag = "1")]
+    pub character_id: i64,
+    #[prost(string, tag = "2")]
+    pub name: ::prost::alloc::string::String,
+    #[prost(int32, tag = "3")]
+    pub class_id: i32,
+    #[prost(int32, tag = "4")]
+    pub gender: i32,
+    #[prost(int32, tag = "5")]
+    pub level: i32,
+    #[prost(int32, tag = "6")]
+    pub profession_id: i32,
+    #[prost(message, repeated, tag = "7")]
+    pub default_skins: ::prost::alloc::vec::Vec<DefaultSkin>,
+    #[prost(message, repeated, tag = "8")]
+    pub worn_fashions: ::prost::alloc::vec::Vec<TownFashionItem>,
+    /// 显式 0 表示默认武器，缺失无效。
+    #[prost(int32, optional, tag = "9")]
+    pub current_weapon_id: ::core::option::Option<i32>,
+}
+/// 一次读取的全部角色摘要，共享同一玩家归属。
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct CharacterRoster {
+    #[prost(int64, tag = "1")]
+    pub player_id: i64,
+    #[prost(message, repeated, tag = "2")]
+    pub characters: ::prost::alloc::vec::Vec<CharacterSummary>,
+}
 /// 角色信息。
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
 #[allow(clippy::derive_partial_eq_without_eq)]
@@ -382,6 +417,88 @@ pub struct BattlePlayerResult {
     /// 是否获胜。
     #[prost(bool, tag = "4")]
     pub win: bool,
+}
+/// 登录响应的认证结果。未声明或未知结果无法证明连接已绑定哪个账号。
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum LoginResult {
+    Unspecified = 0,
+    Authenticated = 1,
+    CredentialsRejected = 2,
+    AlreadyBound = 3,
+    SessionInvalid = 4,
+    Unavailable = 5,
+}
+impl LoginResult {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            LoginResult::Unspecified => "LOGIN_RESULT_UNSPECIFIED",
+            LoginResult::Authenticated => "LOGIN_RESULT_AUTHENTICATED",
+            LoginResult::CredentialsRejected => "LOGIN_RESULT_CREDENTIALS_REJECTED",
+            LoginResult::AlreadyBound => "LOGIN_RESULT_ALREADY_BOUND",
+            LoginResult::SessionInvalid => "LOGIN_RESULT_SESSION_INVALID",
+            LoginResult::Unavailable => "LOGIN_RESULT_UNAVAILABLE",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "LOGIN_RESULT_UNSPECIFIED" => Some(Self::Unspecified),
+            "LOGIN_RESULT_AUTHENTICATED" => Some(Self::Authenticated),
+            "LOGIN_RESULT_CREDENTIALS_REJECTED" => Some(Self::CredentialsRejected),
+            "LOGIN_RESULT_ALREADY_BOUND" => Some(Self::AlreadyBound),
+            "LOGIN_RESULT_SESSION_INVALID" => Some(Self::SessionInvalid),
+            "LOGIN_RESULT_UNAVAILABLE" => Some(Self::Unavailable),
+            _ => None,
+        }
+    }
+}
+/// 持久化写入结果。业务码说明原因，提交结果决定是否需要核对。
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum CommitStatus {
+    /// 未声明，无法证明是否提交。
+    Unspecified = 0,
+    /// 已确认没有写入。
+    Rejected = 1,
+    /// 已提交且确认值有效。
+    Confirmed = 2,
+    /// 提交结果不明，不能自动重发。
+    Unknown = 3,
+    /// 已提交，但必须重新读取权威数据。
+    CommittedNeedsReload = 4,
+}
+impl CommitStatus {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            CommitStatus::Unspecified => "COMMIT_STATUS_UNSPECIFIED",
+            CommitStatus::Rejected => "COMMIT_STATUS_REJECTED",
+            CommitStatus::Confirmed => "COMMIT_STATUS_CONFIRMED",
+            CommitStatus::Unknown => "COMMIT_STATUS_UNKNOWN",
+            CommitStatus::CommittedNeedsReload => "COMMIT_STATUS_COMMITTED_NEEDS_RELOAD",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "COMMIT_STATUS_UNSPECIFIED" => Some(Self::Unspecified),
+            "COMMIT_STATUS_REJECTED" => Some(Self::Rejected),
+            "COMMIT_STATUS_CONFIRMED" => Some(Self::Confirmed),
+            "COMMIT_STATUS_UNKNOWN" => Some(Self::Unknown),
+            "COMMIT_STATUS_COMMITTED_NEEDS_RELOAD" => Some(Self::CommittedNeedsReload),
+            _ => None,
+        }
+    }
 }
 /// 城镇场景进入目标类型。
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]

@@ -3,13 +3,13 @@ use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
 use protocol::types::{
-    CharacterInfo, EquipmentInfo, FashionInfo, PetInfo, SkillSlotInfo,
+    CharacterInfo, CharacterRoster, EquipmentInfo, FashionInfo, PetInfo, SkillSlotInfo,
+    TownFashionItem,
 };
 
 use super::GameShared;
 use crate::repository::character::{self, CharacterRow};
 use crate::repository::{self, progress};
-use crate::tables::{CharacterClassId, ProfessionId};
 
 impl GameShared {
     pub async fn next_battle_id(&self) -> Result<u32, sqlx::Error> {
@@ -72,7 +72,13 @@ impl GameShared {
         let Some(row) = row else {
             return Ok(None);
         };
-        self.validate_character_loadout(&row)?;
+        crate::mapping::validate_character_loadout(
+            &self.tables,
+            row.id,
+            row.class_id,
+            row.profession_id,
+            row.current_weapon_id,
+        )?;
 
         let (fashions, equipments) = self.load_character_lists(character_id).await?;
         let progress = self.load_character_progress(character_id).await?;
@@ -85,47 +91,53 @@ impl GameShared {
         Ok(Some(row_to_character(row, fashions, equipments, progress)))
     }
 
-    pub async fn load_characters_for_player(
-        &self,
-        player_id: i64,
-    ) -> Result<Vec<CharacterInfo>, sqlx::Error> {
-        let rows = character::load_character_rows_for_player(&self.pool, player_id).await?;
-
-        let ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
-        let mut lists = self.load_lists_for_ids(&ids).await?;
-        let mut out = Vec::with_capacity(rows.len());
-        for row in rows {
-            self.validate_character_loadout(&row)?;
-            let (fashions, equipments) = lists.remove(&row.id).unwrap_or_default();
-            out.push(row_to_character(
-                row,
-                fashions,
-                equipments,
-                CharacterProgress::default(),
+    pub async fn load_roster(&self, player_id: i64) -> Result<CharacterRoster, sqlx::Error> {
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
+            .await?;
+        let max_count = character::lock_roster(&mut tx, player_id).await?;
+        let rows = character::load_summary_rows(&mut tx, player_id).await?;
+        if rows.len() > max_count as usize {
+            return Err(sqlx::Error::Protocol(
+                "character roster exceeds account limit".into(),
             ));
         }
-        Ok(out)
-    }
-
-    fn validate_character_loadout(&self, row: &CharacterRow) -> Result<(), sqlx::Error> {
-        self.tables
-            .validate_profession(
-                CharacterClassId(row.class_id),
-                ProfessionId(row.profession_id),
-            )
-            .map(|_| ())
-            .map_err(|err| {
-                sqlx::Error::Protocol(format!(
-                    "character {} has invalid profession {} for class {}: {}",
-                    row.id,
-                    row.profession_id,
-                    row.class_id,
-                    err.message(),
-                ))
-            })?;
-        self.tables
-            .validate_weapon_selection(row.profession_id, row.current_weapon_id)
-            .map_err(|err| sqlx::Error::Protocol(format!("character {}: {err}", row.id)))
+        let mut worn = HashMap::<i64, Vec<TownFashionItem>>::new();
+        if !rows.is_empty() {
+            let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
+            for (id, position, config_id) in character::load_worn_fashions(&mut tx, &ids).await? {
+                worn.entry(id).or_default().push(TownFashionItem {
+                    position,
+                    config_id,
+                });
+            }
+        }
+        let mut characters = Vec::with_capacity(rows.len());
+        let mut previous = 0;
+        for row in rows {
+            if row.id <= previous {
+                return Err(sqlx::Error::Protocol(
+                    "invalid character roster order".into(),
+                ));
+            }
+            previous = row.id;
+            let fashions = worn.remove(&row.id).unwrap_or_default();
+            characters.push(crate::mapping::character_summary(
+                &self.tables,
+                player_id,
+                row,
+                fashions,
+            )?);
+        }
+        if !worn.is_empty() {
+            return Err(sqlx::Error::Protocol("unowned fashion in roster".into()));
+        }
+        tx.commit().await?;
+        Ok(CharacterRoster {
+            player_id,
+            characters,
+        })
     }
 
     async fn load_lists_for_ids(

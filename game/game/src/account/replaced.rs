@@ -13,6 +13,7 @@ pub(crate) fn replaced_401(msg: &MessageType) -> MessageType {
         }
         .into(),
         MessageType::GameCreateCharacterReq(_) => CreateCharacterResp {
+            commit_status: protocol::types::CommitStatus::Rejected as i32,
             code: 401,
             message: MESSAGE.to_string(),
             ..Default::default()

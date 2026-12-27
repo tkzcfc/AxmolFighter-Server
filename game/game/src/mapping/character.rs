@@ -1,3 +1,6 @@
+use crate::repository::character::SummaryRow;
+use crate::tables::ResFashionId;
+use protocol::types::CharacterSummary;
 use protocol::types::{
     CharacterInfo, DefaultSkin, EquipmentInfo, FashionInfo, TownAppearance, TownFashionItem,
 };
@@ -53,6 +56,88 @@ pub(crate) fn appearance_from_character(
         pet_id: character.active_pet_id,
         base_skins,
         current_weapon_id: Some(weapon),
+    })
+}
+
+pub(crate) fn validate_character_loadout(
+    tables: &GameTables,
+    id: i64,
+    class_id: i32,
+    profession_id: i32,
+    current_weapon_id: i32,
+) -> Result<(), sqlx::Error> {
+    tables
+        .validate_profession(CharacterClassId(class_id), ProfessionId(profession_id))
+        .map(|_| ())
+        .map_err(|err| {
+            sqlx::Error::Protocol(format!(
+                "character {} has invalid profession {} for class {}: {}",
+                id,
+                profession_id,
+                class_id,
+                err.message(),
+            ))
+        })?;
+    tables
+        .validate_weapon_selection(profession_id, current_weapon_id)
+        .map_err(|err| sqlx::Error::Protocol(format!("character {}: {err}", id)))
+}
+
+pub(crate) fn valid_character_identity(name: &str, gender: i32) -> bool {
+    !name.trim().is_empty() && name.chars().count() <= 64 && !name.contains('\0') && gender >= 0
+}
+
+/// 仅投影初始选择与当前穿戴。职业外观覆盖由展示层处理，不能改写创角值。
+pub(crate) fn character_summary(
+    tables: &GameTables,
+    player_id: i64,
+    row: SummaryRow,
+    worn_fashions: Vec<TownFashionItem>,
+) -> Result<CharacterSummary, sqlx::Error> {
+    let class = CharacterClassId(row.class_id);
+    let invalid = || sqlx::Error::Protocol(format!("invalid character summary {}", row.id));
+    if player_id <= 0
+        || row.player_id != player_id
+        || row.id <= 0
+        || row.level <= 0
+        || !valid_character_identity(&row.name, row.gender)
+        || tables.creation_skin(
+            class,
+            ResFashionId(row.hair_fashion_id),
+            ResFashionId(row.clothes_fashion_id),
+        ) != Some(ResFashionId(row.skin_fashion_id))
+    {
+        return Err(invalid());
+    }
+    validate_character_loadout(
+        tables,
+        row.id,
+        row.class_id,
+        row.profession_id,
+        row.current_weapon_id,
+    )?;
+    let mut positions = std::collections::HashSet::new();
+    for item in &worn_fashions {
+        if !positions.insert(item.position)
+            || tables.fashion_position(class, item.config_id) != Some(item.position)
+        {
+            return Err(invalid());
+        }
+    }
+    Ok(CharacterSummary {
+        character_id: row.id,
+        name: row.name,
+        class_id: row.class_id,
+        profession_id: row.profession_id,
+        level: row.level,
+        gender: row.gender,
+        default_skins: default_skins_from_ids(
+            row.hair_fashion_id,
+            row.clothes_fashion_id,
+            row.skin_fashion_id,
+        ),
+        worn_fashions,
+        current_weapon_id: Some(row.current_weapon_id),
     })
 }
 
@@ -240,6 +325,146 @@ mod tests {
                 appearance_from_character(&tables, &character),
                 Err((expected.code(), expected.message()))
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod roster_tests {
+    use super::*;
+    use prost::Message;
+    use protocol::game::FetchCharacterListResp;
+    use protocol::types::CharacterRoster;
+
+    fn row(id: i64) -> SummaryRow {
+        SummaryRow {
+            id,
+            player_id: 9,
+            name: format!("Character{id}"),
+            class_id: 1,
+            profession_id: 12,
+            gender: 0,
+            level: 1,
+            hair_fashion_id: 101004,
+            clothes_fashion_id: 101002,
+            skin_fashion_id: 101007,
+            current_weapon_id: 0,
+        }
+    }
+
+    #[test]
+    fn summary_rejects_wrong_owner_invalid_skin_profession_weapon_or_worn_look() {
+        let tables = crate::tables::tests::sample_tables();
+        let common = TownFashionItem {
+            position: 4,
+            config_id: 13,
+        };
+        let worn = TownFashionItem {
+            position: 2,
+            config_id: 11,
+        };
+        let summary = character_summary(&tables, 9, row(1), vec![common, worn.clone()]).unwrap();
+        assert_eq!(summary.profession_id, 12);
+        assert_eq!(summary.current_weapon_id, Some(0));
+        assert_eq!(
+            summary.default_skins,
+            default_skins_from_ids(101004, 101002, 101007)
+        );
+        for invalid in [
+            row(0),
+            SummaryRow {
+                player_id: 10,
+                ..row(1)
+            },
+            SummaryRow { level: 0, ..row(1) },
+            SummaryRow {
+                name: " ".into(),
+                ..row(1)
+            },
+            SummaryRow {
+                gender: -1,
+                ..row(1)
+            },
+            SummaryRow {
+                skin_fashion_id: 0,
+                ..row(1)
+            },
+            SummaryRow {
+                profession_id: 2,
+                ..row(1)
+            },
+            SummaryRow {
+                current_weapon_id: i32::MAX,
+                ..row(1)
+            },
+        ] {
+            assert!(character_summary(&tables, 9, invalid, vec![]).is_err());
+        }
+        for invalid in [
+            vec![worn.clone(), worn],
+            vec![TownFashionItem {
+                position: 1,
+                config_id: 11,
+            }],
+            vec![TownFashionItem {
+                position: 2,
+                config_id: i32::MAX,
+            }],
+        ] {
+            assert!(character_summary(&tables, 9, row(1), invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn measure_roster_bytes_with_the_same_character_count_and_six_empty_slots() {
+        let tables = crate::tables::tests::sample_tables();
+        for count in [0, 1, 10] {
+            let mut characters = Vec::new();
+            let mut full = Vec::new();
+            for id in 1..=count {
+                let row = row(id);
+                let equipments = (0..6)
+                    .map(|slot| EquipmentInfo {
+                        id: (id - 1) * 6 + i64::from(slot) + 1,
+                        slot,
+                        ..Default::default()
+                    })
+                    .collect();
+                full.push(character_to_proto(
+                    id,
+                    row.name.clone(),
+                    row.class_id,
+                    row.profession_id,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    row.hair_fashion_id,
+                    row.clothes_fashion_id,
+                    row.skin_fashion_id,
+                    vec![],
+                    equipments,
+                    CharacterProgress::default(),
+                ));
+                characters.push(character_summary(&tables, 9, row, vec![]).unwrap());
+            }
+            let response = FetchCharacterListResp {
+                roster: Some(CharacterRoster {
+                    player_id: 9,
+                    characters,
+                }),
+                ..Default::default()
+            };
+            let roster = response.encoded_len();
+            let full = prost::encoding::message::encoded_len_repeated(3, &full);
+            eprintln!("roster size count={count} summary_bytes={roster} full_bytes={full}");
+            if count > 0 {
+                assert!(roster < full);
+            } else {
+                assert!(roster > 0);
+            }
         }
     }
 }

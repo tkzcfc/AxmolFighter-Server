@@ -5,6 +5,8 @@ use tokio::sync::Semaphore;
 
 mod auth;
 mod gate;
+mod login_order;
+pub(crate) use login_order::{LoginAttempt, LoginOrders};
 mod replaced;
 
 pub(crate) use auth::{
@@ -16,6 +18,7 @@ pub(crate) use replaced::replaced_401;
 
 pub(crate) struct AccountRuntime {
     pub(crate) account_sessions: Mutex<HashMap<i64, u32>>,
+    pub(crate) login_orders: LoginOrders,
     pub(crate) account_gate: AccountGate,
     session_transitions: Mutex<HashMap<u32, Arc<()>>>,
     pub(crate) selected_characters: Mutex<HashMap<u32, protocol::types::CharacterInfo>>,
@@ -27,6 +30,7 @@ impl AccountRuntime {
     pub(crate) fn new() -> Self {
         Self {
             account_sessions: Mutex::new(HashMap::new()),
+            login_orders: LoginOrders::default(),
             account_gate: AccountGate::new(),
             session_transitions: Mutex::new(HashMap::new()),
             selected_characters: Mutex::new(HashMap::new()),

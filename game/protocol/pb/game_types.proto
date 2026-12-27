@@ -10,6 +10,30 @@ option optimize_for = LITE_RUNTIME;
 // 账号与登录相关类型
 // ============================================================================
 
+// 登录响应的认证结果。未声明或未知结果无法证明连接已绑定哪个账号。
+enum LoginResult {
+	LOGIN_RESULT_UNSPECIFIED = 0;
+	LOGIN_RESULT_AUTHENTICATED = 1;
+	LOGIN_RESULT_CREDENTIALS_REJECTED = 2;
+	LOGIN_RESULT_ALREADY_BOUND = 3;
+	LOGIN_RESULT_SESSION_INVALID = 4;
+	LOGIN_RESULT_UNAVAILABLE = 5;
+}
+
+// 持久化写入结果。业务码说明原因，提交结果决定是否需要核对。
+enum CommitStatus {
+	// 未声明，无法证明是否提交。
+	COMMIT_STATUS_UNSPECIFIED = 0;
+	// 已确认没有写入。
+	COMMIT_STATUS_REJECTED = 1;
+	// 已提交且确认值有效。
+	COMMIT_STATUS_CONFIRMED = 2;
+	// 提交结果不明，不能自动重发。
+	COMMIT_STATUS_UNKNOWN = 3;
+	// 已提交，但必须重新读取权威数据。
+	COMMIT_STATUS_COMMITTED_NEEDS_RELOAD = 4;
+}
+
 // 登录后下发的服务器配置。
 message ServerConfig {
 	// 最大角色数量。
@@ -92,6 +116,26 @@ message InventoryInfo {
 	repeated EquipmentInfo equipments = 2;
 	// 装扮列表。
 	repeated FashionInfo fashions = 3;
+}
+
+// 大厅预览只需要创角外观和已穿部位，转职覆盖由当前职业决定。
+message CharacterSummary {
+	int64 character_id = 1;
+	string name = 2;
+	int32 class_id = 3;
+	int32 gender = 4;
+	int32 level = 5;
+	int32 profession_id = 6;
+	repeated DefaultSkin default_skins = 7;
+	repeated TownFashionItem worn_fashions = 8;
+	// 显式 0 表示默认武器，缺失无效。
+	optional int32 current_weapon_id = 9;
+}
+
+// 一次读取的全部角色摘要，共享同一玩家归属。
+message CharacterRoster {
+	int64 player_id = 1;
+	repeated CharacterSummary characters = 2;
 }
 
 // 角色信息。

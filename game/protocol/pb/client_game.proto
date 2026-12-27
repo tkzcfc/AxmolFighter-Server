@@ -55,14 +55,14 @@ message LoginResp {
     int32 code = 1;
     // 结果说明。
     string message = 2;
-    // 玩家 id。
-    int64 player_id = 3;
-    // 玩家昵称。
-    string nickname = 4;
+    reserved 3, 4;
+    reserved "player_id", "nickname";
     // 登录后下发的服务器配置。
     PB.Types.ServerConfig server_config = 5;
     // 登录账号信息。
     PB.Types.AccountInfo account_info = 6;
+    // 仅认证通过且账号和服务器配置均有效时才建立会话。
+    PB.Types.LoginResult result = 7;
 }
 
 // 注册请求。
@@ -85,8 +85,9 @@ message RegisterResp {
     int32 code = 1;
     // 结果说明。
     string message = 2;
-    // 新建玩家 id。
+    // 仅确认创建时返回玩家 id。注册不建立登录会话。
     int64 player_id = 3;
+    PB.Types.CommitStatus commit_status = 4;
 }
 
 // [角色管理] 1100-1299
@@ -130,8 +131,12 @@ message CreateCharacterResp {
     int32 code = 1;
     // 结果说明。
     string message = 2;
-    // 创建成功后的角色信息。
-    PB.Types.CharacterInfo character = 3;
+    reserved 3;
+    reserved "character";
+    // 仅确认创建时返回新角色摘要和所属玩家 id。
+    PB.Types.CharacterSummary summary = 4;
+    int64 player_id = 5;
+    PB.Types.CommitStatus commit_status = 6;
 }
 
 // 拉取角色列表请求。
@@ -147,8 +152,10 @@ message FetchCharacterListResp {
     int32 code = 1;
     // 结果说明。
     string message = 2;
-    // 角色列表。
-    repeated PB.Types.CharacterInfo characters = 3;
+    reserved 3;
+    reserved "characters";
+    // 读取成功时始终返回，空列表也携带玩家归属。
+    PB.Types.CharacterRoster roster = 4;
 }
 
 // 选择角色请求。

@@ -1,3 +1,4 @@
+use super::{creation::CreationLooks, ResFashionId};
 use super::{CharacterClassId, GameTables, ProfessionId, SkillLeafId, eval_rows, number};
 use anyhow::{Context, bail, ensure};
 use mlua::{Lua, Table, Value};
@@ -16,12 +17,16 @@ struct SkillId(i32);
 /// 只索引已核对技能和外观的可选项，不以养成表或职业树作为装配白名单。
 #[derive(Debug, Default)]
 pub(super) struct SelectionRules {
-    enabled: HashSet<CharacterClassId>,
+    pub(super) looks: HashMap<CharacterClassId, CreationLooks>,
     active: HashMap<SkillLeafId, SkillId>,
     weapons: HashMap<(WeaponId, CharacterClassId), SkillLeafId>,
 }
 
 impl GameTables {
+    pub(crate) fn creation_enabled(&self, class: CharacterClassId) -> bool {
+        self.selection.looks.contains_key(&class)
+    }
+
     pub fn validate_weapon_selection(
         &self,
         profession_id: i32,
@@ -32,7 +37,7 @@ impl GameTables {
             .with_context(|| format!("unknown profession {profession_id}"))?
             .base_class_id;
         ensure!(
-            self.selection.enabled.contains(&class),
+            self.creation_enabled(class),
             "class {} is not enabled",
             class.0
         );
@@ -74,14 +79,16 @@ impl SelectionRules {
         lua: &Lua,
         dir: &Path,
         leaves: &[Table],
+        resources: &HashSet<ResFashionId>,
         tables: &GameTables,
     ) -> anyhow::Result<Self> {
-        Self::build(|name| eval_rows(lua, dir, name), leaves, tables)
+        Self::build(|name| eval_rows(lua, dir, name), leaves, resources, tables)
     }
 
     fn build(
         rows: impl Fn(&str) -> anyhow::Result<Vec<Table>>,
         leaves: &[Table],
+        resources: &HashSet<ResFashionId>,
         tables: &GameTables,
     ) -> anyhow::Result<Self> {
         let mut rules = Self::default();
@@ -164,7 +171,8 @@ impl SelectionRules {
                     "class {} has no valid default weapon appearance",
                     class.0
                 );
-                rules.enabled.insert(class);
+                let looks = CreationLooks::parse(&row, resources).with_context(|| format!("create_role {}", class.0))?;
+                rules.looks.insert(class, looks);
             }
         }
 
@@ -198,7 +206,7 @@ impl SelectionRules {
                 )
             })?;
             mapped.insert(skill);
-            if !rules.enabled.contains(&class) {
+            if !rules.looks.contains_key(&class) {
                 continue;
             }
             ensure!(
@@ -221,7 +229,11 @@ impl SelectionRules {
     #[cfg(test)]
     pub(super) fn sample() -> Self {
         Self {
-            enabled: [1, 2, 4].map(CharacterClassId).into_iter().collect(),
+            looks: HashMap::from([
+                (CharacterClassId(1), CreationLooks::sample(101004, 101002, 101007)),
+                (CharacterClassId(2), CreationLooks::sample(102004, 102002, 102007)),
+                (CharacterClassId(4), CreationLooks::sample(104004, 104002, 104007)),
+            ]),
             active: (1..=16)
                 .map(|n| n * 100)
                 .chain([401, 402])
@@ -254,7 +266,7 @@ pub(super) mod tests {
             res_spine = {{id=70, fileName='/a'}, {id=71, fileName='/b'}},
             avatar_class = {{id=1, defaultWeapon=70}, {id=2, defaultWeapon=71},
                             {id=3, defaultWeapon=0}, {id=4, defaultWeapon=0}},
-            create_role = {{id=1, roleId=10, enabled=true}, {id=2, roleId=20, enabled=true},
+            create_role = {{id=1, roleId=10, enabled=true,canSelectFashion=true,hairLooks={{id=1}},clothLooks={{id=2,skinId=3}}}, {id=2, roleId=20, enabled=true,canSelectFashion=true,hairLooks={{id=1}},clothLooks={{id=2,skinId=3}}},
                            {id=4, roleId=40, enabled=false}},
             weapon = {
                 {id=8, baseClassId=1, activeLeafId=200, spineId=71, spineAnim='idle'},
@@ -272,7 +284,8 @@ pub(super) mod tests {
         let data: Table = lua.load(source).eval()?;
         let rows = |name: &str| super::super::read_rows(&data.raw_get(name)?);
         let mut tables = sample_tables();
-        tables.selection = SelectionRules::build(&rows, &rows("skill_leaf")?, &tables)?;
+        let resources = [1, 2, 3].map(ResFashionId).into_iter().collect();
+        tables.selection = SelectionRules::build(&rows, &rows("skill_leaf")?, &resources, &tables)?;
         Ok(tables)
     }
 
@@ -399,7 +412,7 @@ pub(super) mod tests {
             .filter(|row| flag(row, "enabled").unwrap())
             .map(|row| CharacterClassId(number(row, "id").unwrap()))
             .collect();
-        assert_eq!(tables.selection.enabled, enabled);
+        assert_eq!(tables.selection.looks.keys().copied().collect::<HashSet<_>>(), enabled);
         let leaves: HashMap<_, _> = eval_rows(&lua, &dir, "skill_leaf")
             .unwrap()
             .iter()

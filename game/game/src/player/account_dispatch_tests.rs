@@ -74,11 +74,11 @@ fn occupy(
         .set_selected_character_for_session(session_id, selected.clone());
 }
 
-fn verified(player_id: i64) -> super::VerifiedLogin {
+fn verified(delegate: &PlayerSessionDelegate, player_id: i64) -> super::VerifiedLogin<'_> {
     super::VerifiedLogin {
         player_id,
         nickname: "Alice".to_string(),
-        account: "alice".to_string(),
+        attempt: delegate.shared.account.login_orders.begin("alice"),
     }
 }
 
@@ -315,6 +315,15 @@ async fn queued_nine_writes_list_select_return_replaced_401_without_sql_on_close
             401,
             "replaced queued write must not hit PoolClosed"
         );
+        match resp {
+            MessageType::GameCreateCharacterResp(r) => {
+                assert_eq!(r.commit_status, protocol::types::CommitStatus::Rejected as i32);
+                assert_eq!(r.player_id, 0);
+                assert!(r.summary.is_none());
+            }
+            MessageType::GameFetchCharacterListResp(r) => assert!(r.roster.is_none()),
+            _ => {}
+        }
     }
     assert_eq!(delegate.handler_entries(), 0);
 }
@@ -335,7 +344,7 @@ async fn accepted_write_then_replacement_then_read_preserve_storage_order() {
     let replacement = player(OTHER_SESSION, shared.clone());
     let mut login = tokio::spawn(async move {
         replacement
-            .complete_authenticated_login(verified(ACCOUNT), MAX_CHARACTERS)
+            .complete_authenticated_login(verified(&replacement, ACCOUNT), MAX_CHARACTERS)
             .await
     });
     // Seam still held. After: observe this account's gate wait event first.
@@ -554,7 +563,7 @@ async fn direct_replacement_keeps_online_captain_despite_late_old_session_cleanu
     let (captain, initial) = captain_party(&shared);
     let replacement = player(REPLACEMENT_SESSION, shared.clone());
     let login = replacement
-        .complete_authenticated_login(verified(ACCOUNT), MAX_CHARACTERS)
+        .complete_authenticated_login(verified(&replacement, ACCOUNT), MAX_CHARACTERS)
         .await;
     assert_eq!(login.code, 0);
     assert_eq!(

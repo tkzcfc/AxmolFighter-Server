@@ -1,12 +1,11 @@
 //! Synthetic PostgreSQL tests. No connection is attempted without controller attestation.
-use std::{path::PathBuf, str::FromStr, sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use backend_framework::{
     connection_identity::ConnectionIdentity, service_id::SERVICE_ID_GAME, session::BackendSession,
     session_delegate::SessionDelegate,
 };
 use protocol::{game::*, message_map::MessageType, types::*};
-use serde::Deserialize;
 use sqlx::{
     PgPool,
     postgres::{PgConnectOptions, PgPoolOptions},
@@ -14,17 +13,6 @@ use sqlx::{
 
 use super::{PlayerSessionDelegate, VerifiedLogin};
 use crate::game_shared::GameShared;
-
-#[derive(Deserialize)]
-struct Manifest {
-    task_root: PathBuf,
-    run_root: PathBuf,
-    run_id: String,
-    port: u16,
-    db_name: String,
-    db_user: String,
-    pg_system_identifier: String,
-}
 
 struct Fixture {
     admin: PgPool,
@@ -39,72 +27,9 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> Self {
-        let run_id = std::env::var("AXMOL_PRERELEASE_RUN").expect("set AXMOL_PRERELEASE_RUN");
-        assert!(run_id.len() == 24 && run_id.bytes().all(|b| b.is_ascii_hexdigit()));
-        let task_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .ancestors()
-            .nth(4)
-            .unwrap()
-            .to_path_buf();
-        let run_root = task_root
-            .join("isolation/prerelease-20261213")
-            .join(&run_id);
-        // Python is already required by the controller runner. Normalize JSON to TOML
-        // without adding a production dependency solely for test attestation.
-        let output = std::process::Command::new("python3")
-            .arg("-c")
-            .arg(
-                r#"
-import json, pathlib, sys
-root = pathlib.Path(sys.argv[1])
-records = [json.loads(p.read_text()) for p in root.glob('manifest-*.json')]
-m = max(records, key=lambda x: x['recorded_at'])
-assert m['synthetic_only'] is True and m['database_verified'] is True
-assert m['container_id'] and m['pg_system_identifier']
-for k in ['task_root', 'run_root', 'run_id', 'db_name', 'db_user', 'pg_system_identifier']:
-    print(k + ' = ' + json.dumps(str(m[k])))
-print('port = ' + str(m['ports']['postgres']))
-"#,
-            )
-            .arg(&run_root)
-            .output()
-            .expect("python3 controller manifest reader");
-        assert!(
-            output.status.success(),
-            "latest controller manifest is not database-verified"
-        );
-        let m: Manifest = toml::from_str(std::str::from_utf8(&output.stdout).unwrap()).unwrap();
-        assert_eq!(m.task_root, task_root);
-        assert_eq!(m.run_root, run_root);
-        assert_eq!(m.run_id, run_id);
-        assert_eq!(m.db_name, format!("db_{run_id}"));
-        assert_eq!(m.db_user, format!("u_{run_id}"));
-        assert_eq!(m.port, 55432);
-        let url = std::env::var("AXMOL_TEST_DATABASE_URL").expect("set AXMOL_TEST_DATABASE_URL");
-        let options = PgConnectOptions::from_str(&url).expect("valid PostgreSQL URL");
-        assert_eq!(options.get_host(), "127.0.0.1");
-        assert_eq!(options.get_port(), m.port);
-        assert_eq!(options.get_database(), Some(m.db_name.as_str()));
-        assert_eq!(options.get_username(), m.db_user);
-        assert!(
-            options.get_socket().is_none(),
-            "Unix sockets are not allowed"
-        );
-        assert!(
-            options.get_options().is_none(),
-            "URL SQL options are not allowed"
-        );
-        let admin = PgPoolOptions::new()
-            .max_connections(2)
-            .connect_with(options.clone())
-            .await
-            .unwrap();
-        let identity: (String, String, String) = sqlx::query_as(
-            "SELECT current_database(), current_user::text, system_identifier::text FROM pg_control_system()")
-            .fetch_one(&admin).await.unwrap();
-        assert_eq!(identity.0, m.db_name);
-        assert_eq!(identity.1, m.db_user);
-        assert_eq!(identity.2, m.pg_system_identifier);
+        let verified = crate::player::pg_test_support::verified_database().await;
+        let admin = verified.admin;
+        let options = verified.options;
         let schema = format!(
             "account_pg_{}_{}",
             std::process::id(),
@@ -113,7 +38,7 @@ print('port = ' + str(m['ports']['postgres']))
                 .unwrap()
                 .as_nanos()
         );
-        let record = m.run_root.join(format!("{schema}.cleanup"));
+        let record = verified.run_root.join(format!("{schema}.cleanup"));
         use std::io::Write;
         let mut ledger = std::fs::OpenOptions::new()
             .write(true)
@@ -123,7 +48,7 @@ print('port = ' + str(m['ports']['postgres']))
         writeln!(
             ledger,
             "database={}\nschema={}\nstate=creation_pending\nsystem_identifier={}",
-            m.db_name, schema, m.pg_system_identifier
+            verified.db_name, schema, verified.pg_system_identifier
         )
         .unwrap();
         ledger.sync_all().unwrap();
@@ -149,7 +74,7 @@ print('port = ' + str(m['ports']['postgres']))
             .unwrap();
         fixture.account = sqlx::query_scalar("INSERT INTO accounts (account, password_hash) VALUES ('synthetic_pg', 'not-a-real-credential') RETURNING id")
             .fetch_one(&fixture.pool).await.unwrap();
-        fixture.character = sqlx::query_scalar("INSERT INTO characters (player_id, name, class_id, profession_id, level) VALUES ($1, 'SyntheticPG', 1, 12, 100) RETURNING id")
+        fixture.character = sqlx::query_scalar("INSERT INTO characters (player_id, name, class_id, profession_id, level, hair_fashion_id, clothes_fashion_id, skin_fashion_id) VALUES ($1, 'SyntheticPG', 1, 12, 100, 101004, 101002, 101007) RETURNING id")
             .bind(fixture.account).fetch_one(&fixture.pool).await.unwrap();
         fixture
     }
@@ -264,14 +189,18 @@ async fn consistent(p: &PlayerSessionDelegate) -> CharacterInfo {
 
 // Observe the actual SQL wait; scheduler yields and timeout are diagnostics, never ordering evidence.
 async fn blocked(f: &Fixture, blocker: i32, count: i64) {
+    blocked_on(f, blocker, count, "%characters%").await;
+}
+
+async fn blocked_on(f: &Fixture, blocker: i32, count: i64, pattern: &str) {
     tokio::time::timeout(Duration::from_secs(15), async {
         loop {
-            let n: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid)) AND application_name = $2 AND wait_event_type = 'Lock' AND query LIKE '%characters%'")
-                .bind(blocker).bind(&f.schema).fetch_one(&f.admin).await.unwrap();
+            let n: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid)) AND application_name = $2 AND wait_event_type = 'Lock' AND query LIKE $3")
+                .bind(blocker).bind(&f.schema).bind(pattern).fetch_one(&f.admin).await.unwrap();
             if n >= count { break; }
             tokio::task::yield_now().await;
         }
-    }).await.expect("production SQL did not reach observed character lock wait");
+    }).await.expect("production SQL did not reach observed row lock wait");
 }
 
 #[tokio::test]
@@ -495,7 +424,7 @@ async fn accepted_sql(disconnect: bool) {
                 VerifiedLogin {
                     player_id: account,
                     nickname: "Synthetic".into(),
-                    account: "synthetic_pg".into(),
+                    attempt: next.shared.account.login_orders.begin("synthetic_pg"),
                 },
                 4,
             )
@@ -528,6 +457,8 @@ async fn accepted_sql(disconnect: bool) {
         {
             MessageType::GameFetchCharacterListResp(r) => {
                 assert_eq!(r.code, 0);
+                let r = r.roster.unwrap();
+                assert_eq!(r.player_id, f.account);
                 assert_eq!(r.characters.len(), 1);
                 assert_eq!(r.characters[0].character_id, f.character);
                 assert_eq!(r.characters[0].current_weapon_id, Some(3001));
@@ -560,6 +491,7 @@ async fn accepted_sql(disconnect: bool) {
         }
         assert!(replacement.selected_character().is_none());
         assert!(shared.account.character_for_session(99).is_none());
+        check_registration_and_roster(&f, shared.clone()).await;
     } else {
         assert!(shared.account.session_for_player(f.account).is_none());
         assert!(old.selected_character().is_none());
@@ -592,4 +524,97 @@ async fn account_postgres_accepted_sql_commit_precedes_verified_replacement_and_
 #[ignore = "requires dedicated attested PostgreSQL manifest; controller runs centrally"]
 async fn account_postgres_offline_accepted_sql_commits_and_cleans_original_state() {
     accepted_sql(true).await;
+}
+
+/// 在同一个受隔离清单约束的库中走完整认证与账号下读写，不通过选角设置列表。
+async fn check_registration_and_roster(f: &Fixture, shared: Arc<GameShared>) {
+    let p = bare_player(125, shared);
+    let registration = RegisterReq {
+        account: "roster_fixture".into(),
+        password: format!("synthetic-{}", f.account),
+        nickname: String::new(),
+    };
+    let registered = p.handle_register(registration.clone()).await;
+    assert_eq!((registered.code, registered.commit_status), (0, CommitStatus::Confirmed as i32));
+    let account = registered.player_id;
+    assert!(account > 0 && account != f.account);
+    assert!(p.account_id().is_none());
+    assert!(p.shared.account.session_for_player(account).is_none());
+    let duplicate = p.handle_register(registration.clone()).await;
+    assert_eq!((duplicate.code, duplicate.commit_status, duplicate.player_id), (1, CommitStatus::Rejected as i32, 0));
+    let login = LoginReq { account: registration.account, password: registration.password };
+    let rejected = p.handle_login(LoginReq { password: "invalid".into(), ..login.clone() }).await;
+    assert_eq!((rejected.code, rejected.result), (1, LoginResult::CredentialsRejected as i32));
+    assert!(p.account_id().is_none());
+    let logged_in = p.handle_login(login).await;
+    assert_eq!((logged_in.code, logged_in.result), (0, LoginResult::Authenticated as i32));
+    assert_eq!(logged_in.account_info.unwrap().player_id, account);
+    assert_eq!(p.account_id(), Some(account));
+    let read = async |p: &PlayerSessionDelegate| {
+        let reply = p.on_client_request(MessageType::GameFetchCharacterListReq(FetchCharacterListReq {})).await.unwrap();
+        let MessageType::GameFetchCharacterListResp(reply) = reply else { panic!("wrong roster response") };
+        assert_eq!(reply.code, 0);
+        let roster = reply.roster.unwrap();
+        assert_eq!(roster.player_id, account);
+        roster.characters
+    };
+    assert!(read(&p).await.is_empty());
+    let create = async |p: &PlayerSessionDelegate, name: &str| {
+        let reply = p.on_client_request(MessageType::GameCreateCharacterReq(CreateCharacterReq {
+            name: name.to_owned(), class_id: 1, gender: 0, hair_id: 101004, clothes_id: 101002,
+        })).await.unwrap();
+        let MessageType::GameCreateCharacterResp(reply) = reply else { panic!("wrong creation response") };
+        reply
+    };
+    // 让装备写入在角色已插入后失败，证明回滚不留下任何半成品。
+    sqlx::query("ALTER TABLE equipments ADD CONSTRAINT reject_initial_slot CHECK (slot <> 4) NOT VALID")
+        .execute(&f.pool).await.unwrap();
+    let failed = create(&p, "RosterOne").await;
+    assert_eq!((failed.code, failed.commit_status, failed.player_id), (-1, CommitStatus::Rejected as i32, 0));
+    assert!(failed.summary.is_none());
+    assert!(read(&p).await.is_empty());
+    sqlx::query("ALTER TABLE equipments DROP CONSTRAINT reject_initial_slot").execute(&f.pool).await.unwrap();
+    let first = create(&p, "RosterOne").await;
+    assert_eq!((first.code, first.commit_status, first.player_id), (0, CommitStatus::Confirmed as i32, account));
+    let mut summary = first.summary.unwrap();
+    assert_eq!(summary.current_weapon_id, Some(0));
+    assert_eq!(summary.default_skins.len(), 3);
+    assert_eq!(read(&p).await, [summary.clone()]);
+    let slots: Vec<(i32, i64)> = sqlx::query_as("SELECT slot, config_id FROM equipments WHERE owner_character_id = $1 ORDER BY slot")
+        .bind(summary.character_id).fetch_all(&f.pool).await.unwrap();
+    assert_eq!(slots, (0..6).map(|slot| (slot, 0)).collect::<Vec<_>>());
+    let duplicate = create(&p, "RosterOne").await;
+    assert_eq!((duplicate.code, duplicate.commit_status, duplicate.player_id), (1, CommitStatus::Rejected as i32, 0));
+    assert!(duplicate.summary.is_none());
+    // 未决创角由另一事务持有账号锁，列表必须等它结束，再从后续语句读取新角色。
+    let mut tx = f.pool.begin().await.unwrap();
+    let blocker = sqlx::query_scalar::<_, i32>("SELECT pg_backend_pid()").fetch_one(&mut *tx).await.unwrap();
+    sqlx::query("SELECT id FROM accounts WHERE id = $1 FOR UPDATE").bind(account).fetch_one(&mut *tx).await.unwrap();
+    let second_id = sqlx::query_scalar::<_, i64>("INSERT INTO characters (player_id, name, class_id, profession_id, hair_fashion_id, clothes_fashion_id, skin_fashion_id) VALUES ($1, 'RosterTwo', 1, 1, 101004, 101002, 101007) RETURNING id")
+        .bind(account).fetch_one(&mut *tx).await.unwrap();
+    sqlx::query("INSERT INTO character_fashions (character_id, position, config_id, worn) VALUES ($1, 2, 11, true), ($1, 2, 12, false)")
+        .bind(summary.character_id).execute(&mut *tx).await.unwrap();
+    let reader = p.clone();
+    let pending = tokio::spawn(async move { reader.on_client_request(MessageType::GameFetchCharacterListReq(FetchCharacterListReq {})).await.unwrap() });
+    blocked_on(f, blocker, 1, "%FROM accounts%FOR UPDATE%").await;
+    assert!(!pending.is_finished());
+    tx.commit().await.unwrap();
+    let MessageType::GameFetchCharacterListResp(reply) = pending.await.unwrap() else { panic!("wrong roster response") };
+    assert_eq!(reply.code, 0);
+    let roster = reply.roster.unwrap();
+    assert_eq!(roster.player_id, account);
+    assert_eq!(roster.characters.len(), 2);
+    summary.worn_fashions = vec![TownFashionItem {position: 2, config_id: 11}];
+    assert_eq!(roster.characters[0], summary);
+    assert_eq!(roster.characters[1].character_id, second_id);
+    assert!(p.selected_character().is_none());
+    sqlx::query("UPDATE server_settings SET value_int=2 WHERE key='max_character_count'").execute(&f.pool).await.unwrap();
+    let full = create(&p, "RosterThree").await;
+    assert_eq!((full.code, full.commit_status), (2, CommitStatus::Rejected as i32));
+    assert_eq!(read(&p).await, roster.characters);
+    sqlx::query("UPDATE server_settings SET value_int=1 WHERE key='max_character_count'").execute(&f.pool).await.unwrap();
+    let invalid = p.handle_fetch_character_list(FetchCharacterListReq {}).await;
+    assert_eq!(invalid.code, -1);
+    assert!(invalid.roster.is_none());
+    p.on_stop().await;
 }

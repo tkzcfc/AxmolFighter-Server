@@ -4,7 +4,6 @@ mod account;
 #[cfg(test)]
 pub(crate) use account::VerifiedLogin;
 mod character;
-mod fashion_defaults;
 #[cfg(test)]
 mod pg_test_support;
 mod profession;
@@ -66,6 +65,17 @@ pub(crate) struct StorageSeamHandles {
     pub go: tokio::sync::oneshot::Sender<()>,
     pub done: tokio::sync::oneshot::Receiver<()>,
 }
+
+/// 只有数据库明确报告事务回滚或约束冲突，才能把 COMMIT 失败视为未提交。
+fn failed_commit_status(error: &sqlx::Error) -> protocol::types::CommitStatus {
+    use protocol::types::CommitStatus;
+    let code = error.as_database_error().and_then(|e| e.code());
+    match code.as_deref() {
+        Some("40001" | "40P01" | "23502" | "23503" | "23505" | "23514" | "23P01") => CommitStatus::Rejected,
+        _ => CommitStatus::Unknown,
+    }
+}
+
 
 fn same_selection(c: &CharacterInfo, expected: &CharacterInfo) -> bool {
     c.character_id == expected.character_id
