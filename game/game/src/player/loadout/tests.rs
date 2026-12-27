@@ -126,6 +126,7 @@ async fn rejected_writes(
 #[tokio::test]
 async fn all_writes_share_identity_profession_transition_and_battle_checks() {
     let player = fixture(1).await;
+    let original = player.selected_character().unwrap();
     rejected_writes(&player, 99, 1, 2).await;
     rejected_writes(&player, 11, 12, 8).await;
     rejected_writes(&player, 11, 0, 8).await;
@@ -135,6 +136,10 @@ async fn all_writes_share_identity_profession_transition_and_battle_checks() {
     rejected_writes(&player, 11, 1, -1).await;
     player.shared.domain.battle.bind_battle_session(42, 5, 1);
     rejected_writes(&player, 11, 1, 405).await;
+    assert!(Arc::ptr_eq(
+        &original,
+        &player.selected_character().unwrap()
+    ));
     player.shared.account.clear_selection(42);
     rejected_writes(&player, 11, 1, 2).await;
     player
@@ -147,6 +152,32 @@ async fn all_writes_share_identity_profession_transition_and_battle_checks() {
     rejected_writes(&player, 11, 1, 401).await;
     *player.account_id.lock().unwrap() = None;
     rejected_writes(&player, 11, 1, 401).await;
+}
+
+#[tokio::test]
+async fn stale_loadout_only_blocks_the_original_live_selection() {
+    let player = fixture(1).await;
+    let (original, selected) = player.ready_selection().unwrap();
+    player
+        .shared
+        .account
+        .seed_selection_for_test(100, 42, (*selected).clone());
+    let (latest, current) = player.ready_selection().unwrap();
+    assert_ne!(latest, original);
+    player.reject_stale_loadout(original);
+    assert!(Arc::ptr_eq(&current, &player.selected_character().unwrap()));
+
+    let error = player.reject_stale_loadout(latest);
+    assert_eq!(
+        (error.code, error.status, error.character_id),
+        (412, CommitStatus::Rejected, 0)
+    );
+    assert_eq!(player.captured_selection(), Some(latest));
+    assert!(player.ready_selection().is_none());
+    assert!(player.shared.account.character_for_session(42).is_none());
+    assert!(player.build_town_appearance().is_err());
+    assert!(!player.confirm_loadout(latest, &current, None, &advanced(&player)));
+    rejected_writes(&player, 11, 1, 2).await;
 }
 
 #[tokio::test]

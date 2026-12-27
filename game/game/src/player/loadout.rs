@@ -11,7 +11,7 @@ use super::{PlayerSessionDelegate, character::response_fits, failed_commit_statu
 use crate::account::{SelectedCharacter, SelectionRef};
 use crate::game_shared::GameShared;
 use crate::repository::skills::{self, Loadout, WeaponId};
-use crate::tables::{ProfessionChange, ProfessionId};
+use crate::tables::{GameTables, ProfessionChange, ProfessionId};
 
 #[cfg(test)]
 pub(super) mod tests;
@@ -52,6 +52,21 @@ fn apply_loadout(character: &mut CharacterInfo, confirmed: &Loadout) {
     character.profession_id = confirmed.profession.0;
     character.current_weapon_id = Some(confirmed.weapon.0);
     character.skill_slots.clone_from(&confirmed.slots);
+}
+
+// 即使请求只改一个字段，也要确认旧装配整组仍合法。零行和残缺技能栏都不能借写入补档。
+fn matches_selection(tables: &GameTables, saved: &Loadout, selected: &CharacterInfo) -> bool {
+    saved.class.0 == selected.class_id
+        && saved.profession.0 == selected.profession_id
+        && Some(saved.weapon.0) == selected.current_weapon_id
+        && saved.slots == selected.skill_slots
+        && tables
+            .validate_profession(saved.class, saved.profession)
+            .is_ok()
+        && tables
+            .validate_weapon_selection(saved.profession.0, saved.weapon.0)
+            .is_ok()
+        && skills::validate_slots(tables, &saved.slots).is_ok()
 }
 
 impl PlayerSessionDelegate {
@@ -107,9 +122,6 @@ impl PlayerSessionDelegate {
         if character.profession_id != expected.0 {
             return Err((8, "profession changed; reload character").into());
         }
-        if character.current_weapon_id.is_none() {
-            return Err((409, "missing current weapon; reload character").into());
-        }
         let tables = &self.shared.tables;
         match &mut edit {
             Edit::Slots(slots) => {
@@ -121,6 +133,9 @@ impl PlayerSessionDelegate {
                 .validate_weapon_selection(expected.0, weapon.0)
                 .map_err(|_| (3, "invalid weapon selection"))?,
             Edit::Profession(_) => {}
+        }
+        if character.current_weapon_id.is_none() {
+            return Err(self.reject_stale_loadout(owner));
         }
         let original_party = self
             .shared
@@ -152,6 +167,16 @@ impl PlayerSessionDelegate {
         .await
     }
 
+    /// 原档失效时没有写入，也不能继续凭旧装配入战。只封闭原选角，重登选角后重新发布快照。
+    fn reject_stale_loadout(&self, owner: SelectionRef) -> Failure {
+        self.with_live_selection(owner, |records| records.require_reload(owner));
+        (
+            412,
+            "loadout is no longer valid; sign in again and select a character",
+        )
+            .into()
+    }
+
     async fn prepare_loadout(
         &self,
         tx: &mut Transaction<'_, Postgres>,
@@ -159,37 +184,12 @@ impl PlayerSessionDelegate {
         selected: &SelectedCharacter,
         edit: Edit,
     ) -> Result<Loadout, Failure> {
-        let current = skills::lock_loadout(tx, owner)
-            .await?
-            .ok_or((2, "character not found or not owned by this account"))?;
         let tables = &self.shared.tables;
         let original = &selected.character;
-        if current.class.0 != original.class_id
-            || current.profession.0 != original.profession_id
-            || tables
-                .validate_profession(current.class, current.profession)
-                .is_err()
-        {
-            return Err((8, "invalid or changed profession").into());
-        }
-        if original.current_weapon_id != Some(current.weapon.0)
-            || tables
-                .validate_weapon_selection(current.profession.0, current.weapon.0)
-                .is_err()
-        {
-            let code = if matches!(edit, Edit::Profession(_)) {
-                9
-            } else {
-                409
-            };
-            return Err((code, "invalid or changed current weapon; reload character").into());
-        }
-        // 父行可能仍与请求相符，但旧存档的槽位可能残缺，不能借转职或手动保存覆盖。
-        if skills::validate_slots(tables, &current.slots).is_err()
-            || current.slots != original.skill_slots
-        {
-            return Err((409, "invalid or changed skill slots; reload character").into());
-        }
+        let current = skills::lock_loadout(tx, owner)
+            .await?
+            .filter(|saved| matches_selection(tables, saved, original))
+            .ok_or_else(|| self.reject_stale_loadout(owner))?;
         let mut target = current.clone();
         match edit {
             Edit::Slots(slots) => target.slots = slots,

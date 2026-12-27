@@ -392,6 +392,7 @@ async fn progress_postgres_weapon_rechecks_locked_profession() {
     let f = Fixture::new().await;
     let p = f.player(42, f.shared()).await;
     assert_eq!(consistent(&p).await.character.current_weapon_id, Some(0));
+    let original = p.captured_selection().unwrap();
     let mut tx = f.pool.begin().await.unwrap();
     let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
         .fetch_one(&mut *tx)
@@ -417,9 +418,11 @@ async fn progress_postgres_weapon_rechecks_locked_profession() {
         409
     );
     assert!(!writer.is_finished());
-    sqlx::query("UPDATE characters SET profession_id=1 WHERE id=$1")
+    let version: String = sqlx::query_scalar(
+        "UPDATE characters SET profession_id=1 WHERE id=$1 RETURNING xmin::text || ':' || ctid::text",
+    )
         .bind(f.character)
-        .execute(&mut *tx)
+        .fetch_one(&mut *tx)
         .await
         .unwrap();
     tx.commit().await.unwrap();
@@ -428,12 +431,24 @@ async fn progress_postgres_weapon_rechecks_locked_profession() {
         (
             response.code,
             response.commit_status(),
-            response.character_id
+            response.character_id,
+            response.profession_id,
+            response.current_weapon_id
         ),
-        (8, CommitStatus::Rejected, 0)
+        (412, CommitStatus::Rejected, 0, 0, None)
     );
-    assert_eq!(response.current_weapon_id, None);
-    assert_eq!(consistent(&p).await.character.current_weapon_id, Some(0));
+    assert_eq!(p.captured_selection(), Some(original));
+    assert!(p.ready_selection().is_none());
+    assert!(
+        p.shared
+            .account
+            .character_for_session(p.session_id)
+            .is_none()
+    );
+    let saved: (i32, i32, String) = sqlx::query_as(
+        "SELECT profession_id,current_weapon_id,xmin::text || ':' || ctid::text FROM characters WHERE id=$1",
+    ).bind(f.character).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(saved, (1, 0, version));
     drop(p);
     f.clean().await;
 }

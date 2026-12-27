@@ -85,7 +85,20 @@ mod tests {
         assert!(p.confirm_selection(identity, &selected, |next| {
             next.character.current_weapon_id = None
         }));
-        assert_eq!(p.handle_weapon_select(request()).await.code, 409);
+        let invalid = p.handle_weapon_select(request()).await;
+        assert_eq!(
+            (
+                invalid.code,
+                invalid.commit_status,
+                invalid.character_id,
+                invalid.profession_id,
+                invalid.current_weapon_id
+            ),
+            (412, CommitStatus::Rejected as i32, 0, 0, None)
+        );
+        assert_eq!(p.captured_selection(), Some(identity));
+        assert!(p.ready_selection().is_none());
+        assert_eq!(p.handle_weapon_select(request()).await.code, 2);
         p.revoke_identity();
         assert_eq!(p.handle_weapon_select(request()).await.code, 401);
     }
