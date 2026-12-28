@@ -2,6 +2,7 @@
 
 #include "framework/Protocol.h"
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -31,12 +32,12 @@ void writeU16BE(std::string& data, std::size_t offset, std::uint16_t value);
 void writeU32BE(std::string& data, std::size_t offset, std::uint32_t value);
 void writeI32BE(std::string& data, std::size_t offset, std::int32_t value);
 
-std::string encodeBackendFrame(std::uint8_t cmd,
-                               std::uint16_t msgId,
-                               std::int32_t serial,
-                               std::uint32_t sessionId,
-                               const char* payload,
-                               std::size_t payloadLen);
+std::optional<std::string> encodeBackendFrame(std::uint8_t cmd,
+                                              std::uint16_t msgId,
+                                              std::int32_t serial,
+                                              std::uint32_t sessionId,
+                                              const char* payload,
+                                              std::size_t payloadLen);
 
 bool decodeBackendFrame(std::string_view data, BackendFrame& frame, std::string* error = nullptr);
 bool decodeBackendFrameBody(std::string_view data, BackendFrame& frame, std::string* error = nullptr);

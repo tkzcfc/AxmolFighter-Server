@@ -6,7 +6,9 @@ gateway 是客户端唯一入口，也是所有后端服务的注册与路由点
 
 - 监听 `client_listen`（默认 `0.0.0.0:17000`）接受客户端连接。
 - 监听 `internal_listen`（默认 `127.0.0.1:17100`）接受 game / battle / town 注册。
-- 客户端帧为 11 字节头：`len:u32 cmd:u8 msg_id:u16 serial:i32`；后端帧多一个 `session_id:u32`（15 字节）。gateway 按 `msg_id` 路由，`serial` 区分请求 / 响应 / 推送。
+- 帧头按大端序编码。客户端帧头为 `len:u32 cmd:u8 msg_id:u16 serial:i32 compression:u8`（12 字节），后端帧头追加 `session_id:u32`（16 字节）。`len` 包含帧头。gateway 按 `msg_id` 路由，`serial` 区分请求、响应和推送。
+- 两种帧的 `compression` 均在偏移 11（从 0 起算）。当前只发送和接收 `0`，表示不压缩。非零值在[共享编解码器](../backend-framework/src/codec.rs)中被拒绝。各服务与客户端需同时更新。
+- 每帧最多 1 MiB。发给网关的控制载荷最多 1,048,564 字节。业务载荷最多 1,048,560 字节，添加会话号后超限时只关闭违规客户端。服务间转发另计内层帧、转发消息及外层头。重写路由后超限的请求通过网关错误 413 结束，不向目标写入超长帧。
 - 维护客户端会话与后端实例的绑定。客户端业务消息固定路由到当前唯一的 game；battle / town 必须先由 game 把会话绑定到具体实例，未绑定的客户端消息不会转发。
 - gateway 是**单点故障源（SPOF）**，同时只支持一个 game 和一个 town；battle 可以有多个实例。
 - 当前只使用 TCP。gateway 没有启用 TLS、KCP 或 UDP，客户端也不应假设这些传输可用。

@@ -3,11 +3,10 @@ use tracing::{debug, warn};
 
 use base::net::WriterMessage;
 use protocol::gateway_internal::{BindServiceReq, BindServiceResp};
-use protocol::message_map::{MessageType, encode_message};
+use protocol::message_map::MessageType;
 
-use crate::codec::{encode_backend_frame, response_serial};
+use crate::codec::{encode_control_frame, response_serial};
 use crate::context::GatewayContext;
-use crate::frame_cmd::BACKEND_CMD_CONTROL;
 use crate::server_registry::{BindCandidate, service_id_from_wire};
 
 const BIND_OK: u32 = 0;
@@ -170,15 +169,17 @@ impl BindManager {
             code,
             message: message.to_string(),
         };
-        let (msg_id, payload) =
-            encode_message(&MessageType::GatewayInternalBindServiceResp(resp)).unwrap();
-        let data = encode_backend_frame(
-            BACKEND_CMD_CONTROL,
-            msg_id as u16,
+        let data = match encode_control_frame(
+            MessageType::GatewayInternalBindServiceResp(resp),
             response_serial,
             req.session_id,
-            &payload,
-        );
+        ) {
+            Ok(data) => data,
+            Err(err) => {
+                warn!("failed to encode bind result: {err}");
+                return;
+            }
+        };
         let _ = tx.send(WriterMessage::Send(data, true));
     }
 }

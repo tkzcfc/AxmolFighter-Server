@@ -199,6 +199,7 @@ async fn duel_rollback_cancels_owner_before_unbinding_and_clearing_records() {
                 0,
                 &response.payload,
             )
+            .unwrap()
             .to_vec(),
         });
         let mut outer = rpc_response(0, forwarded);

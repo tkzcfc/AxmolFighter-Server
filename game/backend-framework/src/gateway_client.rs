@@ -191,7 +191,7 @@ impl GatewayClient {
             REGISTER_SERIAL,
             0,
             &reg_payload,
-        );
+        )?;
         stream.write_all(&reg_frame).await?;
         stream.flush().await?;
         info!(
@@ -233,7 +233,7 @@ impl GatewayClient {
                                 0,
                                 frame.session_id,
                                 &pong_payload,
-                            );
+                            )?;
                             stream.write_all(&pong_frame).await?;
                             stream.flush().await?;
                         }
@@ -335,7 +335,7 @@ mod tests {
 
     fn encode_msg(cmd: u8, serial: i32, session_id: u32, msg: &MessageType) -> Bytes {
         let (msg_id, payload) = encode_message(msg).expect("encode test message");
-        encode_frame(cmd, msg_id as u16, serial, session_id, &payload)
+        encode_frame(cmd, msg_id as u16, serial, session_id, &payload).unwrap()
     }
 
     fn ping_frame(nonce: u64) -> Bytes {

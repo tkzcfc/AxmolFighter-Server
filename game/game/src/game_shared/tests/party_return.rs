@@ -253,6 +253,7 @@ async fn exercise_monotonic_party_return(lose_enter_response: bool, restart_town
                         0,
                         &payload,
                     )
+                    .unwrap()
                     .to_vec(),
                 }
                 .into();

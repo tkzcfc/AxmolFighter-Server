@@ -371,6 +371,7 @@ fn reply_from_town_instance(
                 0,
                 &response.payload,
             )
+            .unwrap()
             .to_vec(),
         }),
     ));

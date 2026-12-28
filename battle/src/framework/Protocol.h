@@ -6,9 +6,15 @@
 namespace battle
 {
 
-inline constexpr std::size_t kBackendFrameHeaderSize = 15;
-inline constexpr std::size_t kBackendFrameBodyHeaderSize = 11;
+inline constexpr std::size_t kFrameLengthSize = 4;
+inline constexpr std::size_t kFrameCompressionOffset = 11;
+inline constexpr std::size_t kBackendSessionIdOffset = kFrameCompressionOffset + 1;
+inline constexpr std::size_t kBackendFrameHeaderSize = kBackendSessionIdOffset + 4;
+inline constexpr std::size_t kBackendFrameBodyHeaderSize = kBackendFrameHeaderSize - kFrameLengthSize;
 inline constexpr std::uint32_t kMaxBackendPacketSize = 1024 * 1024;
+inline constexpr std::size_t kMaxBackendPayloadSize = kMaxBackendPacketSize - kBackendFrameHeaderSize;
+
+inline constexpr std::uint8_t kFrameCompressionNone = 0;
 
 inline constexpr std::uint8_t kBackendCmdBusiness = 101;
 inline constexpr std::uint8_t kBackendCmdControl = 102;

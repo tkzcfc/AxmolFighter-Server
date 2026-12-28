@@ -51,6 +51,7 @@ fn respond(session: &BackendSession, forward: ForwardToServerReq, serial: i32, m
             0,
             &response.payload,
         )
+        .unwrap()
         .to_vec(),
     };
     session.handle_control_frame(rpc_response(0, reply.into()));

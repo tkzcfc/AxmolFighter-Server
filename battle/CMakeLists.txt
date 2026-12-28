@@ -191,6 +191,7 @@ if(BATTLE_TEST_SOURCES)
     target_sources(battle_tests PRIVATE
         src/BattleConfigLoader.cpp
         src/BattleConfigLoader.h
+        src/framework/BackendCodec.cpp
     )
     target_link_libraries(battle_tests PRIVATE battle_core yasio)
     target_compile_definitions(battle_tests PRIVATE

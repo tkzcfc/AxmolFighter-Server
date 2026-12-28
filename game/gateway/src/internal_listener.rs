@@ -23,7 +23,8 @@ use base::net::{WriterMessage, session_delegate::SessionDelegate};
 
 use crate::bind_manager::BindRequester;
 use crate::codec::{
-    encode_backend_frame, encode_client_frame, response_serial, try_extract_backend_frame,
+    encode_backend_frame, encode_client_frame, encode_control_frame, encode_gateway_message,
+    response_serial, try_extract_backend_frame,
 };
 use crate::context::GatewayContext;
 use crate::frame_cmd::*;
@@ -42,6 +43,8 @@ const SERVER_REG_ERR_AUTH: u32 = 4;
 
 // 转发失败,目标 service_id 超出范围
 const FORWARD_ERR_INVALID_SERVICE_ID: u32 = 4;
+// 网关写入实际转发身份后，封套超过帧长上限。
+const FORWARD_ERR_FRAME_TOO_LARGE: u32 = 413;
 
 // 解绑失败,service_id 超出范围
 const UNBIND_ERR_INVALID_SERVICE_ID: u32 = 1;
@@ -151,11 +154,19 @@ impl InternalDelegate {
             return;
         }
 
-        let data = Self::service_status_frame(service_id, instance_id, online);
-        self.ctx.sessions.send_to_client(session_id, data);
+        match Self::service_status_frame(service_id, instance_id, online) {
+            Ok(data) => {
+                self.ctx.sessions.send_to_client(session_id, data);
+            }
+            Err(err) => warn!("failed to encode service status: {err}"),
+        }
     }
 
-    fn service_status_frame(service_id: u8, instance_id: u32, online: bool) -> Bytes {
+    fn service_status_frame(
+        service_id: u8,
+        instance_id: u32,
+        online: bool,
+    ) -> anyhow::Result<Bytes> {
         let push = ServerStatusPush {
             services: vec![GatewayServiceStatus {
                 service_id: service_id as u32,
@@ -163,9 +174,7 @@ impl InternalDelegate {
                 online,
             }],
         };
-        let (msg_id, payload) =
-            encode_message(&MessageType::GatewayClientServerStatusPush(push)).unwrap();
-        encode_client_frame(CMD_GATEWAY_MESSAGE, msg_id as u16, 0, &payload)
+        encode_gateway_message(MessageType::GatewayClientServerStatusPush(push), 0)
     }
 
     fn push_service_status(&self, service_id: u8, instance_id: u32, online: bool) {
@@ -174,23 +183,18 @@ impl InternalDelegate {
             if self.service_visible_to_session(session_id, service_id, instance_id)
                 && self.ctx.sessions.is_authenticated(session_id)
             {
-                let data = frame.get_or_insert_with(|| {
+                let data = match frame.get_or_insert_with(|| {
                     Self::service_status_frame(service_id, instance_id, online)
-                });
+                }) {
+                    Ok(data) => data,
+                    Err(err) => {
+                        warn!("failed to encode service status: {err}");
+                        return;
+                    }
+                };
                 self.ctx.sessions.send_to_client(session_id, data.clone());
             }
         }
-    }
-
-    fn encode_control_frame(&self, message: MessageType, serial: i32, session_id: u32) -> Bytes {
-        let (msg_id, payload) = encode_message(&message).unwrap();
-        encode_backend_frame(
-            BACKEND_CMD_CONTROL,
-            msg_id as u16,
-            serial,
-            session_id,
-            &payload,
-        )
     }
 
     fn reply_control_error_if_request(&self, serial: i32, code: u32, message: &str) {
@@ -216,8 +220,12 @@ impl InternalDelegate {
             code,
             message: message.to_string(),
         });
-        let data = self.encode_control_frame(resp, response_serial, 0);
-        let _ = tx.send(WriterMessage::Send(data, true));
+        match encode_control_frame(resp, response_serial, 0) {
+            Ok(data) => {
+                let _ = tx.send(WriterMessage::Send(data, true));
+            }
+            Err(err) => warn!("failed to encode control error reply serial={serial}: {err}"),
+        }
     }
 
     fn start_heartbeat(&mut self, tx: mpsc::UnboundedSender<WriterMessage>) {
@@ -250,11 +258,13 @@ impl InternalDelegate {
 
                 nonce = nonce.wrapping_add(1);
                 let message = MessageType::GatewayInternalServerPingReq(ServerPingReq { nonce });
-                let Some((msg_id, payload)) = encode_message(&message) else {
-                    warn!("failed to encode ServerPingReq");
-                    continue;
+                let data = match encode_control_frame(message, 0, 0) {
+                    Ok(data) => data,
+                    Err(err) => {
+                        warn!("failed to encode ServerPingReq: {err}");
+                        continue;
+                    }
                 };
-                let data = encode_backend_frame(BACKEND_CMD_CONTROL, msg_id as u16, 0, 0, &payload);
 
                 {
                     let mut state = heartbeat.lock().await;
@@ -305,8 +315,10 @@ impl SessionDelegate for InternalDelegate {
                 service_id: service_id as u32,
                 instance_id,
             });
-            let data = self.encode_control_frame(notify, 0, 0);
-            self.ctx.registry.broadcast_except(self.session_id, data);
+            match encode_control_frame(notify, 0, 0) {
+                Ok(data) => self.ctx.registry.broadcast_except(self.session_id, data),
+                Err(err) => warn!("failed to encode ServerOfflinePush: {err}"),
+            }
 
             // 先通知相关客户端，再清理绑定关系。
             self.push_service_status(service_id, instance_id, false);
@@ -324,6 +336,7 @@ impl SessionDelegate for InternalDelegate {
     ) -> anyhow::Result<Option<Bytes>> {
         match try_extract_backend_frame(buffer)? {
             Some(frame) => {
+                // 进程内记录使用 11 字节头，省略已由解码器验证的长度和压缩类型。
                 let mut out = BytesMut::with_capacity(11 + frame.payload.len());
                 out.extend_from_slice(&[frame.cmd]);
                 out.extend_from_slice(&frame.msg_id.to_be_bytes());
@@ -362,7 +375,7 @@ impl SessionDelegate for InternalDelegate {
 
         // 后端回客户端的业务包，网关只按 session 转回去。
         if cmd == BACKEND_CMD_BUSINESS {
-            let client_data = encode_client_frame(CMD_BUSINESS, msg_id, serial, &payload);
+            let client_data = encode_client_frame(CMD_BUSINESS, msg_id, serial, &payload)?;
             if !self.ctx.sessions.send_to_client(session_id, client_data) {
                 debug!(
                     "client session {} not found, dropping response msg_id={}",
@@ -435,11 +448,11 @@ impl InternalDelegate {
                         code: SERVER_REG_ERR_AUTH,
                         servers: Vec::new(),
                     };
-                    let data = self.encode_control_frame(
+                    let data = encode_control_frame(
                         MessageType::GatewayInternalServerRegResp(resp),
                         reply_serial,
                         0,
-                    );
+                    )?;
                     let _ = tx.send(WriterMessage::Send(data, true));
                     let _ = tx.send(WriterMessage::Close);
                     return Ok(());
@@ -454,11 +467,11 @@ impl InternalDelegate {
                         code: SERVER_REG_ERR_INVALID_SERVICE_ID,
                         servers: Vec::new(),
                     };
-                    let data = self.encode_control_frame(
+                    let data = encode_control_frame(
                         MessageType::GatewayInternalServerRegResp(resp),
                         reply_serial,
                         0,
-                    );
+                    )?;
                     let _ = tx.send(WriterMessage::Send(data, true));
                     let _ = tx.send(WriterMessage::Close);
                     return Ok(());
@@ -558,11 +571,11 @@ impl InternalDelegate {
                         })
                         .collect(),
                 };
-                let data = self.encode_control_frame(
+                let data = encode_control_frame(
                     MessageType::GatewayInternalServerRegResp(resp),
                     reply_serial,
                     0,
-                );
+                )?;
                 let _ = tx.send(WriterMessage::Send(data, true));
 
                 if !should_broadcast_online {
@@ -573,7 +586,7 @@ impl InternalDelegate {
                     service_id: req.service_id,
                     instance_id: req.instance_id,
                 });
-                let broadcast_data = self.encode_control_frame(notify, 0, 0);
+                let broadcast_data = encode_control_frame(notify, 0, 0)?;
                 self.ctx
                     .registry
                     .broadcast_except(self.session_id, broadcast_data);
@@ -585,7 +598,7 @@ impl InternalDelegate {
                     let online = MessageType::GatewayInternalSessionOnlinePush(SessionOnlinePush {
                         session_id: sid,
                     });
-                    let notify_data = self.encode_control_frame(online, 0, sid);
+                    let notify_data = encode_control_frame(online, 0, sid)?;
                     if let Some(tx) = &self.tx {
                         let _ = tx.send(WriterMessage::Send(notify_data, true));
                     }
@@ -724,7 +737,7 @@ impl InternalDelegate {
                             message,
                         },
                     );
-                    let data = self.encode_control_frame(resp, response_serial, 0);
+                    let data = encode_control_frame(resp, response_serial, 0)?;
                     if let Some(tx) = &self.tx {
                         let _ = tx.send(WriterMessage::Send(data, true));
                     }
@@ -742,7 +755,7 @@ impl InternalDelegate {
                             code: 0,
                         },
                     );
-                    let data = self.encode_control_frame(resp, response_serial, 0);
+                    let data = encode_control_frame(resp, response_serial, 0)?;
                     if let Some(tx) = &self.tx {
                         let _ = tx.send(WriterMessage::Send(data, true));
                     }
@@ -816,13 +829,28 @@ impl InternalDelegate {
                     warn!("failed to encode ForwardToServerReq");
                     return;
                 };
-                let forward_data = encode_backend_frame(
+                // 转发帧的实际请求序号由接收服务从内帧解析。
+                let forward_data = match encode_backend_frame(
                     BACKEND_CMD_CONTROL,
                     forward_msg_id as u16,
-                    0, // 转发请求不需要回复，serial=0,实际序号在payload里面自己解析
+                    0,
                     0,
                     &forward_payload,
-                );
+                ) {
+                    Ok(data) => data,
+                    Err(err) => {
+                        warn!(
+                            "forward from service_id={} instance_id={} to service_id={} instance_id={} failed: {err}",
+                            source_service_id, source_instance_id, target_service_id, instance_id
+                        );
+                        self.reply_control_error_if_request(
+                            serial,
+                            FORWARD_ERR_FRAME_TOO_LARGE,
+                            "forwarded frame too large",
+                        );
+                        return;
+                    }
+                };
 
                 if tx.send(WriterMessage::Send(forward_data, true)).is_err() {
                     warn!(
@@ -854,10 +882,12 @@ fn auth_token_matches(provided: &str, expected: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::codec::try_extract_backend_frame;
+    use crate::codec::{try_extract_backend_frame, try_extract_client_frame};
     use crate::config::{GatewayConfig, GatewaySection};
-    use ::protocol::gateway_internal::UnbindServiceReq;
+    use ::protocol::gateway_internal::{ForwardToServerReq, UnbindServiceReq};
     use ::protocol::message_map::{MessageType, decode_message, encode_message};
+    use backend_framework::codec::{BACKEND_HEADER_SIZE, MAX_PACKET_SIZE};
+    use prost::Message;
 
     #[test]
     fn heartbeat_acknowledges_matching_nonce() {
@@ -933,7 +963,10 @@ mod tests {
             let WriterMessage::Send(b, true) = second.try_recv().unwrap() else {
                 panic!("missing second status")
             };
-            assert_eq!(a, InternalDelegate::service_status_frame(1, 7, online));
+            assert_eq!(
+                a,
+                InternalDelegate::service_status_frame(1, 7, online).unwrap()
+            );
             assert_eq!(a, b);
             assert_eq!(a.as_ptr(), b.as_ptr());
         }
@@ -982,15 +1015,126 @@ mod tests {
         delegate.tx = Some(tx);
         delegate.registered = Some((0, 1));
 
-        delegate
-            .on_recv_frame(inbound_backend_frame(BACKEND_CMD_BUSINESS, 200, 3, 42))
+        let payload = [0xaa, 0xbb];
+        let data = encode_backend_frame(BACKEND_CMD_BUSINESS, 200, 3, 42, &payload).unwrap();
+        let mut buf = BytesMut::from(data.as_ref());
+        let inbound = delegate
+            .on_try_extract_frame(&mut buf)
             .await
+            .unwrap()
             .unwrap();
+        assert!(buf.is_empty());
+        delegate.on_recv_frame(inbound).await.unwrap();
 
+        let WriterMessage::Send(data, true) = client_rx.try_recv().unwrap() else {
+            panic!("expected forwarded frame");
+        };
+        let mut buf = BytesMut::from(data.as_ref());
+        let frame = try_extract_client_frame(&mut buf).unwrap().unwrap();
+        assert_eq!(
+            (frame.cmd, frame.msg_id, frame.serial),
+            (CMD_BUSINESS, 200, 3)
+        );
+        assert_eq!(frame.payload.as_ref(), &payload);
+        assert!(buf.is_empty());
+    }
+
+    async fn receive_forward(
+        delegate: &mut InternalDelegate,
+        serial: i32,
+        req: ForwardToServerReq,
+    ) {
+        let data = encode_control_frame(
+            MessageType::GatewayInternalForwardToServerReq(req),
+            serial,
+            0,
+        )
+        .unwrap();
+        let mut buf = BytesMut::from(data.as_ref());
+        let inbound = delegate
+            .on_try_extract_frame(&mut buf)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(buf.is_empty());
+        delegate.on_recv_frame(inbound).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn server_forward_that_grows_past_limit_returns_error_only_for_request() {
+        let ctx = test_context();
+        let (peer_tx, mut peer_rx) = mpsc::unbounded_channel();
         assert!(matches!(
-            client_rx.try_recv(),
-            Ok(WriterMessage::Send(_, _))
+            ctx.registry.register(9000, 2, 1, peer_tx),
+            RegisterResult::Registered
         ));
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let mut delegate = InternalDelegate::new(ctx);
+        delegate.session_id = 9001;
+        delegate.tx = Some(tx);
+        delegate.registered = Some((1, 1));
+
+        let max_payload = MAX_PACKET_SIZE as usize - BACKEND_HEADER_SIZE;
+        let mut req = ForwardToServerReq {
+            target_service_id: 2,
+            target_instance_id: 1,
+            source_service_id: 0,
+            source_instance_id: 0,
+            payload: vec![0; max_payload],
+        };
+        let envelope_size = req.encoded_len() - req.payload.len();
+        let inner_size = max_payload - envelope_size;
+        let large_payload = vec![0xaa; inner_size - BACKEND_HEADER_SIZE];
+        req.payload = encode_backend_frame(BACKEND_CMD_BUSINESS, 200, -7, 0, &large_payload)
+            .unwrap()
+            .to_vec();
+        assert_eq!(req.encoded_len(), max_payload);
+
+        receive_forward(&mut delegate, -7, req.clone()).await;
+        assert!(peer_rx.is_empty());
+        let WriterMessage::Send(data, true) = rx.try_recv().unwrap() else {
+            panic!("expected gateway error reply");
+        };
+        let frame = try_extract_backend_frame(&mut BytesMut::from(data.as_ref()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (frame.cmd, frame.serial, frame.session_id),
+            (BACKEND_CMD_CONTROL, 7, 0)
+        );
+        assert!(matches!(
+            decode_message(frame.msg_id.into(), &frame.payload).unwrap(),
+            MessageType::GatewayClientGatewayErrorResp(GatewayErrorResp { code: 413, .. })
+        ));
+
+        req.payload = encode_backend_frame(BACKEND_CMD_BUSINESS, 200, 0, 0, &large_payload)
+            .unwrap()
+            .to_vec();
+        receive_forward(&mut delegate, 0, req.clone()).await;
+        assert!(peer_rx.is_empty());
+        assert!(rx.is_empty());
+
+        let small = encode_backend_frame(BACKEND_CMD_BUSINESS, 200, 0, 0, &[0xaa, 0xbb]).unwrap();
+        req.payload = small.to_vec();
+        receive_forward(&mut delegate, 0, req).await;
+        let WriterMessage::Send(data, true) = peer_rx.try_recv().unwrap() else {
+            panic!("expected subsequent forward");
+        };
+        let frame = try_extract_backend_frame(&mut BytesMut::from(data.as_ref()))
+            .unwrap()
+            .unwrap();
+        let MessageType::GatewayInternalForwardToServerReq(forwarded) =
+            decode_message(frame.msg_id.into(), &frame.payload).unwrap()
+        else {
+            panic!("expected forward envelope");
+        };
+        assert_eq!((frame.cmd, frame.serial), (BACKEND_CMD_CONTROL, 0));
+        assert_eq!(
+            (forwarded.source_service_id, forwarded.source_instance_id),
+            (1, 1)
+        );
+        assert_eq!(forwarded.payload, small);
+        assert!(rx.is_empty());
     }
 
     #[tokio::test]

@@ -321,6 +321,7 @@ mod tests {
                 inner.session_id,
                 &inner.payload,
             )
+            .unwrap()
             .to_vec(),
             source_service_id: 2,
             source_instance_id: 3,

@@ -43,20 +43,24 @@ void writeI32BE(std::string& data, std::size_t offset, std::int32_t value)
     writeU32BE(data, offset, static_cast<std::uint32_t>(value));
 }
 
-std::string encodeBackendFrame(std::uint8_t cmd,
-                               std::uint16_t msgId,
-                               std::int32_t serial,
-                               std::uint32_t sessionId,
-                               const char* payload,
-                               std::size_t payloadLen)
+std::optional<std::string> encodeBackendFrame(std::uint8_t cmd,
+                                              std::uint16_t msgId,
+                                              std::int32_t serial,
+                                              std::uint32_t sessionId,
+                                              const char* payload,
+                                              std::size_t payloadLen)
 {
+    if (payloadLen > kMaxBackendPayloadSize)
+        return std::nullopt;
+
     const auto frameLen = static_cast<std::uint32_t>(kBackendFrameHeaderSize + payloadLen);
     std::string frame(frameLen, '\0');
     writeU32BE(frame, 0, frameLen);
     frame[4] = static_cast<char>(cmd);
     writeU16BE(frame, 5, msgId);
     writeI32BE(frame, 7, serial);
-    writeU32BE(frame, 11, sessionId);
+    frame[kFrameCompressionOffset] = static_cast<char>(kFrameCompressionNone);
+    writeU32BE(frame, kBackendSessionIdOffset, sessionId);
     if (payloadLen > 0)
         std::memcpy(frame.data() + kBackendFrameHeaderSize, payload, payloadLen);
     return frame;
@@ -70,11 +74,24 @@ bool decodeBackendFrameBody(std::string_view data, BackendFrame& frame, std::str
             *error = "backend frame body too short";
         return false;
     }
+    if (data.size() > kMaxBackendPacketSize - kFrameLengthSize)
+    {
+        if (error)
+            *error = "backend frame body too large";
+        return false;
+    }
+    const auto compression = static_cast<std::uint8_t>(data[kFrameCompressionOffset - kFrameLengthSize]);
+    if (compression != kFrameCompressionNone)
+    {
+        if (error)
+            *error = "unsupported frame compression type: " + std::to_string(compression);
+        return false;
+    }
 
     frame.cmd = static_cast<std::uint8_t>(data[0]);
     frame.msgId = readU16BE(data.data() + 1);
     frame.serial = readI32BE(data.data() + 3);
-    frame.sessionId = readU32BE(data.data() + 7);
+    frame.sessionId = readU32BE(data.data() + kBackendSessionIdOffset - kFrameLengthSize);
     frame.payload = std::string_view(data.data() + kBackendFrameBodyHeaderSize,
                                      data.size() - kBackendFrameBodyHeaderSize);
     return true;
@@ -109,8 +126,7 @@ bool decodeBackendFrame(std::string_view data, BackendFrame& frame, std::string*
         return false;
     }
 
-    return decodeBackendFrameBody(
-        std::string_view(data.data() + 4, frameLen - 4), frame, error);
+    return decodeBackendFrameBody(data.substr(kFrameLengthSize, frameLen - kFrameLengthSize), frame, error);
 }
 
 }

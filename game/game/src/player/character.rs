@@ -773,6 +773,7 @@ pub(super) mod tests {
                     0,
                     &response.payload,
                 )
+                .unwrap()
                 .to_vec(),
             }
             .into(),
@@ -1062,6 +1063,7 @@ pub(super) mod tests {
                         0,
                         &reply.payload,
                     )
+                    .unwrap()
                     .to_vec(),
                 }
                 .into(),

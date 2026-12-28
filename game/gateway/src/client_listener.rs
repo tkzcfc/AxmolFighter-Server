@@ -5,7 +5,7 @@ use ::protocol::gateway_client::{
     GatewayErrorResp, ServerStatusPush, ServiceStatus as GatewayServiceStatus,
 };
 use ::protocol::gateway_internal::{SessionOfflinePush, SessionOnlinePush};
-use ::protocol::message_map::{MessageType, decode_message, encode_message};
+use ::protocol::message_map::{MessageType, decode_message};
 use async_trait::async_trait;
 use bytes::{Bytes, BytesMut};
 use tokio::sync::mpsc;
@@ -14,12 +14,11 @@ use tracing::{debug, warn};
 use base::net::{WriterMessage, session_delegate::SessionDelegate};
 
 use crate::codec::{
-    encode_backend_frame, encode_client_frame, response_serial, try_extract_client_frame,
+    encode_backend_frame, encode_control_frame, encode_gateway_message, response_serial,
+    try_extract_client_frame,
 };
 use crate::context::GatewayContext;
-use crate::frame_cmd::{
-    BACKEND_CMD_BUSINESS, BACKEND_CMD_CONTROL, CMD_BUSINESS, CMD_GATEWAY_MESSAGE,
-};
+use crate::frame_cmd::{BACKEND_CMD_BUSINESS, CMD_BUSINESS, CMD_GATEWAY_MESSAGE};
 use crate::router::RouteTarget;
 
 const SERVER_STATUS_REQ_MSG_ID: u16 =
@@ -107,33 +106,6 @@ impl ClientDelegate {
         ServerStatusPush { services }
     }
 
-    fn encode_status_frame(&self, serial: i32) -> Option<Bytes> {
-        let status = MessageType::GatewayClientServerStatusPush(self.build_status());
-        let (msg_id, payload) = encode_message(&status)?;
-        let response_serial = response_serial(serial).unwrap_or(0);
-        Some(encode_client_frame(
-            CMD_GATEWAY_MESSAGE,
-            msg_id as u16,
-            response_serial,
-            &payload,
-        ))
-    }
-
-    fn broadcast_session_online(&self) {
-        let notify = MessageType::GatewayInternalSessionOnlinePush(SessionOnlinePush {
-            session_id: self.session_id,
-        });
-        let (msg_id, payload) = encode_message(&notify).unwrap();
-        let data = encode_backend_frame(
-            BACKEND_CMD_CONTROL,
-            msg_id as u16,
-            0,
-            self.session_id,
-            &payload,
-        );
-        self.ctx.registry.broadcast(data);
-    }
-
     fn start_auth_timeout(&self, session_id: u32, tx: mpsc::UnboundedSender<WriterMessage>) {
         let sessions = self.ctx.sessions.clone();
         let timeout = Duration::from_secs(self.ctx.config.gateway.client_auth_timeout_secs);
@@ -151,17 +123,23 @@ impl ClientDelegate {
         });
     }
 
-    fn handle_server_status_request(&self, serial: i32) {
+    fn handle_server_status_request(&self, serial: i32) -> anyhow::Result<()> {
         // 第一次请求服务器状态时，才把连接视为真正的游戏客户端。
         if self.ctx.sessions.authenticate(self.session_id) {
-            self.broadcast_session_online();
+            let notify = MessageType::GatewayInternalSessionOnlinePush(SessionOnlinePush {
+                session_id: self.session_id,
+            });
+            self.ctx
+                .registry
+                .broadcast(encode_control_frame(notify, 0, self.session_id)?);
         }
 
-        if let Some(data) = self.encode_status_frame(serial)
-            && let Some(tx) = &self.tx
-        {
+        if let Some(tx) = &self.tx {
+            let status = MessageType::GatewayClientServerStatusPush(self.build_status());
+            let data = encode_gateway_message(status, response_serial(serial).unwrap_or(0))?;
             let _ = tx.send(WriterMessage::Send(data, true));
         }
+        Ok(())
     }
 
     fn reply_error_if_request(&self, _msg_id: u16, serial: i32, code: u32, message: &str) {
@@ -178,14 +156,16 @@ impl ClientDelegate {
                 code,
                 message: message.to_string(),
             };
-            let (gateway_msg_id, payload) =
-                encode_message(&MessageType::GatewayClientGatewayErrorResp(resp)).unwrap();
-            let data = encode_client_frame(
-                CMD_GATEWAY_MESSAGE,
-                gateway_msg_id as u16,
+            let data = match encode_gateway_message(
+                MessageType::GatewayClientGatewayErrorResp(resp),
                 reply_serial,
-                &payload,
-            );
+            ) {
+                Ok(data) => data,
+                Err(err) => {
+                    warn!("failed to encode gateway error response: {err}");
+                    return;
+                }
+            };
             let _ = tx.send(WriterMessage::Send(data, true));
         }
     }
@@ -225,14 +205,7 @@ impl SessionDelegate for ClientDelegate {
             let notify = MessageType::GatewayInternalSessionOfflinePush(SessionOfflinePush {
                 session_id: self.session_id,
             });
-            let (msg_id, payload) = encode_message(&notify).unwrap();
-            let data = encode_backend_frame(
-                BACKEND_CMD_CONTROL,
-                msg_id as u16,
-                0,
-                self.session_id,
-                &payload,
-            );
+            let data = encode_control_frame(notify, 0, self.session_id)?;
             self.ctx.registry.broadcast(data);
         }
 
@@ -245,6 +218,7 @@ impl SessionDelegate for ClientDelegate {
     ) -> anyhow::Result<Option<Bytes>> {
         match try_extract_client_frame(buffer)? {
             Some(frame) => {
+                // 进程内记录已校验并剥离 len 和 compression，仅保留 7 字节头与载荷。
                 let mut out = BytesMut::with_capacity(7 + frame.payload.len());
                 out.extend_from_slice(&[frame.cmd]);
                 out.extend_from_slice(&frame.msg_id.to_be_bytes());
@@ -301,7 +275,7 @@ impl SessionDelegate for ClientDelegate {
 
             match decode_message(msg_id as u32, &payload) {
                 Ok(MessageType::GatewayClientServerStatusReq(_)) => {
-                    self.handle_server_status_request(serial);
+                    self.handle_server_status_request(serial)?;
                 }
                 Ok(_) | Err(_) => {
                     self.reply_error_if_request(
@@ -343,16 +317,28 @@ impl SessionDelegate for ClientDelegate {
             return Ok(());
         }
 
+        // 转发多出 session_id。拒绝不能放入后端帧的请求，只关闭发件客户端。
+        let data = match encode_backend_frame(
+            BACKEND_CMD_BUSINESS,
+            msg_id,
+            serial,
+            self.session_id,
+            &payload,
+        ) {
+            Ok(data) => data,
+            Err(err) => {
+                warn!(
+                    "client session {} sent invalid business msg_id={msg_id}, closing: {err}",
+                    self.session_id
+                );
+                self.close_for_violation();
+                return Ok(());
+            }
+        };
+
         match self.ctx.router.resolve(msg_id, self.session_id) {
             RouteTarget::Service(service_id) => {
                 if let Some(tx) = self.ctx.registry.find_by_service(service_id) {
-                    let data = encode_backend_frame(
-                        BACKEND_CMD_BUSINESS,
-                        msg_id,
-                        serial,
-                        self.session_id,
-                        &payload,
-                    );
                     let _ = tx.send(WriterMessage::Send(data, true));
                 } else {
                     warn!(
@@ -372,13 +358,6 @@ impl SessionDelegate for ClientDelegate {
                 instance_id,
             } => {
                 if let Some(tx) = self.ctx.registry.find_by_instance(service_id, instance_id) {
-                    let data = encode_backend_frame(
-                        BACKEND_CMD_BUSINESS,
-                        msg_id,
-                        serial,
-                        self.session_id,
-                        &payload,
-                    );
                     let _ = tx.send(WriterMessage::Send(data, true));
                 } else {
                     warn!(
@@ -426,10 +405,11 @@ impl SessionDelegate for ClientDelegate {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::codec::{try_extract_backend_frame, try_extract_client_frame};
+    use crate::codec::{encode_client_frame, try_extract_backend_frame, try_extract_client_frame};
     use crate::config::{GatewayConfig, GatewaySection, RouteEntry};
     use ::protocol::gateway_client::ServerStatusReq;
-    use ::protocol::message_map::decode_message;
+    use ::protocol::message_map::{decode_message, encode_message};
+    use backend_framework::codec::{BACKEND_HEADER_SIZE, CLIENT_HEADER_SIZE, MAX_PACKET_SIZE};
 
     fn test_context() -> GatewayContext {
         test_context_with_timeout(30)
@@ -700,19 +680,51 @@ mod tests {
         let ctx = test_context();
         let (mut delegate, mut backend_rx, _client_rx) = authenticated_delegate(&ctx).await;
 
-        delegate
-            .on_recv_frame(inbound_client_frame(200, -3, &[]))
+        let payload = vec![0x5a; MAX_PACKET_SIZE as usize - BACKEND_HEADER_SIZE];
+        let mut buf = BytesMut::from(
+            encode_client_frame(CMD_BUSINESS, 200, -3, &payload)
+                .unwrap()
+                .as_ref(),
+        );
+        let inbound = delegate
+            .on_try_extract_frame(&mut buf)
             .await
+            .unwrap()
             .unwrap();
-        let WriterMessage::Send(data, _) = backend_rx.try_recv().unwrap() else {
+        assert!(buf.is_empty());
+        delegate.on_recv_frame(inbound).await.unwrap();
+        let WriterMessage::Send(data, true) = backend_rx.try_recv().unwrap() else {
             panic!("expected forwarded frame");
         };
+        assert_eq!(data.len(), MAX_PACKET_SIZE as usize);
         let mut buf = BytesMut::from(data.as_ref());
         let frame = try_extract_backend_frame(&mut buf).unwrap().unwrap();
         assert_eq!(
-            (frame.cmd, frame.msg_id, frame.serial),
-            (BACKEND_CMD_BUSINESS, 200, -3)
+            (frame.cmd, frame.msg_id, frame.serial, frame.session_id),
+            (BACKEND_CMD_BUSINESS, 200, -3, 42)
         );
+        assert_eq!(frame.payload.as_ref(), payload.as_slice());
+        assert!(buf.is_empty());
+    }
+
+    #[tokio::test]
+    async fn client_request_too_large_to_forward_is_closed() {
+        let ctx = test_context();
+        let (mut delegate, mut backend_rx, mut client_rx) = authenticated_delegate(&ctx).await;
+
+        let payload = vec![0x5a; MAX_PACKET_SIZE as usize - BACKEND_HEADER_SIZE + 1];
+        let data = encode_client_frame(CMD_BUSINESS, 200, -3, &payload).unwrap();
+        assert_eq!(data.len(), CLIENT_HEADER_SIZE + payload.len());
+        assert!(data.len() <= MAX_PACKET_SIZE as usize);
+        let mut buf = BytesMut::from(data.as_ref());
+        let inbound = delegate
+            .on_try_extract_frame(&mut buf)
+            .await
+            .unwrap()
+            .unwrap();
+        delegate.on_recv_frame(inbound).await.unwrap();
+        assert!(backend_rx.try_recv().is_err());
+        assert!(matches!(client_rx.try_recv(), Ok(WriterMessage::Close)));
     }
 
     #[tokio::test]

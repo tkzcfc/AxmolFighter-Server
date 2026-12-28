@@ -78,7 +78,12 @@ bool BackendClient::sendFrame(std::uint8_t cmd,
         return false;
 
     auto frame = encodeBackendFrame(cmd, msgId, serial, sessionId, payload, payloadLen);
-    return m_service.write(m_transport, yasio::sbyte_buffer(frame.data(), frame.data() + frame.size())) >= 0;
+    if (!frame)
+    {
+        spdlog::warn("BackendClient cannot send oversized frame msg_id={} payload_bytes={}", msgId, payloadLen);
+        return false;
+    }
+    return m_service.write(m_transport, yasio::sbyte_buffer(frame->data(), frame->data() + frame->size())) >= 0;
 }
 
 bool BackendClient::bindService(std::uint32_t sessionId,
@@ -143,13 +148,24 @@ bool BackendClient::sendServerPayload(ServerSource target,
                                       std::size_t payloadLen)
 {
     auto inner = encodeBackendFrame(kBackendCmdBusiness, msgId, serial, sessionId, payload, payloadLen);
+    if (!inner)
+    {
+        spdlog::warn("BackendClient cannot forward oversized inner frame msg_id={} payload_bytes={}", msgId, payloadLen);
+        return false;
+    }
 
     PB::GatewayInternal::ForwardToServerReq req;
     req.set_target_service_id(target.serviceId);
     req.set_target_instance_id(target.instanceId);
-    req.set_payload(inner.data(), inner.size());
+    req.set_payload(std::move(*inner));
     req.set_source_service_id(m_config.serviceId);
     req.set_source_instance_id(m_config.instanceId);
+
+    if (const auto bytes = req.ByteSizeLong(); bytes > kMaxBackendPayloadSize)
+    {
+        spdlog::warn("BackendClient cannot send oversized forward envelope msg_id={} payload_bytes={}", msgId, bytes);
+        return false;
+    }
 
     std::string forwardPayload;
     if (!req.SerializeToString(&forwardPayload))
@@ -174,8 +190,8 @@ void BackendClient::openConnection()
     m_state = State::Connecting;
     m_transport = nullptr;
 
-    m_service.set_option(yasio::YOPT_C_UNPACK_PARAMS, 0, kMaxBackendPacketSize, 0, 4, 0);
-    m_service.set_option(yasio::YOPT_C_UNPACK_STRIP, 0, 4);
+    m_service.set_option(yasio::YOPT_C_UNPACK_PARAMS, 0, kMaxBackendPacketSize, 0, static_cast<int>(kFrameLengthSize), 0);
+    m_service.set_option(yasio::YOPT_C_UNPACK_STRIP, 0, static_cast<int>(kFrameLengthSize));
     m_service.set_option(yasio::YOPT_C_UNPACK_NO_BSWAP, 0, 0);
     m_service.set_option(yasio::YOPT_C_REMOTE_ENDPOINT, 0, m_config.gatewayHost.data(), m_config.gatewayPort);
 

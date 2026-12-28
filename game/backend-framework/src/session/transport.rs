@@ -40,7 +40,7 @@ impl BackendSession {
     ) -> anyhow::Result<()> {
         let (msg_id, payload) =
             encode_message(msg).ok_or_else(|| anyhow::anyhow!("failed to encode message"))?;
-        let data = encode_frame(cmd, msg_id as u16, serial, session_id, &payload);
+        let data = encode_frame(cmd, msg_id as u16, serial, session_id, &payload)?;
         let tx = self.gateway_tx.lock().unwrap();
         let sender = tx
             .as_ref()
@@ -117,7 +117,7 @@ impl BackendSession {
     ) -> anyhow::Result<()> {
         let (msg_id, payload) =
             encode_message(msg).ok_or_else(|| anyhow::anyhow!("failed to encode inner message"))?;
-        let frame = encode_frame(BACKEND_CMD_BUSINESS, msg_id as u16, serial, 0, &payload);
+        let frame = encode_frame(BACKEND_CMD_BUSINESS, msg_id as u16, serial, 0, &payload)?;
         let forward = MessageType::GatewayInternalForwardToServerReq(ForwardToServerReq {
             target_service_id: target.service_id,
             target_instance_id: target.instance_id,

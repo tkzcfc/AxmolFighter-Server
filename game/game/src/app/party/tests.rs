@@ -82,7 +82,9 @@ pub(super) fn reply(
             target_instance_id: 1,
             source_service_id: service,
             source_instance_id: instance as u32,
-            payload: encode_frame(BACKEND_CMD_BUSINESS, id as u16, -serial, 0, &payload).to_vec(),
+            payload: encode_frame(BACKEND_CMD_BUSINESS, id as u16, -serial, 0, &payload)
+                .unwrap()
+                .to_vec(),
         }
         .into();
         let (id, payload) = encode_message(&forward).unwrap();

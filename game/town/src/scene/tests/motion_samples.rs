@@ -60,7 +60,7 @@ fn state_packets_count_backend_header_and_keep_full_runs_at_exact_wire_limit() {
         let (id, payload) =
             encode_message(&MessageType::TownScenePlayerStatesPush(packet)).unwrap();
         assert_eq!(id, 30004);
-        let bytes = encode_frame(0, id as u16, 0, 11, &payload);
+        let bytes = encode_frame(0, id as u16, 0, 11, &payload).unwrap();
         assert!(bytes.len() <= MAX_PACKET_SIZE as usize);
         let mut buf = bytes.as_ref().into();
         let frame = try_extract_frame(&mut buf).unwrap().unwrap();
@@ -75,7 +75,7 @@ fn state_packets_count_backend_header_and_keep_full_runs_at_exact_wire_limit() {
     }
     assert_eq!(received, exact.push.players);
     let (_, payload) = encode_message(&MessageType::TownScenePlayerStatesPush(exact.push)).unwrap();
-    let bytes = encode_frame(0, 30004, 0, 12, &payload);
+    let bytes = encode_frame(0, 30004, 0, 12, &payload).unwrap();
     assert_eq!(bytes.len(), MAX_PACKET_SIZE as usize);
     let mut buf = bytes.as_ref().into();
     assert_eq!(try_extract_frame(&mut buf).unwrap().unwrap().session_id, 12);

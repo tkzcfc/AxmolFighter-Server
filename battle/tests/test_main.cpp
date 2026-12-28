@@ -8,6 +8,7 @@
 #include <string_view>
 
 void runBattleConfigLoaderTests();
+void runBackendCodecTests();
 void runBattleRoomTests();
 void runPartyDungeonTests();
 void runNetDuelTests();
@@ -25,6 +26,7 @@ struct Suite
 
 const Suite kSuites[] = {
     {"config", runBattleConfigLoaderTests},
+    {"codec", runBackendCodecTests},
     {"room", runBattleRoomTests},
     {"party", runPartyDungeonTests},
     {"net-duel", runNetDuelTests},
@@ -117,8 +119,8 @@ int main(int argc, char* argv[])
         return 1;
     }
 
-    // TOML 配置测试只使用临时文件，不依赖战斗资源。
-    if (suite != "config" && !battle::mountBattleContent(contentRoot))
+    // 配置文件和线路协议测试不依赖战斗资源。
+    if (suite != "config" && suite != "codec" && !battle::mountBattleContent(contentRoot))
     {
         std::fprintf(stderr, "failed to mount content at %s\n", contentRoot.c_str());
         return 1;

@@ -345,6 +345,7 @@ mod tests {
                     target_service_id: SERVICE_ID_TOWN,
                     target_instance_id: 7,
                     payload: encode_frame(BACKEND_CMD_BUSINESS, id as u16, serial, 0, &payload)
+                        .unwrap()
                         .to_vec(),
                 },
             ));

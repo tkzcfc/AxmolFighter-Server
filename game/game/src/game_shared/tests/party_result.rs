@@ -97,7 +97,9 @@ async fn exercise_party_return_dispatch(case: DispatchCase) {
             target_instance_id: 1,
             source_service_id: SERVICE_ID_BATTLE,
             source_instance_id: 4,
-            payload: encode_frame(BACKEND_CMD_BUSINESS, id as u16, 0, 0, &payload).to_vec(),
+            payload: encode_frame(BACKEND_CMD_BUSINESS, id as u16, 0, 0, &payload)
+                .unwrap()
+                .to_vec(),
         }
         .into();
         let (id, payload) = encode_message(&forward).unwrap();
@@ -496,6 +498,7 @@ async fn exercise_party_return_dispatch(case: DispatchCase) {
                     source_service_id: SERVICE_ID_TOWN,
                     source_instance_id: 3,
                     payload: encode_frame(BACKEND_CMD_BUSINESS, id as u16, -serial, 0, &payload)
+                        .unwrap()
                         .to_vec(),
                 }
                 .into();

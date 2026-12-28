@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use bytes::{Bytes, BytesMut};
+use prost::Message;
 use protocol::gateway_internal::{
     ForwardToServerReq, ServerOfflinePush, ServerOnlinePush, SessionOfflinePush, SessionOnlinePush,
 };
@@ -15,7 +16,10 @@ use tokio_util::sync::CancellationToken;
 
 use super::dispatch::CLIENT_MAILBOX_SIZE;
 use super::{BackendSession, ServerWork};
-use crate::codec::{BackendFrame, encode_frame, try_extract_frame};
+use crate::codec::{
+    BACKEND_HEADER_SIZE, BackendFrame, COMPRESSION_OFFSET, MAX_PACKET_SIZE, encode_frame,
+    try_extract_frame,
+};
 use crate::connection_identity::ConnectionIdentity;
 use crate::delegate::{BackendDelegate, common_error_response};
 use crate::handler::MessageHandler;
@@ -251,7 +255,8 @@ fn forwarded_push_req() -> ForwardToServerReq {
         inner.serial,
         inner.session_id,
         &inner.payload,
-    );
+    )
+    .unwrap();
     ForwardToServerReq {
         target_service_id: 0,
         target_instance_id: 1,
@@ -259,6 +264,67 @@ fn forwarded_push_req() -> ForwardToServerReq {
         source_service_id: 2,
         source_instance_id: 3,
     }
+}
+
+#[test]
+fn forwarded_frame_with_unknown_compression_is_not_dispatched_or_resolved() {
+    let session = BackendSession::new(0, 1);
+    let (dispatch_tx, mut dispatch_rx) = mpsc::unbounded_channel();
+    assert!(session.server_dispatch_tx.set(dispatch_tx).is_ok());
+
+    let mut invalid_push = forwarded_push_req();
+    invalid_push.payload[COMPRESSION_OFFSET] = 1;
+    session.handle_control_frame(control_push_frame(
+        MessageType::GatewayInternalForwardToServerReq(invalid_push),
+    ));
+    assert!(dispatch_rx.try_recv().is_err());
+
+    session.handle_control_frame(control_push_frame(
+        MessageType::GatewayInternalForwardToServerReq(forwarded_push_req()),
+    ));
+    let work = dispatch_rx
+        .try_recv()
+        .expect("expected valid forwarded push");
+    assert_eq!(work.inner.msg_id, appearance_push_frame().msg_id);
+    assert_eq!(work.inner.serial, 0);
+
+    let target = ServerSource::new(2, 3);
+    let request_id = session.rpc.next_request_id();
+    let (reply_tx, mut reply_rx) = oneshot::channel();
+    session
+        .rpc
+        .insert_pending(request_id, PendingOrigin::Server(target), reply_tx);
+
+    let mut invalid_reply = forwarded_push_req();
+    let reply = encode_frame(
+        BACKEND_CMD_BUSINESS,
+        work.inner.msg_id,
+        request_id,
+        0,
+        &work.inner.payload,
+    )
+    .unwrap();
+    invalid_reply.payload = reply.to_vec();
+    invalid_reply.payload[COMPRESSION_OFFSET] = 1;
+    session.handle_control_frame(control_push_frame(
+        MessageType::GatewayInternalForwardToServerReq(invalid_reply),
+    ));
+    assert!(matches!(
+        reply_rx.try_recv(),
+        Err(oneshot::error::TryRecvError::Empty)
+    ));
+
+    session.handle_control_frame(forwarded_response_frame(
+        target,
+        request_id,
+        appearance_msg(),
+    ));
+    assert!(matches!(
+        reply_rx.try_recv(),
+        Ok(PendingResponse::Message(
+            MessageType::TownInternalTownUpdateAppearanceReq(_)
+        ))
+    ));
 }
 
 async fn wait_waiting(rx: &mut mpsc::UnboundedReceiver<(u32, u64)>, sid: u32, generation: u64) {
@@ -1220,9 +1286,76 @@ fn appearance_msg() -> MessageType {
     MessageType::TownInternalTownUpdateAppearanceReq(Default::default())
 }
 
+#[tokio::test]
+async fn oversized_business_frames_and_server_envelopes_are_not_queued() {
+    let session = BackendSession::new(0, 1);
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    session.set_gateway_tx(tx);
+    let target = ServerSource::new(2, 3);
+    let max_payload = MAX_PACKET_SIZE as usize - BACKEND_HEADER_SIZE;
+    let mut large = protocol::game::CommonErrorResp {
+        code: 0,
+        message: "x".repeat(max_payload),
+    };
+    let message_overhead = large.encoded_len() - large.message.len();
+    large.message.truncate(max_payload - message_overhead + 1);
+    assert_eq!(large.encoded_len(), max_payload + 1);
+    session.send_msg(&MessageType::GameCommonErrorResp(large.clone()), 0, 42);
+    assert!(rx.is_empty());
+
+    large.message.pop();
+    let large = MessageType::GameCommonErrorResp(large);
+    let (id, payload) = encode_message(&large).unwrap();
+    assert_eq!(
+        encode_frame(BACKEND_CMD_BUSINESS, id as u16, 0, 0, &payload)
+            .unwrap()
+            .len(),
+        MAX_PACKET_SIZE as usize
+    );
+    assert!(session.send_server_msg(target, &large, 0).is_err());
+    assert!(rx.is_empty());
+    let result = session
+        .request_server_timeout(target, large, Duration::from_secs(1))
+        .await;
+    assert!(matches!(result, Err(RpcError::Send(message)) if message.contains("frame too large")));
+    assert!(rx.is_empty());
+
+    session.send_msg(&appearance_msg(), 0, 42);
+    let data = rx.try_recv().unwrap();
+    let frame = try_extract_frame(&mut BytesMut::from(data.as_ref()))
+        .unwrap()
+        .unwrap();
+    assert_eq!((frame.cmd, frame.session_id), (BACKEND_CMD_BUSINESS, 42));
+    session
+        .send_server_msg(target, &appearance_msg(), 0)
+        .unwrap();
+    let data = rx.try_recv().unwrap();
+    let frame = try_extract_frame(&mut BytesMut::from(data.as_ref()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(frame.cmd, BACKEND_CMD_CONTROL);
+    let MessageType::GatewayInternalForwardToServerReq(forwarded) =
+        decode_message(frame.msg_id.into(), &frame.payload).unwrap()
+    else {
+        panic!("expected forward envelope");
+    };
+    assert_eq!(
+        (forwarded.target_service_id, forwarded.target_instance_id),
+        (target.service_id, target.instance_id)
+    );
+    let inner = try_extract_frame(&mut BytesMut::from(forwarded.payload.as_slice()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(inner.cmd, BACKEND_CMD_BUSINESS);
+    assert!(matches!(
+        decode_message(inner.msg_id.into(), &inner.payload).unwrap(),
+        MessageType::TownInternalTownUpdateAppearanceReq(_)
+    ));
+}
+
 fn forwarded_response_frame(source: ServerSource, serial: i32, msg: MessageType) -> BackendFrame {
     let (msg_id, payload) = encode_message(&msg).unwrap();
-    let inner = encode_frame(BACKEND_CMD_BUSINESS, msg_id as u16, serial, 0, &payload);
+    let inner = encode_frame(BACKEND_CMD_BUSINESS, msg_id as u16, serial, 0, &payload).unwrap();
     control_push_frame(MessageType::GatewayInternalForwardToServerReq(
         ForwardToServerReq {
             target_service_id: 0,
@@ -1314,29 +1447,33 @@ async fn request_server_rejects_wrong_forwarded_source_then_completes_on_matchin
 
 #[tokio::test]
 async fn request_server_rejects_ordinary_control_reply_but_completes_on_gateway_error() {
-    let session = BackendSession::new(0, 1);
-    let target = ServerSource::new(2, 3);
-    let (join, request_id) = spawn_request_server(&session, target).await;
+    for (code, message) in [
+        (1, "no available service"),
+        (413, "forwarded frame too large"),
+    ] {
+        let session = BackendSession::new(0, 1);
+        let target = ServerSource::new(2, 3);
+        let (join, request_id) = spawn_request_server(&session, target).await;
 
-    session.handle_control_frame(ordinary_control_reply_frame(request_id));
-    session.handle_control_frame(gateway_error_control_frame(
-        request_id,
-        1,
-        "no available service",
-    ));
+        session.handle_control_frame(ordinary_control_reply_frame(request_id));
+        session.handle_control_frame(gateway_error_control_frame(request_id, code, message));
 
-    match join.await.expect("request task") {
-        Err(RpcError::Gateway { code, message }) => {
-            assert_eq!(code, 1);
-            assert_eq!(message, "no available service");
+        match join.await.expect("request task") {
+            Err(RpcError::Gateway {
+                code: reply_code,
+                message: reply_message,
+            }) => {
+                assert_eq!(reply_code, code);
+                assert_eq!(reply_message, message);
+            }
+            Ok(_) => panic!("ordinary control reply must not complete server pending as success"),
+            Err(RpcError::Decode { msg_id, message }) => {
+                panic!(
+                    "ordinary control decode must not consume server pending msg_id={msg_id} {message}"
+                )
+            }
+            Err(err) => panic!("expected gateway error, got {err}"),
         }
-        Ok(_) => panic!("ordinary control reply must not complete server pending as success"),
-        Err(RpcError::Decode { msg_id, message }) => {
-            panic!(
-                "ordinary control decode must not consume server pending msg_id={msg_id} {message}"
-            )
-        }
-        Err(err) => panic!("expected gateway error, got {err}"),
     }
 }
 
@@ -1354,7 +1491,7 @@ async fn queued_town_enter_is_revoked_across_game_offline_and_online_on_the_same
 
     let forward = |serial, msg: MessageType| {
         let (msg_id, payload) = encode_message(&msg).unwrap();
-        let inner = encode_frame(BACKEND_CMD_BUSINESS, msg_id as u16, serial, 0, &payload);
+        let inner = encode_frame(BACKEND_CMD_BUSINESS, msg_id as u16, serial, 0, &payload).unwrap();
         session.handle_control_frame(control_push_frame(
             MessageType::GatewayInternalForwardToServerReq(ForwardToServerReq {
                 target_service_id: SERVICE_ID_TOWN,

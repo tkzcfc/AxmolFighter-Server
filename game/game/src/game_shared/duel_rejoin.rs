@@ -682,6 +682,7 @@ mod tests {
                     0,
                     &response.payload,
                 )
+                .unwrap()
                 .to_vec(),
             }
             .into(),
