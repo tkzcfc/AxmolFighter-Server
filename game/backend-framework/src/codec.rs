@@ -31,10 +31,8 @@ struct FramePrefix {
     serial: i32,
 }
 
-fn try_extract_frame_prefix(
-    buf: &mut BytesMut,
-    header_size: usize,
-) -> anyhow::Result<Option<(FramePrefix, BytesMut)>> {
+// SessionDelegate 的拆帧和分发之间只传 Bytes，保留校验后的完整线上帧。
+fn try_split_wire(buf: &mut BytesMut, header_size: usize) -> anyhow::Result<Option<Bytes>> {
     // 长度已非法时立即拒绝，不能等下一帧的字节补足本帧头。
     if buf.len() < size_of::<u32>() {
         return Ok(None);
@@ -58,48 +56,66 @@ fn try_extract_frame_prefix(
     if buf.len() < len {
         return Ok(None);
     }
-    let mut frame_data = buf.split_to(len);
-    frame_data.advance(4);
-    let cmd = frame_data.get_u8();
-    let msg_id = frame_data.get_u16();
-    let serial = frame_data.get_i32();
-    frame_data.advance(1);
-    Ok(Some((
-        FramePrefix {
-            cmd,
-            msg_id,
-            serial,
-        },
-        frame_data,
-    )))
+    Ok(Some(buf.split_to(len).freeze()))
+}
+
+fn decode_prefix(wire: &mut Bytes, header_size: usize) -> anyhow::Result<FramePrefix> {
+    anyhow::ensure!(wire.len() >= header_size, "incomplete frame header");
+    wire.advance(size_of::<u32>());
+    let prefix = FramePrefix {
+        cmd: wire.get_u8(),
+        msg_id: wire.get_u16(),
+        serial: wire.get_i32(),
+    };
+    wire.advance(size_of::<u8>()); // compression 已在拆帧时校验
+    Ok(prefix)
+}
+
+impl ClientFrame {
+    pub fn try_split_wire(buf: &mut BytesMut) -> anyhow::Result<Option<Bytes>> {
+        try_split_wire(buf, CLIENT_HEADER_SIZE)
+    }
+
+    /// 仅接收 Self::try_split_wire 返回的单帧，载荷与收包缓冲区共享内存。
+    pub fn from_validated_wire(mut wire: Bytes) -> anyhow::Result<Self> {
+        let prefix = decode_prefix(&mut wire, CLIENT_HEADER_SIZE)?;
+        Ok(Self {
+            cmd: prefix.cmd,
+            msg_id: prefix.msg_id,
+            serial: prefix.serial,
+            payload: wire,
+        })
+    }
+}
+
+impl BackendFrame {
+    pub fn try_split_wire(buf: &mut BytesMut) -> anyhow::Result<Option<Bytes>> {
+        try_split_wire(buf, BACKEND_HEADER_SIZE)
+    }
+
+    /// 仅接收 Self::try_split_wire 返回的单帧，载荷与收包缓冲区共享内存。
+    pub fn from_validated_wire(mut wire: Bytes) -> anyhow::Result<Self> {
+        let prefix = decode_prefix(&mut wire, BACKEND_HEADER_SIZE)?;
+        Ok(Self {
+            cmd: prefix.cmd,
+            msg_id: prefix.msg_id,
+            serial: prefix.serial,
+            session_id: wire.get_u32(),
+            payload: wire,
+        })
+    }
 }
 
 pub fn try_extract_client_frame(buf: &mut BytesMut) -> anyhow::Result<Option<ClientFrame>> {
-    let Some((prefix, payload)) = try_extract_frame_prefix(buf, CLIENT_HEADER_SIZE)? else {
-        return Ok(None);
-    };
-    Ok(Some(ClientFrame {
-        cmd: prefix.cmd,
-        msg_id: prefix.msg_id,
-        serial: prefix.serial,
-        payload: payload.freeze(),
-    }))
+    ClientFrame::try_split_wire(buf)?
+        .map(ClientFrame::from_validated_wire)
+        .transpose()
 }
 
 pub fn try_extract_frame(buf: &mut BytesMut) -> anyhow::Result<Option<BackendFrame>> {
-    let Some((prefix, mut frame_data)) = try_extract_frame_prefix(buf, BACKEND_HEADER_SIZE)? else {
-        return Ok(None);
-    };
-    let session_id = frame_data.get_u32();
-    let payload = frame_data.freeze();
-
-    Ok(Some(BackendFrame {
-        cmd: prefix.cmd,
-        msg_id: prefix.msg_id,
-        serial: prefix.serial,
-        session_id,
-        payload,
-    }))
+    BackendFrame::try_split_wire(buf)?
+        .map(BackendFrame::from_validated_wire)
+        .transpose()
 }
 
 /// 请求 serial(-id) 对应的响应 serial(+id)。
@@ -237,6 +253,23 @@ mod tests {
     }
 
     #[test]
+    fn coalesced_payloads_share_the_receive_buffer_after_decode() {
+        for (wire, decode, header_size) in wire_cases() {
+            let mut buf = BytesMut::from(wire);
+            buf.extend_from_slice(wire);
+            let first_payload = buf[header_size..].as_ptr();
+            let second_payload = buf[wire.len() + header_size..].as_ptr();
+            let first = decode(&mut buf).unwrap().unwrap();
+            let second = decode(&mut buf).unwrap().unwrap();
+            assert!(buf.is_empty());
+            assert_eq!(first.as_ptr(), first_payload);
+            assert_eq!(second.as_ptr(), second_payload);
+            assert_eq!(first.as_ref(), &wire[header_size..]);
+            assert_eq!(second, first);
+        }
+    }
+
+    #[test]
     fn invalid_length_is_rejected_as_soon_as_the_prefix_arrives() {
         for (_, decode, header_size) in wire_cases() {
             for length in [0, header_size as u32 - 1, MAX_PACKET_SIZE + 1] {
@@ -252,16 +285,17 @@ mod tests {
 
     #[test]
     fn frame_rejects_unknown_compression_before_waiting_for_payload() {
-        for (wire, decode, header_size) in wire_cases() {
+        for (wire, decode, _) in wire_cases() {
             for compression in [1, 255] {
-                let mut buf = BytesMut::from(&wire[..header_size]);
-                buf[COMPRESSION_OFFSET] = compression;
+                let mut buf = BytesMut::from(&wire[..COMPRESSION_OFFSET]);
+                assert!(decode(&mut buf).unwrap().is_none());
+                buf.put_u8(compression);
                 let err = decode(&mut buf).unwrap_err();
                 assert_eq!(
                     err.to_string(),
                     format!("unsupported frame compression type: {compression}")
                 );
-                assert_eq!(buf.len(), header_size);
+                assert_eq!(buf.len(), COMPRESSION_OFFSET + 1);
             }
         }
     }

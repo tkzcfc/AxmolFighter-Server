@@ -23,8 +23,8 @@ use base::net::{WriterMessage, session_delegate::SessionDelegate};
 
 use crate::bind_manager::BindRequester;
 use crate::codec::{
-    encode_backend_frame, encode_client_frame, encode_control_frame, encode_gateway_message,
-    response_serial, try_extract_backend_frame,
+    BackendFrame, encode_backend_frame, encode_client_frame, encode_control_frame,
+    encode_gateway_message, response_serial,
 };
 use crate::context::GatewayContext;
 use crate::frame_cmd::*;
@@ -334,31 +334,17 @@ impl SessionDelegate for InternalDelegate {
         &mut self,
         buffer: &mut BytesMut,
     ) -> anyhow::Result<Option<Bytes>> {
-        match try_extract_backend_frame(buffer)? {
-            Some(frame) => {
-                // 进程内记录使用 11 字节头，省略已由解码器验证的长度和压缩类型。
-                let mut out = BytesMut::with_capacity(11 + frame.payload.len());
-                out.extend_from_slice(&[frame.cmd]);
-                out.extend_from_slice(&frame.msg_id.to_be_bytes());
-                out.extend_from_slice(&frame.serial.to_be_bytes());
-                out.extend_from_slice(&frame.session_id.to_be_bytes());
-                out.extend_from_slice(&frame.payload);
-                Ok(Some(out.freeze()))
-            }
-            None => Ok(None),
-        }
+        BackendFrame::try_split_wire(buffer)
     }
 
     async fn on_recv_frame(&mut self, frame: Bytes) -> anyhow::Result<()> {
-        if frame.len() < 11 {
-            return Ok(());
-        }
-
-        let cmd = frame[0];
-        let msg_id = u16::from_be_bytes([frame[1], frame[2]]);
-        let serial = i32::from_be_bytes([frame[3], frame[4], frame[5], frame[6]]);
-        let session_id = u32::from_be_bytes([frame[7], frame[8], frame[9], frame[10]]);
-        let payload = frame.slice(11..);
+        let BackendFrame {
+            cmd,
+            msg_id,
+            serial,
+            session_id,
+            payload,
+        } = BackendFrame::from_validated_wire(frame)?;
 
         // 未完成注册的连接只允许发注册请求和心跳回包；其余帧(尤其是发往客户端的业务帧)
         // 一律视为非法连接直接断开，避免任何能连上内部端口的进程向客户端注入消息。
@@ -974,15 +960,6 @@ mod tests {
         assert!(hidden.is_empty() && unauthenticated.is_empty());
     }
 
-    fn inbound_backend_frame(cmd: u8, msg_id: u16, serial: i32, session_id: u32) -> Bytes {
-        let mut buf = BytesMut::with_capacity(11);
-        buf.extend_from_slice(&[cmd]);
-        buf.extend_from_slice(&msg_id.to_be_bytes());
-        buf.extend_from_slice(&serial.to_be_bytes());
-        buf.extend_from_slice(&session_id.to_be_bytes());
-        buf.freeze()
-    }
-
     #[tokio::test]
     async fn unregistered_business_frame_is_dropped_and_closed() {
         let ctx = test_context();
@@ -994,10 +971,8 @@ mod tests {
         delegate.session_id = 9001;
         delegate.tx = Some(tx);
 
-        delegate
-            .on_recv_frame(inbound_backend_frame(BACKEND_CMD_BUSINESS, 200, 0, 42))
-            .await
-            .unwrap();
+        let frame = encode_backend_frame(BACKEND_CMD_BUSINESS, 200, 0, 42, &[]).unwrap();
+        delegate.on_recv_frame(frame).await.unwrap();
 
         assert!(client_rx.try_recv().is_err());
         assert!(matches!(rx.try_recv(), Ok(WriterMessage::Close)));
@@ -1018,12 +993,15 @@ mod tests {
         let payload = [0xaa, 0xbb];
         let data = encode_backend_frame(BACKEND_CMD_BUSINESS, 200, 3, 42, &payload).unwrap();
         let mut buf = BytesMut::from(data.as_ref());
+        let start = buf.as_ptr();
         let inbound = delegate
             .on_try_extract_frame(&mut buf)
             .await
             .unwrap()
             .unwrap();
         assert!(buf.is_empty());
+        assert_eq!(inbound.as_ptr(), start);
+        assert_eq!(inbound, data);
         delegate.on_recv_frame(inbound).await.unwrap();
 
         let WriterMessage::Send(data, true) = client_rx.try_recv().unwrap() else {

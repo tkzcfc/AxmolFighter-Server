@@ -14,8 +14,8 @@ use tracing::{debug, warn};
 use base::net::{WriterMessage, session_delegate::SessionDelegate};
 
 use crate::codec::{
-    encode_backend_frame, encode_control_frame, encode_gateway_message, response_serial,
-    try_extract_client_frame,
+    ClientFrame, encode_backend_frame, encode_control_frame, encode_gateway_message,
+    response_serial,
 };
 use crate::context::GatewayContext;
 use crate::frame_cmd::{BACKEND_CMD_BUSINESS, CMD_BUSINESS, CMD_GATEWAY_MESSAGE};
@@ -216,29 +216,16 @@ impl SessionDelegate for ClientDelegate {
         &mut self,
         buffer: &mut BytesMut,
     ) -> anyhow::Result<Option<Bytes>> {
-        match try_extract_client_frame(buffer)? {
-            Some(frame) => {
-                // 进程内记录已校验并剥离 len 和 compression，仅保留 7 字节头与载荷。
-                let mut out = BytesMut::with_capacity(7 + frame.payload.len());
-                out.extend_from_slice(&[frame.cmd]);
-                out.extend_from_slice(&frame.msg_id.to_be_bytes());
-                out.extend_from_slice(&frame.serial.to_be_bytes());
-                out.extend_from_slice(&frame.payload);
-                Ok(Some(out.freeze()))
-            }
-            None => Ok(None),
-        }
+        ClientFrame::try_split_wire(buffer)
     }
 
     async fn on_recv_frame(&mut self, frame: Bytes) -> anyhow::Result<()> {
-        if frame.len() < 7 {
-            return Ok(());
-        }
-
-        let cmd = frame[0];
-        let msg_id = u16::from_be_bytes([frame[1], frame[2]]);
-        let serial = i32::from_be_bytes([frame[3], frame[4], frame[5], frame[6]]);
-        let payload = frame.slice(7..);
+        let ClientFrame {
+            cmd,
+            msg_id,
+            serial,
+            payload,
+        } = ClientFrame::from_validated_wire(frame)?;
 
         if !is_client_serial_valid(serial) {
             warn!(
@@ -432,20 +419,11 @@ mod tests {
     }
 
     fn inbound_client_frame(msg_id: u16, serial: i32, payload: &[u8]) -> Bytes {
-        inbound_frame(CMD_BUSINESS, msg_id, serial, payload)
+        encode_client_frame(CMD_BUSINESS, msg_id, serial, payload).unwrap()
     }
 
     fn inbound_gateway_frame(msg_id: u16, serial: i32, payload: &[u8]) -> Bytes {
-        inbound_frame(CMD_GATEWAY_MESSAGE, msg_id, serial, payload)
-    }
-
-    fn inbound_frame(cmd: u8, msg_id: u16, serial: i32, payload: &[u8]) -> Bytes {
-        let mut buf = BytesMut::with_capacity(7 + payload.len());
-        buf.extend_from_slice(&[cmd]);
-        buf.extend_from_slice(&msg_id.to_be_bytes());
-        buf.extend_from_slice(&serial.to_be_bytes());
-        buf.extend_from_slice(payload);
-        buf.freeze()
+        encode_client_frame(CMD_GATEWAY_MESSAGE, msg_id, serial, payload).unwrap()
     }
 
     fn recv_backend_message(rx: &mut mpsc::UnboundedReceiver<WriterMessage>) -> MessageType {
@@ -681,17 +659,17 @@ mod tests {
         let (mut delegate, mut backend_rx, _client_rx) = authenticated_delegate(&ctx).await;
 
         let payload = vec![0x5a; MAX_PACKET_SIZE as usize - BACKEND_HEADER_SIZE];
-        let mut buf = BytesMut::from(
-            encode_client_frame(CMD_BUSINESS, 200, -3, &payload)
-                .unwrap()
-                .as_ref(),
-        );
+        let data = inbound_client_frame(200, -3, &payload);
+        let mut buf = BytesMut::from(data.as_ref());
+        let start = buf.as_ptr();
         let inbound = delegate
             .on_try_extract_frame(&mut buf)
             .await
             .unwrap()
             .unwrap();
         assert!(buf.is_empty());
+        assert_eq!(inbound.as_ptr(), start);
+        assert_eq!(inbound, data);
         delegate.on_recv_frame(inbound).await.unwrap();
         let WriterMessage::Send(data, true) = backend_rx.try_recv().unwrap() else {
             panic!("expected forwarded frame");

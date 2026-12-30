@@ -4,7 +4,11 @@ use protocol::message_map::{MessageType, encode_message};
 use crate::frame_cmd::{BACKEND_CMD_CONTROL, CMD_GATEWAY_MESSAGE};
 
 pub use backend_framework::codec::{
-    encode_client_frame, encode_frame as encode_backend_frame, response_serial,
+    BackendFrame, ClientFrame, encode_client_frame, encode_frame as encode_backend_frame,
+    response_serial,
+};
+#[cfg(test)]
+pub use backend_framework::codec::{
     try_extract_client_frame, try_extract_frame as try_extract_backend_frame,
 };
 
