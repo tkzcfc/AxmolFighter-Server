@@ -5,7 +5,7 @@ use protocol::types::{CharacterInfo, CommitStatus, SkillSlotInfo};
 use sqlx::{Postgres, Transaction};
 use tracing::warn;
 
-use super::{PlayerSessionDelegate, failed_commit_status};
+use super::{CommitMessages, PlayerSessionDelegate};
 use crate::account::{SelectedCharacter, SelectionRef};
 use crate::repository::skills::{self, Loadout, WeaponId};
 use crate::tables::{GameTables, ProfessionChange, ProfessionId};
@@ -221,35 +221,31 @@ impl PlayerSessionDelegate {
         confirmed: Loadout,
         commit: Result<(), sqlx::Error>,
     ) -> Result<Loadout, Failure> {
-        let (status, message) = match commit {
-            Err(error) => {
-                warn!("loadout commit failed: {error}");
-                if failed_commit_status(&error) == CommitStatus::Rejected {
-                    return Err((-1, "loadout transaction rolled back").into());
+        self.finish_character_write(
+            owner,
+            commit,
+            CommitMessages {
+                operation: "loadout",
+                rolled_back: "loadout transaction rolled back",
+                unknown: "loadout commit outcome unknown",
+                needs_reload: "loadout committed; reload character",
+            },
+            || self.confirm_loadout(owner, selected, original_party, &confirmed),
+            || {
+                self.notify_town_appearance(owner);
+                if !self.project_party_profession(owner, original_party) {
+                    self.with_live_selection(owner, |records| records.require_reload(owner));
                 }
-                (CommitStatus::Unknown, "loadout commit outcome unknown")
-            }
-            Ok(()) => {
-                if self.confirm_loadout(owner, selected, original_party, &confirmed) {
-                    return Ok(confirmed);
-                }
-                (
-                    CommitStatus::CommittedNeedsReload,
-                    "loadout committed; reload character",
-                )
-            }
-        };
-        if self.reconcile_selection(owner).await
-            && !self.project_party_profession(owner, original_party)
-        {
-            self.with_live_selection(owner, |records| records.require_reload(owner));
-        }
-        Err(Failure {
-            code: 409,
-            character_id: owner.character_id,
-            status,
-            message,
-        })
+            },
+        )
+        .await
+        .map_err(|error| Failure {
+            code: error.code,
+            character_id: error.character_id(owner.character_id),
+            status: error.status,
+            message: error.message,
+        })?;
+        Ok(confirmed)
     }
 
     pub(super) fn confirm_loadout(

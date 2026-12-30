@@ -334,6 +334,35 @@ async fn cache_and_town_confirm_only_a_live_matching_loadout_and_keep_the_wardro
 }
 
 #[tokio::test]
+async fn late_loadout_commit_on_the_same_revision_cannot_republish_an_old_arc() {
+    let player = fixture(1).await;
+    let (key, original) = player.ready_selection().unwrap();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    player.shared.session.set_gateway_tx(tx);
+    player.shared.domain.town.bind_town_session(42, 7);
+    let saved = player
+        .finish_loadout(key, &original, None, advanced(&player), Ok(()))
+        .await
+        .unwrap();
+    let (current, selected) = player.ready_selection().unwrap();
+    assert_eq!(current, key);
+    assert!(!Arc::ptr_eq(&original, &selected));
+    assert_eq!(selected.character.skill_slots, saved.slots);
+    assert!(rx.try_recv().is_ok());
+
+    let late = player
+        .finish_loadout(key, &original, None, saved, Ok(()))
+        .await
+        .unwrap_err();
+    assert_eq!(late.status, CommitStatus::CommittedNeedsReload);
+    assert_eq!((late.code, late.character_id), (409, key.character_id));
+    assert_eq!(late.message, "loadout committed; reload character");
+    assert_eq!(player.captured_selection(), Some(key));
+    assert!(player.ready_selection().is_none());
+    assert!(rx.try_recv().is_err());
+}
+
+#[tokio::test]
 async fn lost_commit_with_failed_read_keeps_the_record_unusable_until_relogin() {
     let player = fixture(1).await;
     let (identity, before) = player.ready_selection().unwrap();
@@ -351,6 +380,7 @@ async fn lost_commit_with_failed_read_keeps_the_record_unusable_until_relogin() 
         (error.code, error.status, error.character_id),
         (409, CommitStatus::Unknown, 11)
     );
+    assert_eq!(error.message, "loadout commit outcome unknown");
     assert_eq!(player.captured_selection(), Some(identity));
     assert!(player.selected_character().is_none());
     assert!(player.shared.account.character_for_session(42).is_none());

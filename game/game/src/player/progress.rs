@@ -4,7 +4,7 @@ use protocol::types::CommitStatus;
 use sqlx::{Postgres, Transaction};
 use tracing::warn;
 
-use super::{PlayerSessionDelegate, character::response_fits, failed_commit_status};
+use super::{CommitMessages, PlayerSessionDelegate, character::response_fits};
 use crate::account::{SelectedCharacter, SelectionRef};
 use crate::repository::character::lock_character;
 
@@ -76,30 +76,19 @@ impl PlayerSessionDelegate {
         commit: Result<(), sqlx::Error>,
         apply: impl FnOnce(&mut SelectedCharacter),
     ) -> Result<(), WriteFailure> {
-        let (status, message) = match commit {
-            Ok(()) => {
-                if self.confirm_selection(expected, selected, apply) {
-                    return Ok(());
-                }
-                (
-                    CommitStatus::CommittedNeedsReload,
-                    "progress committed; reload character",
-                )
-            }
-            Err(error) => {
-                warn!("progress commit failed: {error}");
-                if failed_commit_status(&error) == CommitStatus::Rejected {
-                    return Err(WriteFailure::reject(-1, "progress transaction rolled back"));
-                }
-                (CommitStatus::Unknown, "progress commit outcome unknown")
-            }
-        };
-        self.reload_selection(expected).await;
-        Err(WriteFailure {
-            code: 409,
-            message,
-            status,
-        })
+        self.finish_character_write(
+            expected,
+            commit,
+            CommitMessages {
+                operation: "progress",
+                rolled_back: "progress transaction rolled back",
+                unknown: "progress commit outcome unknown",
+                needs_reload: "progress committed; reload character",
+            },
+            || self.confirm_selection(expected, selected, apply),
+            || {},
+        )
+        .await
     }
 }
 
@@ -401,6 +390,10 @@ pub(super) mod tests {
             (failure.status, failure.character_id(11)),
             (CommitStatus::Unknown, 11)
         );
+        assert_eq!(
+            (failure.code, failure.message),
+            (409, "progress commit outcome unknown")
+        );
         assert!(p.ready_selection().is_none());
         assert_eq!(
             p.handle_pet_sync(pet_req()).await.commit_status(),
@@ -417,6 +410,8 @@ pub(super) mod tests {
             .await
             .unwrap_err();
         assert_eq!(late.status, CommitStatus::CommittedNeedsReload);
+        assert_eq!((late.code, late.character_id(11)), (409, 11));
+        assert_eq!(late.message, "progress committed; reload character");
         assert!(Arc::ptr_eq(&current, &p.selected_character().unwrap()));
     }
 }

@@ -8,7 +8,7 @@ use tracing::warn;
 
 use crate::account::{SelectedCharacter, SelectionRef};
 use crate::mapping::validate_wardrobe;
-use crate::player::{PlayerSessionDelegate, character::response_fits, failed_commit_status};
+use crate::player::{CommitMessages, PlayerSessionDelegate, character::response_fits};
 use crate::repository::{
     character::load_fashions,
     fashion::{FirstWear, InstanceId, WearPlan, apply_outfit},
@@ -222,38 +222,40 @@ impl PlayerSessionDelegate {
         prepared: FashionWearResp,
         commit: Result<(), sqlx::Error>,
     ) -> FashionWearResp {
-        let (status, message) = match commit {
-            Err(error) => {
-                warn!("fashion wear commit failed: {error}");
-                if failed_commit_status(&error) == CommitStatus::Rejected {
-                    return rejected(-1, "fashion wear transaction rolled back");
-                }
-                (CommitStatus::Unknown, "fashion wear commit outcome unknown")
-            }
+        let result = self
+            .finish_character_write(
+                expected,
+                commit,
+                CommitMessages {
+                    operation: "fashion wear",
+                    rolled_back: "fashion wear transaction rolled back",
+                    unknown: "fashion wear commit outcome unknown",
+                    needs_reload: "fashion wear committed; reload character",
+                },
+                || {
+                    let wardrobe = prepared
+                        .wardrobe
+                        .as_ref()
+                        .expect("prepared wear has a wardrobe");
+                    self.confirm_selection(expected, selected, |next| {
+                        next.inventory.fashions.clone_from(&wardrobe.fashions);
+                    })
+                },
+                || self.notify_town_appearance(expected),
+            )
+            .await;
+        match result {
             Ok(()) => {
-                let wardrobe = prepared
-                    .wardrobe
-                    .as_ref()
-                    .expect("prepared wear has a wardrobe");
-                if self.confirm_selection(expected, selected, |next| {
-                    next.inventory.fashions.clone_from(&wardrobe.fashions);
-                }) {
-                    self.notify_town_appearance(expected);
-                    return prepared;
-                }
-                (
-                    CommitStatus::CommittedNeedsReload,
-                    "fashion wear committed; reload character",
-                )
+                self.notify_town_appearance(expected);
+                prepared
             }
-        };
-        self.reconcile_selection(expected).await;
-        FashionWearResp {
-            code: 409,
-            character_id: expected.character_id,
-            message: message.into(),
-            commit_status: status.into(),
-            wardrobe: None,
+            Err(error) => FashionWearResp {
+                code: error.code,
+                character_id: error.character_id(expected.character_id),
+                message: error.message.into(),
+                commit_status: error.status.into(),
+                wardrobe: None,
+            },
         }
     }
 }

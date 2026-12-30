@@ -166,6 +166,26 @@ async fn wardrobe_confirmation_requires_a_readable_snapshot_and_explicit_empty_c
 }
 
 #[tokio::test]
+async fn confirmed_wear_publishes_the_whole_wardrobe_and_notifies_town_once() {
+    let p = delegate().await;
+    let (key, selected) = p.ready_selection().unwrap();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    p.shared.session.set_gateway_tx(tx);
+    p.shared.domain.town.bind_town_session(42, 7);
+    let fashions = vec![item(1, 11, 2, true), item(2, 14, 1, false)];
+    let prepared = p
+        .prepare_wardrobe_confirmation(key, &selected, fashions.clone())
+        .unwrap();
+    let response = p
+        .finish_fashion_wear(key, &selected, prepared.clone(), Ok(()))
+        .await;
+    assert_eq!(response, prepared);
+    assert_eq!(p.selected_character().unwrap().inventory.fashions, fashions);
+    assert!(rx.try_recv().is_ok());
+    assert!(rx.try_recv().is_err());
+}
+
+#[tokio::test]
 async fn failed_reconciliation_seals_only_original_selection_and_never_notifies_town() {
     let p = delegate().await;
     let (key, selected) = p.ready_selection().unwrap();
@@ -184,6 +204,8 @@ async fn failed_reconciliation_seals_only_original_selection_and_never_notifies_
         )
         .await;
     assert_eq!(unknown.commit_status(), CommitStatus::Unknown);
+    assert_eq!(unknown.code, 409);
+    assert_eq!(unknown.message, "fashion wear commit outcome unknown");
     assert_eq!(unknown.character_id, key.character_id);
     assert!(unknown.wardrobe.is_none());
     assert!(p.ready_selection().is_none());
@@ -202,6 +224,8 @@ async fn failed_reconciliation_seals_only_original_selection_and_never_notifies_
         .finish_fashion_wear(key, &selected, response, Ok(()))
         .await;
     assert_eq!(stale.commit_status(), CommitStatus::CommittedNeedsReload);
+    assert_eq!((stale.code, stale.character_id), (409, key.character_id));
+    assert_eq!(stale.message, "fashion wear committed; reload character");
     assert!(stale.wardrobe.is_none());
     assert!(Arc::ptr_eq(&current, &p.selected_character().unwrap()));
     assert!(rx.try_recv().is_err());

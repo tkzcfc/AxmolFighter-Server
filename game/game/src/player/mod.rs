@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use protocol::message_map::MessageType;
+use protocol::types::CommitStatus;
 use tracing::{debug, warn};
 
 use backend_framework::connection_identity::ConnectionIdentity;
@@ -27,6 +28,7 @@ use backend_framework::session_delegate::SessionDelegate;
 use crate::game_shared::GameShared;
 
 use crate::account::{AccountPermit, replaced_401};
+use progress::WriteFailure;
 
 #[cfg(test)]
 mod account_dispatch_tests;
@@ -66,9 +68,15 @@ pub(crate) struct StorageSeamHandles {
     pub done: tokio::sync::oneshot::Receiver<()>,
 }
 
+struct CommitMessages {
+    operation: &'static str,
+    rolled_back: &'static str,
+    unknown: &'static str,
+    needs_reload: &'static str,
+}
+
 /// 只有数据库明确报告事务回滚或约束冲突，才能把 COMMIT 失败视为未提交。
-fn failed_commit_status(error: &sqlx::Error) -> protocol::types::CommitStatus {
-    use protocol::types::CommitStatus;
+fn failed_commit_status(error: &sqlx::Error) -> CommitStatus {
     let code = error.as_database_error().and_then(|e| e.code());
     match code.as_deref() {
         Some("40001" | "40P01" | "23502" | "23503" | "23505" | "23514" | "23P01") => {
@@ -246,12 +254,35 @@ impl PlayerSessionDelegate {
         self.with_live_selection(expected, |records| records.restore(expected, snapshot))
     }
 
-    async fn reconcile_selection(&self, expected: SelectionRef) -> bool {
-        if !self.reload_selection(expected).await {
-            return false;
+    /// 确认必须包含原选角和业务投影。提交不明或投影失配时只重读一次，
+    /// 即使恢复成功也不能把原写入答成成功，或重发写入。
+    async fn finish_character_write(
+        &self,
+        expected: SelectionRef,
+        commit: Result<(), sqlx::Error>,
+        messages: CommitMessages,
+        confirm: impl FnOnce() -> bool,
+        after_reload: impl FnOnce(),
+    ) -> Result<(), WriteFailure> {
+        let (status, message) = match commit {
+            Ok(()) if confirm() => return Ok(()),
+            Ok(()) => (CommitStatus::CommittedNeedsReload, messages.needs_reload),
+            Err(error) => {
+                warn!("{} commit failed: {error}", messages.operation);
+                if failed_commit_status(&error) == CommitStatus::Rejected {
+                    return Err(WriteFailure::reject(-1, messages.rolled_back));
+                }
+                (CommitStatus::Unknown, messages.unknown)
+            }
+        };
+        if self.reload_selection(expected).await {
+            after_reload();
         }
-        self.notify_town_appearance(expected);
-        true
+        Err(WriteFailure {
+            code: 409,
+            message,
+            status,
+        })
     }
 
     fn captured_selection(&self) -> Option<SelectionRef> {
