@@ -9,7 +9,7 @@ async fn exercise_monotonic_party_return(lose_enter_response: bool, restart_town
     let shared = test_shared();
     add_two_player_party(&shared);
     let party = shared.domain.party.party_for_player(100).unwrap();
-    shared.set_party_dungeon(party.party_id, 100, true).unwrap();
+    let party = shared.set_party_dungeon(party.party_id, 100, true).unwrap();
     let scene = protocol::types::SceneInfo {
         map_id: 1001,
         ..Default::default()
@@ -47,7 +47,7 @@ async fn exercise_monotonic_party_return(lose_enter_response: bool, restart_town
         })
         .collect();
     let record = PartyDungeonRecord {
-        party_id: party.party_id,
+        reservation_id: party.reservation_id.unwrap(),
         battle_id: 71,
         battle_instance_id: 4,
         copy_id: 17,
@@ -55,6 +55,11 @@ async fn exercise_monotonic_party_return(lose_enter_response: bool, restart_town
         party_dungeon_id: 902,
         members,
     };
+    shared
+        .domain
+        .party
+        .register_party_dungeon(record.clone())
+        .unwrap();
     let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
     shared.session.set_gateway_tx(sender);
     let returning = shared.clone();
@@ -104,7 +109,7 @@ async fn exercise_monotonic_party_return(lose_enter_response: bool, restart_town
                                         .party
                                         .inspect_party(party.party_id)
                                         .unwrap()
-                                        .in_dungeon
+                                        .in_dungeon()
                                 );
                                 for sid in [7, 8] {
                                     assert_ne!(
@@ -287,7 +292,7 @@ async fn exercise_monotonic_party_return(lose_enter_response: bool, restart_town
     assert_eq!(shared.domain.town.town_instance_for_session(8), Some(3));
     let party = shared.domain.party.party_for_player(100).unwrap();
     assert_eq!(party.members.len(), 2);
-    assert!(!party.in_dungeon);
+    assert!(!party.in_dungeon());
     assert_eq!(pushes.len(), 2);
 }
 

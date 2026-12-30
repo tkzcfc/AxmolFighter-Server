@@ -73,7 +73,7 @@ async fn party_dungeon_disconnect_clears_only_that_members_rejoin_index() {
     let shared = test_shared();
     add_two_player_party(&shared);
     let party = shared.domain.party.party_for_player(100).unwrap();
-    shared.set_party_dungeon(party.party_id, 100, true).unwrap();
+    let party = shared.set_party_dungeon(party.party_id, 100, true).unwrap();
     shared
         .account
         .account_sessions
@@ -99,7 +99,7 @@ async fn party_dungeon_disconnect_clears_only_that_members_rejoin_index() {
         .domain
         .party
         .register_party_dungeon(PartyDungeonRecord {
-            party_id: party.party_id,
+            reservation_id: party.reservation_id.unwrap(),
             battle_id: 71,
             battle_instance_id: 4,
             copy_id: 17,
@@ -188,7 +188,7 @@ async fn old_session_cleanup_preserves_replacement_party_battle_index() {
     let shared = test_shared();
     add_two_player_party(&shared);
     let party = shared.domain.party.party_for_player(100).unwrap();
-    shared.set_party_dungeon(party.party_id, 100, true).unwrap();
+    let party = shared.set_party_dungeon(party.party_id, 100, true).unwrap();
     shared
         .account
         .account_sessions
@@ -203,7 +203,7 @@ async fn old_session_cleanup_preserves_replacement_party_battle_index() {
         .domain
         .party
         .register_party_dungeon(PartyDungeonRecord {
-            party_id: party.party_id,
+            reservation_id: party.reservation_id.unwrap(),
             battle_id: 71,
             battle_instance_id: 4,
             copy_id: 17,

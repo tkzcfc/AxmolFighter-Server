@@ -8,6 +8,7 @@
 #include "battle/BattleTypes.h"
 #include "battle/IBattleSender.h"
 
+#include "mugen/conf/ReflectedConfig.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/BattleBootstrap.h"
 #include "mugen/sim/input/InputSampler.h"
@@ -19,6 +20,7 @@
 #include <cstdint>
 #include <algorithm>
 #include <cstdio>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -143,10 +145,42 @@ void testReadyFlowAndFrames()
     }
 }
 
+// 即使没有胜方，Duel 的两份客户端推送与 Game 结果也必须逐席一致。
+void expectDuelSettlement(const FakeSender& sender, const battle::BattleRoomConfig& config, int32_t winnerCamp)
+{
+    expect(sender.ends.size() == config.players.size(), "end push broadcast to both sessions");
+    expect(sender.results.size() == 1, "one result push to game");
+    if (sender.results.empty())
+        return;
+    const auto& result = sender.results.front();
+    expect(result.battle_id() == config.battleId && result.winner_camp() == winnerCamp &&
+               result.mode() == PB::BattleInternal::BATTLE_MODE_DUEL && result.copy_id() == 0 &&
+               result.party_dungeon_id() == 0 && result.pve_result() == PB::BattleInternal::PVE_RESULT_NONE,
+           "duel result retains the winner without party metadata");
+    for (const auto& push : sender.ends)
+    {
+        bool aligned = push.battle_id() == result.battle_id() && push.winner_camp() == result.winner_camp() &&
+                       push.reason() == result.reason() && push.end_frame() == result.end_frame() &&
+                       push.players_size() == static_cast<int>(config.players.size()) &&
+                       push.players_size() == result.players_size();
+        for (int i = 0; aligned && i < push.players_size(); ++i)
+        {
+            const auto& expected = config.players[i];
+            const auto& actual = push.players(i);
+            aligned = actual.player_id() == expected.playerId && actual.slot() == expected.slot &&
+                      actual.camp() == expected.camp && actual.win() == (expected.camp == winnerCamp) &&
+                      actual.SerializeAsString() == result.players(i).SerializeAsString();
+        }
+        expect(aligned, "duel End and result agree on every original seat and outcome");
+    }
+}
+
 void testSurrenderForfeit()
 {
     FakeSender sender;
-    auto room = battle::BattleRoom::create(sender, makeDuelConfig(2));
+    auto config = makeDuelConfig(2);
+    std::swap(config.players[0].slot, config.players[1].slot);
+    auto room = battle::BattleRoom::create(sender, config);
     room->markReady(1001);
     room->markReady(1002);
     room->tick(0.016f);  // start
@@ -156,16 +190,10 @@ void testSurrenderForfeit()
 
     room->handleLeave(1001, makeLeave(2));  // challenger (camp 2) surrenders
 
-    expect(sender.ends.size() == 2, "end push broadcast to both sessions");
-    expect(sender.results.size() == 1, "one result push to game");
+    expectDuelSettlement(sender, config, 8);
     if (!sender.results.empty())
-    {
-        expect(sender.results[0].winner_camp() == 8, "target camp 8 wins on surrender");
         expect(sender.results[0].reason() == static_cast<int32_t>(battle::BattleEndReason::Surrender),
                "reason=Surrender");
-    }
-    if (!sender.ends.empty())
-        expect(sender.ends[0].winner_camp() == 8, "end push winner camp 8");
 }
 
 // 按调度回调次数驱动，不用累计秒数作为循环条件，也不把回调数当成模拟帧号。
@@ -580,6 +608,7 @@ void testBothWaitingSlotsRejoin()
     battle::BattleRoomManager manager;
     manager.createRoom(recorder, makeDuelConfig(76));
     auto* room = manager.findRoom(76);
+    const auto originalSetup = mugen::sim::net::encodeWorldSetup(room->authority().world().setup());
     manager.setSessionOnline(1001, false);
     manager.setSessionOnline(1002, false);
     expect(manager.rejoin(76, 11, 2001) == battle::RejoinResult::Ok && room->markReady(2001),
@@ -599,21 +628,88 @@ void testBothWaitingSlotsRejoin()
         expect(countTo(sender.startTo, session) == 1 && countTo(sender.snapshotTo, session) == 1,
                "only the latest session for each slot receives one Start and one snapshot");
     for (std::size_t i = 0; i < sender.starts.size(); ++i)
-        expect(sender.starts[i].resume() && sender.starts[i].local_slot() == (sender.startTo[i] == 3001 ? 0u : 1u),
-               "both waiting replacements resume their own slot");
+        expect(sender.starts[i].resume() && sender.starts[i].local_slot() == (sender.startTo[i] == 3001 ? 0u : 1u) &&
+                   sender.starts[i].setup() == originalSetup,
+               "both waiting replacements resume their own slot with the original setup bytes");
     if (sender.snapshots.size() == 2)
         expect(sender.snapshots[0].frame() == 0 && sender.snapshots[1].frame() == 0 &&
                    !sender.snapshots[0].world().empty() && sender.snapshots[0].world() == sender.snapshots[1].world(),
                "both replacements receive the same authoritative frame-zero world");
 }
 
-void testRejoinWithinGraceRestoresInput()
+// Duel 重绑后接收请求和开始投递是两道不同的门；旧会话的回显不能串到新会话。
+void testDuelRejoinBeforeReadyRequests()
+{
+    FakeSender sender;
+    battle::BattleRoomManager manager;
+    const auto config = makeDuelConfig(77);
+    expect(manager.createRoom(sender, config) == battle::CreateRoomResult::Ok, "Duel rejoin request room creates");
+    auto* room = manager.findRoom(config.battleId);
+    if (!room)
+        return;
+    room->markReady(1001);
+    room->markReady(1002);
+    room->tick(0.0f);
+    PB::Battle::BattleResyncReq resync;
+    resync.set_battle_id(config.battleId);
+    room->handleResync(1001, resync);
+    PB::Battle::BattleInputPush pending;
+    pending.set_battle_id(config.battleId);
+    pending.set_client_time_ms(111);
+    room->submitInput(1001, pending);
+    expect(manager.rejoin(config.battleId, 11, 2001) == battle::RejoinResult::Ok &&
+               !manager.findRoomBySession(1001) && manager.findRoomBySession(2001) == room &&
+               !room->hasSession(1001) && !room->markReady(1001), "Duel moves only the current session route");
+    room->handleResync(1001, resync);
+    room->handleResync(2001, resync);
+    room->handleResync(2001, resync);
+    expect(sender.snapshotTo == std::vector<std::uint32_t>{1001, 2001} && countTo(sender.startTo, 2001) == 0,
+           "Duel rejoin resets resync cooldown and accepts one request before Ready");
+    room->submitInput(1001, makeInput(config.battleId, 1, true));
+    expect(room->authority().needsInput(0, 1), "the replaced Duel session cannot submit input");
+    room->submitInput(2001, makeInput(config.battleId, 1, true));
+    expect(!room->authority().needsInput(0, 1), "the new Duel session can submit input before Ready");
+    room->tick(0.034f);
+    mugen::sim::FrameInput frame;
+    expect(sender.framesTo == std::vector<std::uint32_t>{1002} && sender.frames.front().frames_size() == 1 &&
+               mugen::sim::net::decodeFrameInput(sender.frames.front().frames(0).input(), frame) &&
+               frame.frame == 1 && frame.players.size() == 2 && frame.players[0].slot == 0 &&
+               frame.players[0].direction == mugen::sim::InputDirection::UpRight,
+           "only the synchronized peer receives the confirmed pre-Ready Duel input");
+    expect(room->markReady(2001) && room->markReady(2001) && countTo(sender.startTo, 2001) == 1 &&
+               sender.starts.back().resume() && sender.starts.back().local_slot() == 0 &&
+               countTo(sender.snapshotTo, 2001) == 2 && sender.snapshots.back().frame() == 1,
+           "Ready delivers exactly one resume and snapshot independent of explicit resync cooldown");
+    room->handleResync(2001, resync);
+    expect(countTo(sender.snapshotTo, 2001) == 2, "Ready does not reset the new session's resync cooldown");
+    const auto checkEcho = [&](std::uint64_t expected) {
+        const auto first = sender.frames.size();
+        room->tick(0.034f);
+        expect(sender.frames.size() == first + 2 && sender.framesTo[first] == 2001 &&
+                   sender.frames[first].echo_client_time_ms() == expected && sender.framesTo[first + 1] == 1002 &&
+                   sender.frames[first + 1].echo_client_time_ms() == 0,
+               "Duel echoes only the current session's pending timestamp, once");
+    };
+    checkEcho(0);
+    pending.set_client_time_ms(222);
+    room->submitInput(2001, pending);
+    checkEcho(222);
+    checkEcho(0);
+}
+
+void testRejoinWithinGraceRestoresInput(std::int32_t petId = 0)
 {
     FakeSender sender;
     auto config = makeDuelConfig(11);
     selectWeapon(config.players[1], 144001);
+    config.players[1].appearance.set_pet_id(petId);
+    const auto frozen = config.players[1].appearance.SerializeAsString();
     auto room = battle::BattleRoom::create(sender, config);
+    expect(room != nullptr, "valid Duel follower choice admitted");
+    if (!room)
+        return;
     selectWeapon(config.players[1], 0);
+    config.players[1].appearance.set_pet_id(0);
     room->markReady(1001);
     room->markReady(1002);
     room->tick(0.016f);  // start
@@ -659,6 +755,10 @@ void testRejoinWithinGraceRestoresInput()
         expect(start.setup() == sender.starts.front().setup() && start.players_size() == 2 &&
                    start.players(1).appearance().current_weapon_id() == 144001,
                "rejoin repeats original setup bytes and weapon appearance");
+        expect(sender.starts.front().players_size() == 2 && start.players_size() == 2 &&
+                   sender.starts.front().players(1).appearance().SerializeAsString() == frozen &&
+                   start.players(1).appearance().SerializeAsString() == frozen,
+               "initial and resume Start keep the exact original follower appearance");
         expect(start.local_slot() == 1 && start.players_size() == 2, "re-sent start keeps slot and players");
         expect(start.players(0).name() == "Alice" && start.players(1).name() == "Bob",
                "re-sent start keeps player list");
@@ -794,6 +894,70 @@ void testStartCarriesAppearance()
            "Duel setup freezes real weapon and default without a weapon entry");
 }
 
+void testFollowerRequestBoundary()
+{
+    constexpr std::int32_t valid = 17102;
+    constexpr std::int32_t noSpine = 17215;
+    constexpr auto unknown = std::numeric_limits<std::int32_t>::max();
+    const auto& tables = mugen::conf::Config::instance();
+    const auto* pet = tables.find<mugen::conf::PetConfig>(valid);
+    expect(pet && pet->spineId > 0 && tables.find<mugen::conf::ResSpineConfig>(pet->spineId),
+           "positive control has a registered Spine");
+    const auto* unlinked = tables.find<mugen::conf::PetConfig>(noSpine);
+    expect(unlinked && unlinked->spineId == 0, "negative control is a known pet with zero Spine");
+    expect(!tables.find<mugen::conf::PetConfig>(unknown), "unknown control is not a pet key");
+
+    // 两种模式都先过合法请求。每次只替换一席的跟随，再用相同房号和会话重试。
+    for (const auto& config : {makeDuelConfig(90), makePartyDungeonConfig(91, 4)})
+    {
+        FakeSender sender;
+        battle::BattleRoomManager manager;
+        const auto decode = [](const auto& request) {
+            PB::BattleInternal::BattleCreateReq wire;
+            expect(wire.ParseFromString(request.SerializeAsString()), "follower create request decodes");
+            return battle::battleRoomConfigFromRequest(wire, 60.0f);
+        };
+        auto request = createRequest(config);
+        const auto empty = decode(request);
+        expect(empty && manager.createRoom(sender, *empty) == battle::CreateRoomResult::Ok,
+               "no follower is valid for every seat");
+        expect(manager.cancelRoom(config.battleId) == battle::CancelRoomResult::Ok, "release no-follower control");
+        for (auto& player : *request.mutable_players())
+            player.mutable_appearance()->set_pet_id(valid);
+        const auto control = decode(request);
+        expect(control && manager.createRoom(sender, *control) == battle::CreateRoomResult::Ok,
+               "registered followers admitted for the full roster");
+        if (!control)
+            continue;
+        expect(manager.cancelRoom(config.battleId) == battle::CancelRoomResult::Ok, "release registered control");
+        for (int index = 0; index < request.players_size(); ++index)
+        {
+            for (std::int32_t id : {-1, unknown, noSpine})
+            {
+                auto bad = request;
+                bad.mutable_players(index)->mutable_appearance()->set_pet_id(id);
+                const auto parsed = decode(bad);
+                expect(parsed && parsed->players.size() == config.players.size() &&
+                           parsed->players[index].appearance.pet_id() == id,
+                       "invalid follower reaches creation unchanged");
+                if (!parsed)
+                    continue;
+                expect(!battle::BattleRoom::create(sender, *parsed), "direct room creation rejects the bad seat");
+                expect(manager.createRoom(sender, *parsed) == battle::CreateRoomResult::Rejected,
+                       "invalid follower uses the existing setup rejection");
+                expect(!manager.findRoom(config.battleId) && manager.roomCount() == 0 && manager.activeSessionCount() == 0,
+                       "rejected follower leaves no room or session registrations");
+                for (const auto& seat : config.players)
+                    expect(!manager.findRoomBySession(seat.sessionId), "no seat retains a route");
+                expect(manager.createRoom(sender, *control) == battle::CreateRoomResult::Ok,
+                       "same room and sessions are immediately reusable");
+                expect(manager.cancelRoom(config.battleId) == battle::CancelRoomResult::Ok, "release retry control");
+            }
+        }
+        expect(sender.starts.empty() && sender.results.empty(), "no start or settlement for rejected or canceled rooms");
+    }
+}
+
 void testWeaponRequestBoundary()
 {
     FakeSender sender;
@@ -917,6 +1081,40 @@ void testRejectsBadLoadout()
     expect(battle::BattleRoom::create(sender, duplicateLeaf) == nullptr, "duplicate hotbar leaf rejected");
 }
 
+// 首错按配置表顺序定位，整体错误不能沿用先前的栏位。
+void testLoadoutErrorSlot()
+{
+    using mugen::conf::HotbarSlotId;
+    using mugen::conf::SkillLeafId;
+    using mugen::loadout::LoadoutError;
+    const auto& slots = mugen::conf::Config::instance().table<mugen::conf::HotbarSlotConfig>();
+    const auto config = makeDuelConfig(26);
+    const auto cls = mugen::character_class::fromId(config.players.front().classId);
+    auto setup = mugen::loadout::defaultSetup(*mugen::character_class::defaultRoleId(*cls));
+    const auto validLeaf = static_cast<SkillLeafId>(config.players.front().hotbar.front().leaf_id());
+    auto badSlot = slots.front().id;
+    expect(mugen::loadout::validate(setup, &badSlot) == LoadoutError::Ok && badSlot == HotbarSlotId::None,
+           "valid loadout clears the diagnostic slot");
+    setup.hotbarLeafIds.assign(slots.size(), SkillLeafId::None);
+    setup.hotbarLeafIds.front() = validLeaf;
+    setup.hotbarLeafIds.back() = SkillLeafId{99999999};
+    setup.currentWeaponId = mugen::conf::WeaponId{99999999};
+    expect(mugen::loadout::validate(setup, &badSlot) == LoadoutError::UnknownLeaf && badSlot == slots.back().id,
+           "last hotbar error precedes weapon rejection");
+    setup.hotbarLeafIds[1] = validLeaf;
+    expect(mugen::loadout::validate(setup, &badSlot) == LoadoutError::DuplicateLeaf && badSlot == slots[1].id,
+           "earlier duplicate reports its second occurrence before a later invalid leaf");
+    setup.hotbarLeafIds.assign(slots.size(), SkillLeafId::None);
+    expect(mugen::loadout::validate(setup, &badSlot) == LoadoutError::InvalidWeapon &&
+               badSlot == HotbarSlotId::None,
+           "invalid weapon has no hotbar slot");
+    setup.hotbarLeafIds.pop_back();
+    badSlot = slots.back().id;
+    expect(mugen::loadout::validate(setup, &badSlot) == LoadoutError::HotbarLengthMismatch &&
+               badSlot == HotbarSlotId::None,
+           "length mismatch precedes weapon rejection and clears the diagnostic slot");
+}
+
 // 入座结构在建房边界校验：空玩家、槽位越界 / 重复、会话 / 玩家重复、非法阵营、PVP 单边阵营都拒绝。
 void testRejectsInvalidSeating()
 {
@@ -1026,10 +1224,22 @@ void testManagerCapacityAndSessionChecks()
     second.players[0].sessionId = 6006;
     second.players[1].sessionId = 6007;
     expect(roomy.createRoom(sender, second) == battle::CreateRoomResult::Ok, "second room ok");
+    expect(roomy.createRoom(sender, invalid) == battle::CreateRoomResult::RoomLimit,
+           "room cap still precedes seating validation");
     auto third = makeDuelConfig(55);
     third.players[0].sessionId = 6008;
     third.players[1].sessionId = 6009;
     expect(roomy.createRoom(sender, third) == battle::CreateRoomResult::RoomLimit, "room cap enforced");
+    third.mode = static_cast<battle::BattleMode>(257);
+    expect(roomy.createRoom(sender, third) == battle::CreateRoomResult::Rejected,
+           "unknown mode is rejected before the room cap");
+    third.battleId = second.battleId;
+    expect(roomy.createRoom(sender, third) == battle::CreateRoomResult::DuplicateBattle,
+           "duplicate battle id takes precedence over mode rejection");
+    auto party = makePartyDungeonConfig(56);
+    party.roomId = third.roomId;
+    expect(roomy.createRoom(sender, party) == battle::CreateRoomResult::Rejected,
+           "copy and starting room mismatch precedes capacity and session checks");
 }
 
 void testCancelWaitingRoomRemovesRoutesWithoutResult()
@@ -1399,15 +1609,17 @@ void testClickRunModeFinalHashesIndependent()
 void testFinalFramesSentBeforeEnd()
 {
     FakeSender sender;
-    auto room = battle::BattleRoom::create(sender, makeDuelConfig(62));
+    const auto config = makeDuelConfig(62);
+    auto room = battle::BattleRoom::create(sender, config);
     room->markReady(1001);
     room->markReady(1002);
     room->tick(0.016f);
     for (int i = 0; i < 30 * 200 && !room->finished(); ++i)
         room->tick(1.0f / 30.0f);
     expect(room->finished(), "pvp duel ends by timeout");
-    expect(sender.ends.size() == 2 && sender.endsAfterFrames.size() == 2, "end pushed to both sessions");
-    if (sender.ends.empty() || sender.frames.empty())
+    expectDuelSettlement(sender, config, 0);
+    expect(sender.endsAfterFrames.size() == 2, "end delivery order recorded for both sessions");
+    if (sender.ends.empty() || sender.frames.empty() || sender.endsAfterFrames.empty())
         return;
     const auto endFrame = sender.ends[0].end_frame();
     std::uint32_t lastBroadcast = 0;
@@ -1436,15 +1648,19 @@ void runBattleRoomTests()
     testOfflineKeepsBattleRunningAndStandsStill();
     testRejoinWhileWaitingRequiresNewReady();
     testBothWaitingSlotsRejoin();
+    testDuelRejoinBeforeReadyRequests();
     testRejoinWithinGraceRestoresInput();
+    testRejoinWithinGraceRestoresInput(17102);
     testForfeitAfterConfiguredGrace();
     testRejoinRejectedAfterEnd();
     testLateReadySlotGetsStartAndSnapshot();
     testStartCarriesAppearance();
+    testFollowerRequestBoundary();
     testWeaponRequestBoundary();
     testRejectsInvalidClass();
     testAcceptsDefaultLoadout();
     testRejectsBadLoadout();
+    testLoadoutErrorSlot();
     testRejectsInvalidSeating();
     testManagerRejectsDuplicateBattle();
     testManagerCapacityAndSessionChecks();

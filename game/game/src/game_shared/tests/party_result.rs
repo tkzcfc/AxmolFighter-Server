@@ -4,6 +4,9 @@ use super::*;
 async fn party_dungeon_result_requires_exact_metadata_and_has_one_claim() {
     let shared = test_shared();
     register_duel(&shared);
+    add_two_player_party(&shared);
+    let party = shared.domain.party.party_for_player(100).unwrap();
+    let party = shared.set_party_dungeon(party.party_id, 100, true).unwrap();
     shared.domain.battle.active_battles.lock().unwrap().insert(
         5,
         BattleRecord {
@@ -14,7 +17,7 @@ async fn party_dungeon_result_requires_exact_metadata_and_has_one_claim() {
     shared.domain.party.party_dungeons.lock().unwrap().insert(
         5,
         PartyDungeonRecord {
-            party_id: 9,
+            reservation_id: party.reservation_id.unwrap(),
             battle_id: 5,
             battle_instance_id: 1,
             copy_id: 17,
@@ -43,10 +46,20 @@ async fn party_dungeon_result_requires_exact_metadata_and_has_one_claim() {
         },
     );
     let mut result = result(5, &[200, 100]);
+    let source = ServerSource::new(SERVICE_ID_BATTLE, 1);
     result.mode = protocol::battle_internal::BattleMode::PartyDungeon as i32;
     result.pve_result = protocol::battle_internal::PveResult::Victory as i32;
     result.copy_id = 17;
     result.party_dungeon_id = 99;
+    for ids in [vec![0], vec![-1], vec![300], vec![100, 100]] {
+        result.withdrawn_player_ids = ids;
+        shared.handle_battle_result(source, result.clone()).await;
+        assert!(shared.accept_battle_result(source, &result).is_err());
+        assert_eq!(shared.domain.party.party_recovery_count(), 0);
+    }
+    result.withdrawn_player_ids = vec![200, 100];
+    assert!(shared.accept_battle_result(source, &result).is_ok());
+    result.withdrawn_player_ids.clear();
     assert!(
         shared
             .accept_battle_result(ServerSource::new(SERVICE_ID_BATTLE, 1), &result)
@@ -70,9 +83,22 @@ async fn party_dungeon_result_requires_exact_metadata_and_has_one_claim() {
     assert!(shared.domain.party.take_party_dungeon(5).is_none());
 }
 
+#[tokio::test]
+async fn duel_rejects_party_withdrawals_without_claiming_the_result() {
+    let shared = test_shared();
+    register_duel(&shared);
+    let source = ServerSource::new(SERVICE_ID_BATTLE, 1);
+    let mut duel = result(5, &[100, 200]);
+    duel.withdrawn_player_ids = vec![100];
+    shared.handle_battle_result(source, duel.clone()).await;
+    duel.withdrawn_player_ids.clear();
+    assert!(shared.accept_battle_result(source, &duel).is_ok());
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DispatchCase {
     Victory,
+    WithdrawalAfterRoomGone,
     Failure,
     BattleOffline,
     CaptainOffline,
@@ -115,7 +141,7 @@ async fn exercise_party_return_dispatch(case: DispatchCase) {
     let shared = test_shared();
     add_two_player_party(&shared);
     let party = shared.domain.party.party_for_player(100).unwrap();
-    shared.set_party_dungeon(party.party_id, 100, true).unwrap();
+    let party = shared.set_party_dungeon(party.party_id, 100, true).unwrap();
     let scene = protocol::types::SceneInfo {
         map_id: 1001,
         ..Default::default()
@@ -168,7 +194,7 @@ async fn exercise_party_return_dispatch(case: DispatchCase) {
         .domain
         .party
         .register_party_dungeon(PartyDungeonRecord {
-            party_id: party.party_id,
+            reservation_id: party.reservation_id.unwrap(),
             battle_id: 71,
             battle_instance_id: 4,
             copy_id: 17,
@@ -178,7 +204,7 @@ async fn exercise_party_return_dispatch(case: DispatchCase) {
         })
         .unwrap();
     let expected = match case {
-        Victory | Failure | BattleOffline => vec![7, 8],
+        Victory | Failure | BattleOffline | WithdrawalAfterRoomGone => vec![7, 8],
         CaptainOffline | CaptainReselected | AllOffline => {
             let character = shared.account.character_for_session(7).unwrap();
             shared.on_session_offline(7);
@@ -186,7 +212,7 @@ async fn exercise_party_return_dispatch(case: DispatchCase) {
             let retained = shared.domain.party.party_for_player(100).unwrap();
             assert_eq!(retained.leader_player_id, 200);
             assert!(!retained.members[0].online);
-            assert!(retained.in_dungeon);
+            assert!(retained.in_dungeon());
             if case == CaptainReselected {
                 shared
                     .account
@@ -216,8 +242,9 @@ async fn exercise_party_return_dispatch(case: DispatchCase) {
     };
     // BattleRoom uses Abort for an authoritative Failure, not PveResult::Aborted.
     let won = case != Failure;
-    let result = BattleResultReq {
+    let mut result = BattleResultReq {
         battle_id: 71,
+        withdrawn_player_ids: vec![],
         winner_camp: 0,
         reason: if won { 0 } else { 4 },
         end_frame: 300,
@@ -241,6 +268,23 @@ async fn exercise_party_return_dispatch(case: DispatchCase) {
             .collect(),
     };
     let source = ServerSource::new(SERVICE_ID_BATTLE, 4);
+    if case == WithdrawalAfterRoomGone {
+        // The handler returned 202 and released its guard. Only the result
+        // can now supply evidence for the captain's original request.
+        shared
+            .domain
+            .party
+            .party_dungeon_member_status
+            .lock()
+            .unwrap()
+            .insert(
+                (71, 7),
+                PartyDungeonMemberStatus::Removing(
+                    protocol::types::PartyDepartureIntent::WithdrawDungeon,
+                ),
+            );
+        result.withdrawn_player_ids = vec![100, 200];
+    }
     let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
     shared.session.set_gateway_tx(sender);
     shared.session.set_delegate(shared.clone());
@@ -315,7 +359,7 @@ async fn exercise_party_return_dispatch(case: DispatchCase) {
                             .party
                             .inspect_party(party.party_id)
                             .unwrap()
-                            .in_dungeon
+                            .in_dungeon()
                     );
                     assert!(
                         shared
@@ -401,7 +445,7 @@ async fn exercise_party_return_dispatch(case: DispatchCase) {
                                         .party
                                         .inspect_party(party.party_id)
                                         .unwrap()
-                                        .in_dungeon
+                                        .in_dungeon()
                                 );
                                 assert!(shared.account.try_begin_transition(&[7, 8]).is_none());
                                 shared.domain.battle.register_battle(
@@ -470,7 +514,10 @@ async fn exercise_party_return_dispatch(case: DispatchCase) {
                     )
                 }
                 MessageType::GamePartyStatePush(push) => {
-                    if !push.in_dungeon {
+                    if case == WithdrawalAfterRoomGone && frame.session_id == 7 {
+                        assert!(push.members.is_empty());
+                        assert!(!push.in_dungeon);
+                    } else if !push.in_dungeon {
                         assert_eq!(town_binds, expected_sessions);
                     }
                     continue;
@@ -566,9 +613,16 @@ async fn exercise_party_return_dispatch(case: DispatchCase) {
     let retained = shared.domain.party.inspect_party(party.party_id);
     if case == AllOffline {
         assert!(retained.is_none());
+    } else if case == WithdrawalAfterRoomGone {
+        let remaining = retained.unwrap();
+        assert_eq!(remaining.members.len(), 1);
+        assert_eq!(remaining.leader_player_id, 200);
+        assert_eq!(remaining.members[0].player_id, 200);
+        assert!(!remaining.in_dungeon());
+        assert!(shared.domain.party.party_for_player(100).is_none());
     } else {
         let retained = retained.unwrap();
-        assert!(!retained.in_dungeon);
+        assert!(!retained.in_dungeon());
         assert_eq!(retained.members.len(), 2);
         assert_eq!(retained.members[0].player_id, 100);
         assert_eq!(retained.members[0].online, case != CaptainOffline);
@@ -591,6 +645,11 @@ async fn exercise_party_return_dispatch(case: DispatchCase) {
             1100
         );
     }
+}
+
+#[tokio::test]
+async fn late_result_confirms_pending_withdrawal_but_not_an_unrequested_seat() {
+    exercise_party_return_dispatch(DispatchCase::WithdrawalAfterRoomGone).await;
 }
 
 #[tokio::test]
@@ -628,7 +687,7 @@ async fn party_dungeon_result_claims_once_and_retains_party_after_return() {
     let shared = test_shared();
     add_two_player_party(&shared);
     let party = shared.domain.party.party_for_player(100).unwrap();
-    shared.set_party_dungeon(party.party_id, 100, true).unwrap();
+    let party = shared.set_party_dungeon(party.party_id, 100, true).unwrap();
     shared.domain.battle.register_battle(
         71,
         BattleRecord {
@@ -640,7 +699,7 @@ async fn party_dungeon_result_claims_once_and_retains_party_after_return() {
         .domain
         .party
         .register_party_dungeon(PartyDungeonRecord {
-            party_id: party.party_id,
+            reservation_id: party.reservation_id.unwrap(),
             battle_id: 71,
             battle_instance_id: 4,
             copy_id: 17,
@@ -669,6 +728,8 @@ async fn party_dungeon_result_claims_once_and_retains_party_after_return() {
         })
         .unwrap();
     let mut result = result(71, &[100, 200]);
+    // No pending request: evidence alone cannot authorize a membership change.
+    result.withdrawn_player_ids = vec![100];
     result.mode = protocol::battle_internal::BattleMode::PartyDungeon as i32;
     result.copy_id = 17;
     result.party_dungeon_id = 902;
@@ -698,5 +759,5 @@ async fn party_dungeon_result_claims_once_and_retains_party_after_return() {
     assert!(shared.domain.party.party_dungeon(71).is_none());
     let retained = shared.domain.party.party_for_player(100).unwrap();
     assert_eq!(retained.members.len(), 2);
-    assert!(!retained.in_dungeon);
+    assert!(!retained.in_dungeon());
 }

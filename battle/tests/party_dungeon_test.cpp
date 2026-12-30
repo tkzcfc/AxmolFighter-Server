@@ -2,21 +2,39 @@
 #include "test_support.h"
 
 #include "battle/BattleRoomManager.h"
+#include "framework/Protocol.h"
 #include "mugen/avatar/MotionPlayer.h"
+#include "mugen/conf/MainCopyRules.h"
+#include "mugen/conf/ReflectedConfig.h"
 #include "mugen/sim/anim/HitboxRules.h"
 #include "mugen/sim/combat/HealthRules.h"
 #include "mugen/sim/input/InputSampler.h"
 #include "mugen/sim/Singletons.h"
+#include "mugen/sim/view/HudView.h"
 #include "mugen/sim/view/WorldView.h"
 #include "mugen/sim/net/NetCodec.h"
+#include "mugen/sim/room/GoodsRules.h"
 #include "mugen/sim/room/RoomRules.h"
 #include "mugen/sim/room/RoomSpawnRules.h"
 
 #include <algorithm>
+#include <functional>
+#include <optional>
+#include <set>
 
 namespace
 {
 using namespace battle_test;
+
+constexpr auto kWithdraw = PB::Types::PARTY_DEPARTURE_INTENT_WITHDRAW_DUNGEON;
+constexpr auto kReturn = PB::Types::PARTY_DEPARTURE_INTENT_RETURN_AFTER_VICTORY;
+
+// 留场时间与模拟推进独立；合法零起点和故障分开表示。
+struct PartyClock
+{
+    std::optional<std::uint64_t> now = 0;
+    std::optional<std::uint64_t> operator()() const { return now; }
+};
 
 void startParty(battle::BattleRoom& room)
 {
@@ -130,7 +148,7 @@ void expectRemovePartyMember(battle::BattleRoomManager& manager, const battle::B
                              std::size_t slot, battle::PartyMemberRemovalCode expected, const char* message)
 {
     const auto& player = config.players[slot];
-    expect(manager.removePartyMember(config.battleId, config.partyDungeonId, player.playerId, player.sessionId) ==
+    expect(manager.removePartyMember(config.battleId, config.partyDungeonId, player.playerId, player.sessionId, kWithdraw) ==
                expected,
            message);
 }
@@ -174,6 +192,52 @@ void testProtocolCorrelation()
            "duel protocol retains default mode and no copy correlation");
 }
 
+// 只用局部章节行验证归属，不替换已加载的配置。
+void testVisibleMainCopyMembership()
+{
+    std::vector<mugen::conf::ChapterConfig> chapters(2);
+    chapters[0].isHide = 1;
+    chapters[0].mainCopys = {10106, 20106};
+    chapters[1].isHide = 0;
+    chapters[1].copys = {10106};
+    chapters[1].mainCopys = {20106, 106};
+    expect(!mugen::conf::isVisibleMainCopy(chapters, 10106),
+           "hidden main copy and visible non-main listing do not grant admission");
+    expect(mugen::conf::isVisibleMainCopy(chapters, 20106), "hidden listing does not veto a visible main copy");
+    expect(mugen::conf::isVisibleMainCopy(chapters, 106), "synthetic visible chapter can own copy 106");
+    chapters[1].isHide = 2;
+    expect(!mugen::conf::isVisibleMainCopy(chapters, 106), "only hide flag zero grants main copy membership");
+}
+
+// 从章节生成期望集合；独立遍历全部副本走正式准入，不为目录逐项创建世界。
+void testPackedPartyCopyAdmission()
+{
+    const auto& tables = mugen::conf::Config::instance();
+    std::set<std::pair<std::int32_t, std::int32_t>> expected;
+    for (const auto& chapter : tables.table<mugen::conf::ChapterConfig>())
+    {
+        if (chapter.isHide != 0)
+            continue;
+        for (const auto copyId : chapter.mainCopys)
+        {
+            const auto& copy = tables.get<mugen::conf::CopyConfig>(copyId);
+            expected.emplace(copyId, tables.get<mugen::conf::StageConfig>(copy.stageId).roomId);
+        }
+    }
+    expect(expected.size() == 640, "packed visible chapters own 640 distinct copy and starting room pairs");
+
+    std::set<std::pair<std::int32_t, std::int32_t>> admitted;
+    auto config = makePartyDungeonConfig(150, 1);
+    for (const auto& copy : tables.table<mugen::conf::CopyConfig>())
+    {
+        config.copyId = copy.id;
+        config.roomId = tables.get<mugen::conf::StageConfig>(copy.stageId).roomId;
+        if (battle::validateBattleModeAndCopy(config))
+            admitted.emplace(config.copyId, config.roomId);
+    }
+    expect(admitted == expected, "party admission matches exactly the packed visible copy and starting room pairs");
+}
+
 void testRejectsModeAndCopyMismatch()
 {
     FakeSender sender;
@@ -201,7 +265,23 @@ void testRejectsModeAndCopyMismatch()
     rejected(config, "party dungeon requires correlation id");
     config = makePartyDungeonConfig(101);
     config.roomId = 30002;
+    expect(!battle::validateBattleModeAndCopy(config), "visible membership does not override a wrong starting room");
     rejected(config, "party copy must match configured starting room");
+    config.roomId = 0;
+    rejected(config, "party copy requires a starting room");
+    config.roomId = -1;
+    rejected(config, "negative party room rejected");
+    config.copyId = 106;
+    config.roomId = 2010601;
+    mugen::sim::WorldSetup setup;
+    setup.copyId = config.copyId;
+    setup.roomId = config.roomId;
+    std::string error;
+    expect(mugen::sim::validateWorldSetup(setup, error), "copy 106 still has a valid world setup");
+    expect(!battle::validateBattleModeAndCopy(config), "copy 106 is outside the packed visible party catalog");
+    rejected(config, "party rejects unlisted copy 106 even with its configured starting room");
+    expect(sender.starts.empty() && sender.ends.empty() && sender.results.empty(),
+           "rejected party copies publish no starts, ends or results");
     config = makePartyDungeonConfig(101);
     config.players[1].camp = static_cast<std::int32_t>(mugen::EntityCamp::Enemy);
     rejected(config, "party dungeon rejects an enemy player");
@@ -210,6 +290,7 @@ void testRejectsModeAndCopyMismatch()
     config = makePartyDungeonConfig(101, 5);
     rejected(config, "party dungeon rejects more than four members");
     config = makeDuelConfig(101);
+    expect(battle::validateBattleModeAndCopy(config), "duel admission does not require chapter membership");
     config.copyId = 101;
     rejected(config, "duel cannot select a PvE copy");
     config = makeDuelConfig(101);
@@ -365,8 +446,8 @@ void testGameRemovalBeforeReadyDoesNotBlockRemainingMembers()
                             "Game removes a waiting member using the original party identity");
     room->tick(0.0f);
     expect(!room->waitingReady() && sender.starts.size() == 1 && sender.starts.front().local_slot() == 0 &&
-               sender.results.empty(),
-            "remaining ready member starts after Game removes a member before readiness completes");
+               sender.starts.front().setup() == originalSetup && sender.results.empty(),
+           "remaining ready member starts with the original setup bytes after pre-start removal");
     room->tick(0.034f);
     const auto& world = room->authority().world();
     expect(!world.ecs().singleton<mugen::sim::PlayerSlots>().entities.contains(1) && !room->finished() &&
@@ -393,14 +474,25 @@ void testWaitingPartyAllMembersDepartEventuallyAborts()
                             "Game removes first waiting party member");
     expectRemovePartyMember(manager, config, 1, battle::PartyMemberRemovalCode::Accepted,
                             "Game removes final waiting party member");
+    expect(manager.activeSessionCount() == 0 && room->partyMemberDeparted(1001) && room->partyMemberDeparted(1002) &&
+               room->authority().currentFrame() == 0 &&
+               room->authority().world().ecs().singleton<mugen::sim::PlayerSlots>().entities.size() == 2,
+           "frame-zero departures drop both routes before either simulation command can run");
     room->tick(0.0f);
     expect(room->waitingReady() && sender.starts.empty() && sender.results.empty(),
            "empty waiting roster does not start or abort before the readiness timeout");
     room->tick(battle::kReadyTimeoutSeconds + 1.0f);
-    expect(room->finished() && sender.starts.empty() && sender.results.size() == 1 &&
+    expect(room->finished() && sender.starts.empty() && sender.ends.empty() && sender.results.size() == 1 &&
                sender.results.front().pve_result() == PB::BattleInternal::PVE_RESULT_ABORTED &&
                sender.results.front().players_size() == static_cast<int>(config.players.size()),
            "all-departed waiting party eventually aborts with the frozen original result roster");
+    expect(sender.results.size() == 1 && sender.results.front().withdrawn_player_ids_size() == 2 &&
+               sender.results.front().withdrawn_player_ids(0) == config.players[0].playerId &&
+               sender.results.front().withdrawn_player_ids(1) == config.players[1].playerId,
+           "startup timeout records both accepted withdrawals in initial roster order");
+    expect(room->authority().currentFrame() == 0 && sender.frames.empty() && sender.results.size() == 1 &&
+               sender.results.front().end_frame() == 0,
+           "empty waiting party times out without manufacturing a confirmation frame");
     const auto frame = room->authority().currentFrame();
     room->tick(1.0f);
     expect(sender.results.size() == 1 && room->authority().currentFrame() == frame,
@@ -420,16 +512,16 @@ void testGameRemovalCorrelationAndRetry()
 
     const auto& removed = config.players[1];
     expect(manager.removePartyMember(config.battleId + 1, config.partyDungeonId, removed.playerId,
-                                     removed.sessionId) == battle::PartyMemberRemovalCode::BattleNotFound,
+                                     removed.sessionId, kWithdraw) == battle::PartyMemberRemovalCode::BattleNotFound,
            "Game removal rejects a wrong battle id");
     expect(manager.removePartyMember(config.battleId, config.partyDungeonId + 1, removed.playerId,
-                                     removed.sessionId) == battle::PartyMemberRemovalCode::InvalidMember,
+                                     removed.sessionId, kWithdraw) == battle::PartyMemberRemovalCode::InvalidMember,
            "Game removal rejects a wrong party-run correlation");
     expect(manager.removePartyMember(config.battleId, config.partyDungeonId, removed.playerId + 1,
-                                     removed.sessionId) == battle::PartyMemberRemovalCode::InvalidMember,
+                                     removed.sessionId, kWithdraw) == battle::PartyMemberRemovalCode::InvalidMember,
            "Game removal rejects a wrong player id");
     expect(manager.removePartyMember(config.battleId, config.partyDungeonId, removed.playerId,
-                                     removed.sessionId + 1) == battle::PartyMemberRemovalCode::InvalidMember,
+                                     removed.sessionId + 1, kWithdraw) == battle::PartyMemberRemovalCode::InvalidMember,
            "Game removal rejects a non-original session id");
     expect(manager.findRoomBySession(removed.sessionId) == room && sender.results.empty(),
            "correlation failures leave original route and room unchanged");
@@ -473,9 +565,9 @@ void testGameRemovalCorrelationAndRetry()
     const auto& offlineMember = offlineConfig.players[1];
     offlineManager.setSessionOnline(offlineMember.sessionId, false);
     expect(offlineManager.removePartyMember(offlineConfig.battleId, offlineConfig.partyDungeonId,
-                                            offlineMember.playerId, offlineMember.sessionId) ==
-               battle::PartyMemberRemovalCode::Accepted,
-           "Game removal after automatic offline removal is idempotently accepted");
+                                            offlineMember.playerId, offlineMember.sessionId, kWithdraw) ==
+               battle::PartyMemberRemovalCode::DepartureConflict,
+           "automatic offline removal cannot acknowledge a voluntary withdrawal");
     const auto offlineFrame = offlineRoom->authority().currentFrame() + 1;
     offlineRoom->tick(0.034f);
     std::size_t offlineRemovalCommands = 0;
@@ -492,7 +584,7 @@ void testGameRemovalCorrelationAndRetry()
         }
     expect(offlineRemovalCommands == 1 && offlineManager.findRoomBySession(offlineMember.sessionId) == nullptr &&
                offlineRoom->hasSession(offlineMember.sessionId),
-           "offline notification plus Game retry confirms one removal while retaining the original roster seat");
+           "offline notification plus rejected withdrawal confirms one removal and retains the original seat");
 }
 
 void testPartyParticipantRemovalKeepsRemainingMembersRunning()
@@ -612,6 +704,11 @@ void testPartyParticipantRemovalKeepsRemainingMembersRunning()
         expect(!room->finished() && sender.results.empty() && partyHeroX(*room, remainingSlot) != remainingBefore,
                "remaining online teammate continues to control its hero after participant removal");
         expectPartyFailureAfterRemoval(*room, sender, config);
+        expect(sender.results.size() == 1 &&
+                   sender.results.front().withdrawn_player_ids_size() == (testCase.disconnect ? 0 : 1) &&
+                   (testCase.disconnect || sender.results.front().withdrawn_player_ids(0) ==
+                                               config.players[testCase.removedSlot].playerId),
+               "failure evidence distinguishes one accepted withdrawal from automatic disconnect");
         ++battleId;
     }
 }
@@ -648,6 +745,8 @@ void prepareFinalBossVictory(battle::BattleRoom& room)
         world.ecs().get<mugen::sim::TransformComponent>(entity).position = {
             mugen::Fixed::fromInt(950), {}, mugen::Fixed::fromInt(600)};
     }
+    // 同一夹具可能已演练过普通房胜利，不能把旧标记当作终房已经进入胜利。
+    world.ecs().singleton<mugen::sim::RoomState>().victory = false;
     queueRoomState(room, mugen::RoomState::FightVictory, mugen::EnumRoomType::FinalBoss);
 }
 
@@ -673,7 +772,8 @@ void testAuthoritativePveCompletion()
 {
     FakeSender sender;
     const auto config = makePartyDungeonConfig(105);
-    auto room = battle::BattleRoom::create(sender, config);
+    PartyClock clock;
+    auto room = battle::BattleRoom::create(sender, config, {}, std::ref(clock));
     startParty(*room);
     queueRoomState(*room, mugen::RoomState::FightVictory, mugen::EnumRoomType::Normal);
     room->tick(0.1f);
@@ -681,20 +781,37 @@ void testAuthoritativePveCompletion()
     queueRoomState(*room, mugen::RoomState::FightVictory, mugen::EnumRoomType::StageBoss);
     room->tick(0.1f);
     expect(!room->finished() && sender.results.empty(), "stage boss victory does not finish entire party dungeon");
+    expect(std::none_of(sender.frames.begin(), sender.frames.end(), [](const auto& push) {
+               return push.has_victory_window();
+           }), "ordinary and stage boss confirmations carry no victory window");
 
     prepareFinalBossVictory(*room);
     const auto beforeFinal = room->authority().currentFrame();
+    const auto firstLockedPush = sender.frames.size();
     room->tick(0.2f);
     expect(!room->finished() && sender.results.empty() && sender.ends.empty(),
-           "final boss victory waits for the sim pickup deadline even without remaining goods");
+           "final boss victory opens a stay even without remaining goods");
+    expect(sender.frames.size() == firstLockedPush + 2 && std::all_of(sender.frames.begin() + firstLockedPush,
+               sender.frames.end(), [&](const auto& push) {
+                   return push.has_victory_window() && push.victory_window().lock_frame() == beforeFinal + 1 &&
+                          push.victory_window().remaining_ms() == 60000 && push.server_frame() > beforeFinal + 1;
+               }), "catch-up reports the actual first locked frame, not the batch head");
     expect(room->authority().currentFrame() > beforeFinal,
            "PvE completion keeps advancing while automatic collection is pending");
     for (int tick = 0; tick < 120 && !room->finished(); ++tick)
         room->tick(0.034f);
-    expect(room->finished() && sender.results.size() == 1 && sender.ends.size() == 2,
-           "authoritative final boss victory finishes party once after the sim pickup deadline");
-    expect(room->authority().world().ecs().singleton<mugen::sim::RoomState>().autoPickRemainingMs < mugen::Fixed{},
-           "final boss victory reports only after the sim pickup timer becomes idle");
+    expect(room->authority().world().ecs().singleton<mugen::sim::RoomState>().autoPickRemainingMs < mugen::Fixed{} &&
+               !room->finished() && sender.results.empty(), "idle pickup timer does not settle a locked victory");
+    clock.now = 59999;
+    room->tick(0.034f);
+    expect(!room->finished() && !sender.frames.empty() && sender.frames.back().victory_window().lock_frame() == beforeFinal + 1 &&
+               sender.frames.back().victory_window().remaining_ms() == 1, "one millisecond remains on the original deadline");
+    const auto atDeadline = room->authority().currentFrame();
+    clock.now = 60000;
+    room->tick(0.0f);
+    expect(room->finished() && sender.results.size() == 1 && sender.ends.size() == 2 &&
+               room->authority().currentFrame() == atDeadline,
+           "zero dt at the real deadline settles party victory without an extra frame");
     if (sender.results.empty())
         return;
     const auto& result = sender.results.front();
@@ -719,12 +836,54 @@ void testAuthoritativePveCompletion()
            "ended PvE room never advances or publishes another result");
 }
 
+// 无动作文件时，收集已提交但物品仍存活；模拟拾取到期不是留场截止点。
+void testFinalBossCollectWithoutMotion()
+{
+    FakeSender sender;
+    PartyClock clock;
+    auto room = battle::BattleRoom::create(sender, makePartyDungeonConfig(135), {}, std::ref(clock));
+    expect(room != nullptr, "motionless automatic collection room creates");
+    if (!room)
+        return;
+    startParty(*room);
+    prepareFinalBossVictory(*room);
+    room->tick(0.034f);
+    auto& world = const_cast<mugen::sim::World&>(room->authority().world());
+    const auto& state = world.ecs().singleton<mugen::sim::RoomState>();
+    expect(state.victory && state.autoPickRemainingMs == mugen::sim::room::rules::kPlotSceneAutoPickMs &&
+               !room->finished(), "motionless fixture starts with the full automatic pickup delay");
+    const auto id = mugen::conf::Config::instance().goodsDropId(mugen::conf::GoodsDropRole::HpPotion);
+    mugen::sim::TransformComponent transform;
+    transform.position = {mugen::Fixed::fromInt(1600), {}, mugen::Fixed::fromInt(100)};
+    const auto goods = mugen::sim::room::rules::spawnGoods(world, id, transform, false);
+    world.ecs().get<mugen::sim::MotionStateComponent>(goods).motionFile.clear();
+    expect(!goodsTouchParty(world, goods), "motionless goods start outside physical pickup range");
+    const auto dt = mugen::sim::kLogicDtMs.raw;
+    const auto deadline = world.frame() + (state.autoPickRemainingMs.raw + dt - 1) / dt;
+    for (int tick = 0; tick < 180 && !room->finished() && world.frame() < deadline; ++tick)
+        room->tick(0.033f);
+    const auto* collected = world.ecs().tryGet<mugen::sim::GoodsStateComponent>(goods);
+    expect(collected && collected->phase == mugen::sim::GoodsPhase::Collect &&
+               collected->collector == mugen::sim::view::playerEntity(world, 0) &&
+               !mugen::sim::room::rules::hasPendingGoodsCollect(world),
+           "motionless goods commit collection without requiring a completion pulse");
+    expect(state.autoPickRemainingMs < mugen::Fixed{} && !room->finished() && world.frame() == deadline &&
+               sender.results.empty(), "motionless collection commits at pickup time without ending the stay");
+    clock.now = 3600000;
+    room->tick(30.0f);
+    expect(room->finished() && world.frame() == deadline && sender.results.size() == 1 &&
+               sender.results.front().end_frame() == deadline &&
+               sender.results.front().pve_result() == PB::BattleInternal::PVE_RESULT_VICTORY,
+           "sleep crossing the victory deadline settles before any catch-up frame");
+}
+
 // BattleRoom 必须跨过自动准入与 Collect 尾段；每个会话重放同一批确认帧。
 void testFinalBossAutomaticCollectionReplay()
 {
     FakeSender sender;
     const auto config = makePartyDungeonConfig(127);
-    auto room = battle::BattleRoom::create(sender, config);
+    PartyClock clock;
+    auto room = battle::BattleRoom::create(sender, config, {}, std::ref(clock));
     expect(room != nullptr, "final boss automatic collection room creates");
     if (!room)
         return;
@@ -825,9 +984,9 @@ void testFinalBossAutomaticCollectionReplay()
                 world.ecs().singleton<mugen::sim::CopyRunState>().portalKeys == beforeKeys + keyRow->portalKey;
             waitedForCollection = waitedForCollection && !room->finished() && sender.results.empty();
         }
-        if (room->finished())
+        if (room->finished() || !world.ecs().alive(goods))
             break;
-        room->tick(0.034f);
+        room->tick(0.033f);
     }
     expect(waitedForTimer && collectFrame > victoryFrame,
            "remote drop stays uncollected and result-free until the sim pickup deadline");
@@ -835,9 +994,12 @@ void testFinalBossAutomaticCollectionReplay()
                room->authority().currentFrame() > collectFrame &&
                world.ecs().singleton<mugen::sim::CopyRunState>().portalKeys == beforeKeys + keyRow->portalKey,
            "automatic grant and Collect tail complete through future sim ticks before victory ends");
+    expect(!room->finished() && sender.results.empty(), "completed Collect motion cannot close the victory window");
+    clock.now = 60000;
+    room->tick(0.0f);
     expect(room->finished() && sender.results.size() == 1 && sender.ends.size() == config.players.size() &&
                sender.results.front().pve_result() == PB::BattleInternal::PVE_RESULT_VICTORY,
-           "completed automatic collection publishes exactly one party victory result");
+           "the real deadline after collection publishes exactly one party victory result");
     expect(decodedAll && sequentialFrames && std::all_of(clients.begin(), clients.end(), [&](const auto& client) {
                return client.frame() == world.frame() && client.hash() == world.hash();
            }), "every client replays all confirmed pickup and collection frames to the authoritative final hash");
@@ -869,9 +1031,16 @@ class PartyResultSender final : public battle::IBattleSender
 public:
     FakeSender sent;
     std::vector<std::uint32_t> endTo;
+    std::function<void()> onResult;
+    std::function<void()> onFrames;
 
     void sendStart(std::uint32_t id, const PB::Battle::BattleStartPush& push) override { sent.sendStart(id, push); }
-    void sendFrames(std::uint32_t id, const PB::Battle::BattleFramesPush& push) override { sent.sendFrames(id, push); }
+    void sendFrames(std::uint32_t id, const PB::Battle::BattleFramesPush& push) override
+    {
+        sent.sendFrames(id, push);
+        if (onFrames)
+            onFrames();
+    }
     void sendSnapshot(std::uint32_t id, const PB::Battle::BattleSnapshotPush& push) override
     {
         sent.sendSnapshot(id, push);
@@ -881,7 +1050,12 @@ public:
         endTo.push_back(id);
         sent.sendEnd(id, push);
     }
-    void sendResult(const PB::BattleInternal::BattleResultReq& result) override { sent.sendResult(result); }
+    void sendResult(const PB::BattleInternal::BattleResultReq& result) override
+    {
+        sent.sendResult(result);
+        if (onResult)
+            onResult();
+    }
 };
 
 void expectPartySettlement(battle::BattleRoom& room, const PartyResultSender& sender,
@@ -934,6 +1108,83 @@ void expectPartySettlement(battle::BattleRoom& room, const PartyResultSender& se
            "finished party never advances or repeats End or 60002");
 }
 
+// 建房名单顺序、模拟槽号与正在路由的会话是三种不同身份。
+void testShuffledPartySeatsAndRemovalRetry()
+{
+    PartyResultSender sender;
+    FakeSender nextSender;
+    battle::BattleRoomManager manager;
+    auto config = makePartyDungeonConfig(142, 3);
+    std::rotate(config.players.begin(), config.players.begin() + 2, config.players.end()); // 2, 0, 1
+    expect(manager.createRoom(sender, config) == battle::CreateRoomResult::Ok, "shuffled party seats create");
+    auto* room = manager.findRoom(config.battleId);
+    if (!room)
+        return;
+    const auto setup = mugen::sim::net::encodeWorldSetup(room->authority().world().setup());
+    const auto& removed = config.players[1];
+    using Code = battle::PartyMemberRemovalCode;
+    expectRemovePartyMember(manager, config, 1, Code::Accepted, "remove slot zero at roster index one");
+    room->setSessionOnline(removed.sessionId, true);
+    expect(room->partyMemberDeparted(removed.sessionId) && !room->markReady(removed.sessionId) &&
+               room->hasSession(removed.sessionId) && !manager.findRoomBySession(removed.sessionId),
+           "the original seat remains departed despite a late online notification");
+
+    auto next = makePartyDungeonConfig(143, 1);
+    ++next.partyDungeonId;
+    next.players.front() = removed;
+    expect(manager.createRoom(nextSender, next) == battle::CreateRoomResult::Ok,
+           "departed session enters another run before the old one starts");
+    auto* replacement = manager.findRoom(next.battleId);
+    expectRemovePartyMember(manager, config, 1, Code::Accepted, "retry on the old live room remains idempotent");
+    expect(replacement && manager.findRoomBySession(removed.sessionId) == replacement &&
+               !replacement->partyMemberDeparted(removed.sessionId), "old retry preserves the new seat and route");
+
+    room->markReady(1002);
+    room->markReady(1003);
+    room->tick(0.0f);
+    const auto& sent = sender.sent;
+    bool frozen = sent.startTo == std::vector<std::uint32_t>{1003, 1002} && sent.starts.size() == 2;
+    for (std::size_t i = 0; i < sent.starts.size() && frozen; ++i)
+    {
+        const auto& start = sent.starts[i];
+        frozen = start.slot_count() == 3 && start.players_size() == 3 && start.setup() == setup &&
+                 start.local_slot() == (i == 0 ? 2u : 1u);
+        for (int j = 0; j < start.players_size() && frozen; ++j)
+        {
+            const auto& original = config.players[j];
+            const auto& actual = start.players(j);
+            frozen = actual.slot() == static_cast<std::uint32_t>(original.slot) &&
+                     actual.player_id() == original.playerId && actual.name() == original.name &&
+                     actual.appearance().SerializeAsString() == original.appearance.SerializeAsString();
+        }
+    }
+    expect(frozen, "Start keeps all original appearances in roster order and targets only the remaining seats");
+    PB::Battle::BattleResyncReq resync;
+    resync.set_battle_id(config.battleId);
+    room->handleResync(removed.sessionId, resync);
+    room->submitInput(removed.sessionId, partyMove(*room, 0, 1, mugen::sim::DirectionKey::Right));
+    expect(sent.snapshots.empty() && room->authority().needsInput(0, 1),
+           "departed slot cannot submit or resync before the queued removal commits");
+    room->tick(0.034f);
+    const auto& slots = room->authority().world().ecs().singleton<mugen::sim::PlayerSlots>().entities;
+    expect(slots.size() == 2 && slots.contains(1) && slots.contains(2) && sent.framesTo == sent.startTo,
+           "first confirmed frame removes the simulation slot, not the roster index");
+    queueRoomState(*room, mugen::RoomState::FightFailure, mugen::EnumRoomType::Normal);
+    room->tick(0.034f);
+    expectPartySettlement(*room, sender, config, false, {1003, 1002});
+    expectRemovePartyMember(manager, config, 1, Code::Accepted, "ended departed seat still acknowledges retry");
+    expectRemovePartyMember(manager, config, 0, Code::BattleEnded, "ended active seat was not removed");
+    expect(manager.removePartyMember(config.battleId, config.partyDungeonId, removed.playerId, 1002, kWithdraw) ==
+               Code::InvalidMember, "wrong original session is rejected before idempotence and Ended");
+    expect(manager.findRoomBySession(removed.sessionId) == replacement && manager.activeSessionCount() == 1,
+           "ending the old run and retrying removal preserve the replacement route");
+    manager.tickAll(battle::kEndDestroySeconds);
+    manager.collectGarbage();
+    expectRemovePartyMember(manager, config, 1, Code::BattleNotFound, "collected run no longer acknowledges removal");
+    expect(replacement && manager.findRoomBySession(removed.sessionId) == replacement &&
+               manager.roomCount() == 1 && nextSender.results.empty(), "old GC leaves the new run intact");
+}
+
 battle::BattleRoomConfig selectedPartyCopy(std::uint32_t battleId, std::int32_t copyId)
 {
     auto config = makePartyDungeonConfig(battleId);
@@ -942,6 +1193,30 @@ battle::BattleRoomConfig selectedPartyCopy(std::uint32_t battleId, std::int32_t 
     const auto stage = tables.get<mugen::conf::CopyConfig>(copyId).stageId;
     config.roomId = tables.get<mugen::conf::StageConfig>(stage).roomId;
     return config;
+}
+
+// 只在等待就绪时读取权威世界，验证共用首房没有合并副本或等级加成。
+void testSharedPartyStartingRoom()
+{
+    const auto check = [](std::int32_t copyId, std::int32_t bonus) {
+        FakeSender sender;
+        const auto config = selectedPartyCopy(151, copyId);
+        auto room = battle::BattleRoom::create(sender, config);
+        expect(room && room->waitingReady() && room->authority().currentFrame() == 0,
+               "visible party copy sharing a starting room is admitted at frame zero");
+        if (!room)
+            return;
+        const auto& world = room->authority().world();
+        const auto* copy = mugen::sim::room::rules::selectedCopy(world);
+        const auto* stage = mugen::sim::room::rules::selectedStage(world);
+        expect(world.setup().copyId == copyId && world.setup().roomId == 2010601 && copy && copy->id == copyId &&
+                   stage && stage->id == copy->stageId && stage->roomId == world.setup().roomId,
+               "shared starting room retains the selected copy and its own stage");
+        expect(mugen::sim::room::rules::monsterLevelBonus(world) == bonus,
+               "shared starting room retains the selected copy's monster level bonus");
+    };
+    check(10106, 230);
+    check(20106, 370);
 }
 
 mugen::Entity defenseObjective(const mugen::sim::World& world)
@@ -1237,7 +1512,7 @@ bool partyRecorded(const mugen::sim::RoomState& state, mugen::RoomState phase)
 }
 
 void finishPartyVictory(battle::BattleRoom& room, const PartyResultSender& sender,
-                        const battle::BattleRoomConfig& config)
+                        const battle::BattleRoomConfig& config, PartyClock& clock)
 {
     const auto& state = room.authority().world().ecs().singleton<mugen::sim::RoomState>();
     bool waited = false;
@@ -1246,11 +1521,18 @@ void finishPartyVictory(battle::BattleRoom& room, const PartyResultSender& sende
     {
         waited |= state.victory && state.autoPickRemainingMs >= mugen::Fixed{};
         noEarlyResult &= sender.sent.ends.empty() && sender.sent.results.empty() && !state.failure;
+        if (waited && state.autoPickRemainingMs < mugen::Fixed{} &&
+            !mugen::sim::room::rules::hasPendingGoodsCollect(room.authority().world()))
+            break;
         room.tick(0.033f);
     }
     expect(waited && noEarlyResult && state.victory && !state.failure && state.autoPickRemainingMs < mugen::Fixed{} &&
                state.roomType == mugen::EnumRoomType::FinalBoss && state.roomId == config.roomId,
-           "single-room FinalBoss waits for automatic collection before settling victory");
+           "single-room FinalBoss stays open through automatic collection");
+    expect(!room.finished() && mugen::sim::view::isFinalVictoryLocked(room.authority().world()),
+           "real single-room victory remains locked until its deadline");
+    clock.now = 60000;
+    room.tick(0.0f);
     expectPartySettlement(room, sender, config, true, {1001, 1002});
 }
 
@@ -1259,7 +1541,8 @@ void testPartySurvive(std::int32_t copyId, std::int32_t roomId, int seconds, boo
     using namespace mugen::sim;
     PartyResultSender sender;
     const auto config = selectedPartyCopy(131, copyId);
-    auto room = battle::BattleRoom::create(sender, config);
+    PartyClock clock;
+    auto room = battle::BattleRoom::create(sender, config, {}, std::ref(clock));
     expect(room && config.roomId == roomId, "party Survive uses the configured initial room");
     if (!room)
         return;
@@ -1309,7 +1592,7 @@ void testPartySurvive(std::int32_t copyId, std::int32_t roomId, int seconds, boo
                (earlyClear ? run.elapsedSeconds < limit && partyMonsterRoster(world).empty() :
                              crossed != 0 && world.frame() == crossed + 1),
            "Survive registers only after early clearance or one frame after crossing with enemies still alive");
-    finishPartyVictory(*room, sender, config);
+    finishPartyVictory(*room, sender, config, clock);
 }
 
 // 逐波等待实际出生，末波只保留一名活敌，避免其他死亡完成抢先触发防守失败。
@@ -1318,7 +1601,8 @@ void testPartyDefenseTerminal(bool protect, int targetOffset)
     using namespace mugen::sim;
     PartyResultSender sender;
     const auto config = selectedPartyCopy(132, 1306);
-    auto room = battle::BattleRoom::create(sender, config);
+    PartyClock clock;
+    auto room = battle::BattleRoom::create(sender, config, {}, std::ref(clock));
     expect(room != nullptr, "party 1306 creates for last-wave settlement");
     if (!room)
         return;
@@ -1407,7 +1691,7 @@ void testPartyDefenseTerminal(bool protect, int targetOffset)
     {
         expect(ordered && enemyEnd > enemyHit && victory == enemyEnd && !failure && !targetEnd,
                "last enemy retirement registers protected defense victory");
-        finishPartyVictory(*room, sender, config);
+        finishPartyVictory(*room, sender, config, clock);
         expect(world.ecs().alive(target) && !world.ecs().get<HealthComponent>(target).dead,
                "Athena survives all three waves and the final pickup deadline");
     }
@@ -1472,7 +1756,8 @@ void testCopy101OfflineVictory()
     auto& sent = sender.sent;
     battle::BattleRoomManager manager;
     const auto config = makePartyDungeonConfig(129);
-    const auto created = manager.createRoom(sender, config);
+    PartyClock clock;
+    const auto created = manager.createRoom(sender, config, std::ref(clock));
     expect(created == battle::CreateRoomResult::Ok, "party copy 101 creates for disconnect victory");
     auto* room = manager.findRoom(config.battleId);
     if (!room || !reachCopy101FinalRoom(*room, sent))
@@ -1498,6 +1783,7 @@ void testCopy101OfflineVictory()
     bool matched = true;
     int removals = 0;
     bool waited = false;
+    std::uint64_t lockFrame = 0;
     for (int i = 0; i < 900 && !room->finished(); ++i)
     {
         room->tick(0.033f);
@@ -1520,7 +1806,13 @@ void testCopy101OfflineVictory()
                         matched &= removal->slot == 0 && input.frame == removalFrame;
                     }
                 survivor.tick(input);
+                if (!lockFrame && view::isFinalVictoryLocked(survivor))
+                    lockFrame = survivor.frame();
             }
+            const auto& push = sent.frames[nextPush];
+            matched &= lockFrame ? push.has_victory_window() && push.victory_window().lock_frame() == lockFrame &&
+                                      push.victory_window().remaining_ms() == 60000 && push.server_frame() >= lockFrame
+                                 : !push.has_victory_window();
         }
         matched &= survivor.frame() == world.frame() && survivor.hash() == world.hash();
         if (state.victory && state.autoPickRemainingMs >= mugen::Fixed{})
@@ -1528,13 +1820,20 @@ void testCopy101OfflineVictory()
             waited = true;
             matched &= !room->finished() && sent.results.empty() && sent.ends.empty();
         }
+        if (waited && state.autoPickRemainingMs < mugen::Fixed{} && !mugen::sim::room::rules::hasPendingGoodsCollect(world))
+            break;
     }
+    expect(!room->finished() && sent.results.empty(), "captain disconnect and pickup completion do not end the stay");
+    clock.now = 60000;
+    room->tick(0.0f);
     const auto& players = world.ecs().singleton<PlayerSlots>().entities;
-    expect(matched && removals == 1 && players.size() == 1 && players.contains(1),
-           "only the survivor replays one next-frame captain removal and matches every authority hash through End");
+    expect(matched && lockFrame > removalFrame && removals == 1 && players.size() == 1 && players.contains(1),
+           "survivor replays one captain removal, matches every hash and sees a window only from the actual lock");
     expect(waited && state.victory && state.autoPickRemainingMs < mugen::Fixed{} && room->finished(),
-           "real final room waits for automatic collection before survivor victory");
+           "real final room settles the survivor victory at the shared deadline");
     expectPartySettlement(*room, sender, config, true, {1002});
+    expect(sent.results.size() == 1 && sent.results.front().withdrawn_player_ids_size() == 0,
+           "captain disconnect does not prove a voluntary withdrawal");
 }
 
 void testCopy101ExhaustedFailure()
@@ -1582,6 +1881,62 @@ void expectNoReviveCommands(battle::BattleRoom& room, FakeSender& sender, const 
                 [](const auto& command) { return std::holds_alternative<mugen::sim::ReviveCommand>(command); });
         }
     expect(!sender.frames.empty() && empty, message);
+}
+
+// 共享等待位由 HUD 与 Battle 共读；请求入队后，确认帧仍要按移除后的队伍和预算复核。
+void testReviveAndRemovalInOneFrame()
+{
+    for (const bool exhaustBeforeCommit : {false, true})
+    {
+        FakeSender sender;
+        const auto config = makePartyDungeonConfig(136, 2);
+        auto room = battle::BattleRoom::create(sender, config);
+        expect(room != nullptr, "same-frame removal and revive room creates");
+        if (!room)
+            return;
+        startParty(*room);
+        const auto& world = room->authority().world();
+        expect(!mugen::sim::room::rules::isWaitingForRevive(world) &&
+                   !mugen::sim::view::readBattleRoom(world, {}).reviving && mugen::sim::room::rules::canRevive(world),
+               "an available budget does not imply a revive wait");
+        wipeParty(*room);
+        const auto before = world.hash();
+        const auto frame = world.frame() + 1;
+        room->handleRevive(1001, makeRevive(config.battleId));
+        const auto& leaving = config.players[1];
+        expect(room->removePartyMember(config.partyDungeonId, leaving.playerId, leaving.sessionId, kWithdraw) ==
+                   battle::PartyMemberRemovalCode::Accepted,
+               "Game removes the other member before the queued revive commits");
+        expect(world.hash() == before && mugen::sim::room::rules::isWaitingForRevive(world) &&
+                   mugen::sim::view::readBattleRoom(world, {}).reviving,
+               "queued revive and removal do not commit before the next confirmed frame");
+        auto& run = const_cast<mugen::sim::World&>(world).ecs().singleton<mugen::sim::CopyRunState>();
+        if (exhaustBeforeCommit)
+            run.usedRevives = mugen::sim::room::rules::maxRevives(world);
+        const auto used = run.usedRevives;
+        sender.frames.clear();
+        sender.framesTo.clear();
+        room->tick(0.034f);
+        bool confirmed = false;
+        for (const auto& push : sender.frames)
+            for (const auto& encoded : push.frames())
+            {
+                mugen::sim::FrameInput input;
+                if (!mugen::sim::net::decodeFrameInput(encoded.input(), input) || input.frame != frame ||
+                    input.systemCommands.size() != 2)
+                    continue;
+                const auto* revive = std::get_if<mugen::sim::ReviveCommand>(&input.systemCommands[0]);
+                const auto* removal = std::get_if<mugen::sim::RemoveParticipantCommand>(&input.systemCommands[1]);
+                confirmed = revive && revive->slot == 0 && removal && removal->slot == 1;
+            }
+        const auto& slots = world.ecs().singleton<mugen::sim::PlayerSlots>().entities;
+        expect(confirmed && slots.size() == 1 && slots.contains(0) && !room->finished() && sender.results.empty(),
+               "the next confirmed frame carries both commands and keeps only the remaining member");
+        expect(run.usedRevives == used + (exhaustBeforeCommit ? 0 : 1) &&
+                   mugen::sim::room::rules::isWaitingForRevive(world) == exhaustBeforeCommit &&
+                   mugen::sim::view::readBattleRoom(world, {}).reviving == exhaustBeforeCommit,
+               "commit rechecks budget and HUD follows the remaining party's actual revive wait");
+    }
 }
 
 void testReviveRequestBoundaries()
@@ -1663,10 +2018,26 @@ void testReviveRequestBoundaries()
            "all-gone abort is not advanced or reported twice");
 
     FakeSender duelSender;
-    auto duel = battle::BattleRoom::create(duelSender, makeDuelConfig(121));
+    int samples = 0;
+    auto duel = battle::BattleRoom::create(duelSender, makeDuelConfig(121), {}, [&]() -> std::optional<std::uint64_t> {
+        ++samples;
+        return std::nullopt;
+    });
     startParty(*duel);
     duel->handleRevive(1002, makeRevive(121));
     expectNoReviveCommands(*duel, duelSender, "duel ignores PvE revive request");
+    PB::Battle::BattleResyncReq resync;
+    resync.set_battle_id(121);
+    duel->handleResync(1001, resync);
+    PB::Battle::BattleLeaveReq leave;
+    leave.set_battle_id(121);
+    duel->handleLeave(1001, leave);
+    expect(samples == 0 && std::none_of(duelSender.frames.begin(), duelSender.frames.end(), [](const auto& push) {
+               return push.has_victory_window();
+           }) && duelSender.snapshots.size() == 1 && !duelSender.snapshots.front().has_victory_window() &&
+               duelSender.results.size() == 1 && duelSender.results.front().withdrawn_player_ids_size() == 0 &&
+               duelSender.results.front().reason() == static_cast<int>(battle::BattleEndReason::Surrender),
+           "Duel uses no victory clock, window or withdrawal evidence and preserves surrender");
 }
 
 void testConfirmedPartyReviveReplay()
@@ -1761,20 +2132,509 @@ void testConfirmedPartyReviveReplay()
                "shared revive remains a single budget charge after repeated requests");
     }
 }
+// 真实序列化边界：未知枚举也必须原样回显，不能被当作缺省的成功。
+bool removalReply(battle::BattleRoomManager& manager, const battle::BattleRoomConfig& config, std::size_t seat,
+                  PB::Types::PartyDepartureIntent intent, int expected, std::uint32_t service = battle::kServiceIdGame)
+{
+    const auto& player = config.players[seat];
+    PB::BattleInternal::BattleRemovePartyMemberReq req;
+    req.set_battle_id(config.battleId);
+    req.set_party_dungeon_id(config.partyDungeonId);
+    req.set_player_id(player.playerId);
+    req.set_session_id(player.sessionId);
+    req.set_intent(intent);
+    PB::BattleInternal::BattleRemovePartyMemberReq decoded;
+    if (!decoded.ParseFromString(req.SerializeAsString()))
+        return false;
+    const auto response = battle::BattleRoomManager::handlePartyRemoval(service, decoded,
+        service == battle::kServiceIdGame ? &manager : nullptr);
+    PB::BattleInternal::BattleRemovePartyMemberResp reply;
+    return req.Id == 60007 && reply.Id == 60008 && reply.ParseFromString(response.SerializeAsString()) &&
+           reply.code() == expected && reply.battle_id() == config.battleId &&
+           reply.party_dungeon_id() == config.partyDungeonId && reply.player_id() == player.playerId &&
+           reply.session_id() == player.sessionId && reply.intent() == intent;
+}
+
+// 胜前主动退出、断线和胜后个人返城互不代认；末席结果可以早于移除回执到达。
+void testPartyDepartureIntentAndLastSeat()
+{
+    PartyClock clock;
+    PartyResultSender sender;
+    FakeSender nextSender;
+    battle::BattleRoomManager manager;
+    const auto config = makePartyDungeonConfig(160, 4);
+    expect(manager.createRoom(sender, config, std::ref(clock)) == battle::CreateRoomResult::Ok,
+           "mixed departure room creates");
+    auto* room = manager.findRoom(config.battleId);
+    if (!room)
+        return;
+    expect(removalReply(manager, config, 0, kWithdraw, 5, battle::kServiceIdTown) &&
+               removalReply(manager, config, 0, PB::Types::PARTY_DEPARTURE_INTENT_UNSPECIFIED, 2) &&
+               removalReply(manager, config, 0, PB::Types::PARTY_DEPARTURE_INTENT_LEAVE_PARTY, 2) &&
+               removalReply(manager, config, 0, static_cast<PB::Types::PartyDepartureIntent>(258), 2) &&
+               removalReply(manager, config, 0, kReturn, 6) && manager.activeSessionCount() == 4,
+           "60008 echoes all identifiers and raw intent for unauthorized, absent, ordinary, unknown and early returns");
+    auto wrong = config;
+    ++wrong.battleId;
+    expect(removalReply(manager, wrong, 1, kWithdraw, 1), "missing room echoes the original removal request");
+    wrong = config;
+    ++wrong.partyDungeonId;
+    expect(removalReply(manager, wrong, 1, kWithdraw, 2), "wrong run cannot release a route");
+    wrong = config;
+    wrong.players[1].sessionId = config.players[0].sessionId;
+    expect(removalReply(manager, wrong, 1, kWithdraw, 2) && manager.activeSessionCount() == 4,
+           "mixed original player and session are rejected before idempotency");
+    startParty(*room);
+    prepareFinalBossVictory(*room);
+    expect(removalReply(manager, config, 2, kWithdraw, 0), "withdrawal is accepted while running before victory");
+    manager.setSessionOnline(1004, false);
+    expect(removalReply(manager, config, 0, kReturn, 6) && manager.activeSessionCount() == 2,
+           "queued final victory is not yet a return window");
+    room->tick(0.033f);
+    const auto& slots = room->authority().world().ecs().singleton<mugen::sim::PlayerSlots>().entities;
+    expect(slots.size() == 2 && slots.contains(0) && slots.contains(1) &&
+               mugen::sim::view::isFinalVictoryLocked(room->authority().world()),
+           "withdrawal and disconnect commit on the actual victory frame before the window opens");
+    expect(removalReply(manager, config, 0, kWithdraw, 7) && removalReply(manager, config, 2, kWithdraw, 0) &&
+               removalReply(manager, config, 2, kReturn, 8) && removalReply(manager, config, 3, kReturn, 8) &&
+               removalReply(manager, config, 3, kWithdraw, 8) && manager.activeSessionCount() == 2,
+           "lock rejects a late withdrawal but preserves prior withdrawal and disconnect identities");
+    clock.now = 50000;
+    const auto lock = room->authority().currentFrame();
+    expect(removalReply(manager, config, 0, kReturn, 0) && removalReply(manager, config, 0, kReturn, 0) &&
+               removalReply(manager, config, 0, kWithdraw, 8) && !manager.findRoomBySession(1001) &&
+               manager.findRoomBySession(1002) == room && sender.sent.results.empty(),
+           "captain can return first without ending the run or dropping the remaining route");
+    const auto pushIndex = sender.sent.frames.size();
+    room->tick(0.033f);
+    expect(sender.sent.frames.size() > pushIndex, "the remaining seat receives the next confirmation");
+    if (sender.sent.frames.size() <= pushIndex)
+        return;
+    mugen::sim::FrameInput frame;
+    const auto& last = sender.sent.frames.back();
+    expect(sender.sent.frames.size() == pushIndex + 1 && sender.sent.framesTo.back() == 1002 &&
+               last.frames_size() == 1 && last.victory_window().lock_frame() == lock &&
+               last.victory_window().remaining_ms() == 10000 &&
+               mugen::sim::net::decodeFrameInput(last.frames(0).input(), frame) && frame.frame == lock + 1 &&
+               frame.systemCommands.size() == 1 &&
+               std::holds_alternative<mugen::sim::RemoveParticipantCommand>(frame.systemCommands.front()) &&
+               std::get<mugen::sim::RemoveParticipantCommand>(frame.systemCommands.front()).slot == 0,
+           "non-final return commits exactly one removal at F+1 without changing the lock or deadline");
+
+    const auto next = makePartyDungeonConfig(161);
+    bool reentered = false;
+    sender.onResult = [&] {
+        if (reentered)
+            return;
+        reentered = true;
+        expect(room->finished() && manager.activeSessionCount() == 0 && room->partyMemberDeparted(1002),
+               "last return freezes its cause and releases all old routes before sending 60002");
+        expect(manager.createRoom(nextSender, next) == battle::CreateRoomResult::Ok &&
+                   removalReply(manager, config, 1, kReturn, 0) && removalReply(manager, config, 1, kWithdraw, 8),
+               "result callback can start a new room and retry the original last return");
+        room->tick(battle::kEndDestroySeconds + 1.0f);
+        manager.collectGarbage();
+        expect(manager.findRoom(config.battleId) == room, "reentrant GC cannot reclaim the delivering room");
+    };
+    const auto finalFrame = room->authority().currentFrame();
+    expect(removalReply(manager, config, 1, kReturn, 0) && reentered && room->authority().currentFrame() == finalFrame,
+           "last return settles synchronously on the last confirmed frame without a synthetic tick");
+    expectPartySettlement(*room, sender, config, true, {});
+    PB::BattleInternal::BattleResultReq result;
+    expect(sender.sent.results.size() == 1 && result.ParseFromString(sender.sent.results.front().SerializeAsString()) &&
+               result.withdrawn_player_ids_size() == 1 && result.withdrawn_player_ids(0) == config.players[2].playerId,
+           "60002 proves only the accepted pre-lock withdrawal, excluding disconnect and both returns");
+    expect(removalReply(manager, config, 2, kWithdraw, 0) && removalReply(manager, wrong, 1, kReturn, 2),
+           "ended room acknowledges only exact original identities and accepted causes");
+    room->tick(battle::kEndDestroySeconds);
+    manager.collectGarbage();
+    auto* replacement = manager.findRoom(next.battleId);
+    expect(replacement && manager.findRoomBySession(1001) == replacement && manager.findRoomBySession(1002) == replacement &&
+               removalReply(manager, config, 1, kReturn, 1) && manager.activeSessionCount() == 2,
+           "old response, retry and GC never overwrite reused session routes");
+}
+
+// 末席退队与待胜同帧仍是胜前中止；跨过胜利入口后相同操作不能补认。
+void testPendingVictoryLastWithdrawal()
+{
+    PartyResultSender sender;
+    battle::BattleRoomManager manager;
+    const auto config = makePartyDungeonConfig(164, 1);
+    int samples = 0;
+    expect(manager.createRoom(sender, config, [&]() -> std::optional<std::uint64_t> {
+        ++samples;
+        return 0;
+    }) == battle::CreateRoomResult::Ok, "single seat pre-lock race creates");
+    auto* room = manager.findRoom(config.battleId);
+    if (!room)
+        return;
+    startParty(*room);
+    prepareFinalBossVictory(*room);
+    const auto before = room->authority().currentFrame();
+    expect(removalReply(manager, config, 0, kReturn, 6) && removalReply(manager, config, 0, kWithdraw, 0) &&
+               !room->finished() && sender.sent.results.empty(), "pre-lock last withdrawal must wait for its removal frame");
+    manager.tickAll(1.0f);
+    const auto& sent = sender.sent;
+    expect(room->finished() && samples == 0 && room->authority().currentFrame() == before + 1 &&
+               sent.ends.empty() && sent.results.size() == 1 && sent.results.front().end_frame() == before + 1 &&
+               sent.results.front().pve_result() == PB::BattleInternal::PVE_RESULT_ABORTED &&
+               sent.results.front().withdrawn_player_ids_size() == 1 &&
+               sent.results.front().withdrawn_player_ids(0) == config.players.front().playerId &&
+               removalReply(manager, config, 0, kWithdraw, 0) && removalReply(manager, config, 0, kReturn, 8),
+           "empty pre-lock roster aborts on F+1 without a victory clock and keeps only withdrawal evidence");
+}
+
+// 锁胜当帧已阵亡的队员仍占席；自动拾取越过阵亡的首槽，返城不改变其余人的截止点。
+void testSpectatorAtVictoryEntry()
+{
+    using namespace mugen::sim;
+    PartyClock clock;
+    PartyResultSender sender;
+    battle::BattleRoomManager manager;
+    const auto config = makePartyDungeonConfig(165);
+    expect(manager.createRoom(sender, config, std::ref(clock)) == battle::CreateRoomResult::Ok,
+           "entry spectator room creates");
+    auto* room = manager.findRoom(config.battleId);
+    if (!room)
+        return;
+    startParty(*room);
+    advanceToProcess(*room);
+    prepareFinalBossVictory(*room);
+    auto& world = const_cast<World&>(room->authority().world());
+    const auto dead = view::playerEntity(world, 0);
+    const auto living = view::playerEntity(world, 1);
+    lethalPartyHit(world, dead, dead);
+    room->tick(0.033f);
+    const auto lock = world.frame();
+    const bool locked = view::isFinalVictoryLocked(world) && !view::isLivingPartyMember(world, dead) &&
+                        view::isLivingPartyMember(world, living);
+    expect(locked, "a living teammate locks victory while the dead captain remains a spectator");
+    if (!locked)
+        return;
+    TransformComponent remote;
+    remote.position = {mugen::Fixed::fromInt(1600), {}, mugen::Fixed::fromInt(100)};
+    const auto id = mugen::conf::Config::instance().goodsDropId(mugen::conf::GoodsDropRole::HpPotion);
+    const auto goods = mugen::sim::room::rules::spawnGoods(world, id, remote, false);
+    world.ecs().get<MotionStateComponent>(goods).motionFile.clear();
+    room->handleRevive(1001, makeRevive(config.battleId));
+    const auto& state = world.ecs().singleton<RoomState>();
+    for (int i = 0; i < 180 && !room->finished() && state.autoPickRemainingMs >= mugen::Fixed{}; ++i)
+        room->tick(0.033f);
+    const auto* collected = world.ecs().tryGet<GoodsStateComponent>(goods);
+    expect(collected && collected->phase == GoodsPhase::Collect && collected->collector == living &&
+               world.ecs().get<HealthComponent>(dead).dead && !state.reviving &&
+               world.ecs().singleton<CopyRunState>().usedRevives == 0 && manager.activeSessionCount() == 2,
+           "automatic collection skips the dead first slot without consuming revives or removing the spectator");
+    // 自动回收已结束，两个接触点相隔足够远，只有存活者能物理拾取。
+    auto contactDrop = [&](mugen::Entity player, int x) {
+        TransformComponent at;
+        at.position = {mugen::Fixed::fromInt(x), {}, mugen::Fixed::fromInt(130)};
+        world.ecs().get<TransformComponent>(player).position = at.position;
+        return mugen::sim::room::rules::spawnGoods(world, id, at, false);
+    };
+    const auto refused = contactDrop(dead, 950);
+    const auto accepted = contactDrop(living, 500);
+    room->tick(0.033f);
+    const auto* unclaimed = world.ecs().tryGet<GoodsStateComponent>(refused);
+    const auto* claimed = world.ecs().tryGet<GoodsStateComponent>(accepted);
+    expect(unclaimed && claimed && unclaimed->phase == GoodsPhase::Idle && claimed->phase == GoodsPhase::Collect &&
+               claimed->collector == living && !room->finished(),
+           "post-timer physical pickup stays available only to a living hero");
+    clock.now = 59999;
+    expect(removalReply(manager, config, 0, kReturn, 0) && removalReply(manager, config, 0, kReturn, 0) &&
+               !manager.findRoomBySession(1001) && manager.findRoomBySession(1002) == room,
+           "spectator may return voluntarily before the living participant");
+    room->tick(0.033f);
+    expect(!room->finished() && !sender.sent.frames.empty() && sender.sent.framesTo.back() == 1002 &&
+               sender.sent.frames.back().victory_window().lock_frame() == lock &&
+               sender.sent.frames.back().victory_window().remaining_ms() == 1 &&
+               !world.ecs().singleton<PlayerSlots>().entities.contains(0),
+           "spectator return is removed at the next confirmation without extending the deadline");
+    clock.now = 60000;
+    manager.tickAll(0.0f);
+    expectPartySettlement(*room, sender, config, true, {1002});
+    expect(sender.sent.results.size() == 1 && sender.sent.results.front().withdrawn_player_ids_size() == 0,
+           "spectator return provides no withdrawal evidence");
+}
+
+// 留场中死亡只撤销操作权限；阵亡者仍可同步、占席、主动返城或断线。
+void testVictorySpectatorAndSnapshot()
+{
+    using namespace mugen::sim;
+    PartyClock clock;
+    PartyResultSender sender;
+    auto& sent = sender.sent;
+    battle::BattleRoomManager manager;
+    const auto config = makePartyDungeonConfig(162);
+    expect(manager.createRoom(sender, config, std::ref(clock)) == battle::CreateRoomResult::Ok,
+           "spectator room creates");
+    auto* room = manager.findRoom(config.battleId);
+    if (!room)
+        return;
+    startParty(*room);
+    advanceToProcess(*room);
+    PB::Battle::BattleResyncReq resync;
+    resync.set_battle_id(config.battleId);
+    room->handleResync(1001, resync);
+    expect(sent.snapshots.size() == 1 && !sent.snapshots.front().has_victory_window(),
+           "pre-lock snapshot carries no victory marker");
+    prepareFinalBossVictory(*room);
+    auto& world = const_cast<World&>(room->authority().world());
+    const auto lock = world.frame() + 1;
+    room->tick(0.033f);
+    expect(world.frame() == lock && lock > 0 && view::isFinalVictoryLocked(world),
+           "controlled final victory enters on the first confirmed frame after the queue");
+    PB::Battle::BattleLeaveReq leave;
+    leave.set_battle_id(config.battleId);
+    room->handleLeave(1001, leave);
+    expect(!room->finished() && !room->partyMemberDeparted(1001) && manager.activeSessionCount() == 2,
+           "direct client leave cannot bypass the authenticated return after victory");
+    const float before = partyHeroX(*room, 0);
+    room->submitInput(1001, makePartyRunInput(*room, 0, static_cast<std::uint32_t>(lock + 1)));
+    for (int i = 0; i < 15; ++i)
+        room->tick(0.033f);
+    expect(partyHeroX(*room, 0) != before && !room->finished(), "living player movement continues during the stay");
+    const auto dead = view::playerEntity(world, 1);
+    const auto deathFrame = static_cast<std::uint32_t>(world.frame() + 1);
+    auto stale = partyMove(*room, 1, deathFrame + 1, DirectionKey::Right);
+    PlayerInput attack;
+    attack.slot = 1;
+    attack.direction = InputDirection::Right;
+    attack.pressed = attack.held = InputKey::Attack;
+    stale.mutable_inputs(0)->set_input(net::encodePlayerInput(attack));
+    room->submitInput(1002, stale);
+    lethalPartyHit(world, dead, dead);
+    room->tick(0.033f);
+    clock.now = 25000;
+    room->submitInput(1002, partyMove(*room, 1, deathFrame + 2, DirectionKey::Right));
+    room->handleRevive(1002, makeRevive(config.battleId));
+    const auto begin = sent.frames.size();
+    room->tick(0.066f);
+    bool idle = true;
+    int confirmed = 0;
+    for (std::size_t i = begin; i < sent.frames.size(); ++i)
+    {
+        const auto& push = sent.frames[i];
+        idle &= push.has_victory_window() && push.victory_window().lock_frame() == lock &&
+                push.server_frame() >= lock && push.victory_window().remaining_ms() == 35000;
+        for (const auto& encoded : push.frames())
+        {
+            FrameInput input;
+            idle &= net::decodeFrameInput(encoded.input(), input) && input.systemCommands.empty() &&
+                    input.players.size() == 2 && input.players[1].direction == InputDirection::Neutral &&
+                    input.players[1].held == InputKey::None && input.players[1].pressed == InputKey::None &&
+                    input.players[1].lateSteps.empty();
+            ++confirmed;
+        }
+    }
+    const auto facts = view::readBattleRoom(world, dead);
+    expect(confirmed == 4 && idle && !view::isLivingPartyMember(world, dead) && facts.finalVictoryLocked &&
+               !facts.reviving && facts.usedRevives == 0 && manager.activeSessionCount() == 2,
+           "death clears future and new movement, rejects revive, and keeps the spectator on the confirmed stream");
+    clock.now = 59999;
+    room->handleResync(1002, resync);
+    expect(sent.snapshots.size() == 2 && sent.snapshotTo.back() == 1002,
+           "dead participant remains eligible for an authoritative snapshot");
+    if (sent.snapshots.size() != 2)
+        return;
+    PB::Battle::BattleSnapshotPush snapshot;
+    expect(snapshot.ParseFromString(sent.snapshots.back().SerializeAsString()) && snapshot.Id == 20015 &&
+               snapshot.frame() == world.frame() && snapshot.has_victory_window() &&
+               snapshot.victory_window().lock_frame() == lock && lock <= snapshot.frame() &&
+               snapshot.victory_window().remaining_ms() == 1, "snapshot preserves the original lock and remaining millisecond");
+    mugen::ByteBuffer bytes(reinterpret_cast<const std::uint8_t*>(snapshot.world().data()),
+                            static_cast<std::uint32_t>(snapshot.world().size()));
+    World restored;
+    const bool loaded = restored.deserialize(bytes) && restored.hash() == world.hash() && view::isFinalVictoryLocked(restored);
+    expect(loaded, "locked snapshot restores the same sim without storing an external deadline");
+    expect(removalReply(manager, config, 0, kReturn, 0), "the last living party member can return before a spectator");
+    room->tick(0.033f);
+    PB::Battle::BattleFramesPush push;
+    FrameInput frame;
+    expect(loaded && !sent.frames.empty() && push.ParseFromString(sent.frames.back().SerializeAsString()) && push.Id == 20013 &&
+               push.frames_size() == 1 && push.frames(0).frame() == snapshot.frame() + 1 &&
+               push.server_frame() == world.frame() && push.victory_window().lock_frame() == lock &&
+               push.victory_window().remaining_ms() == 1 && net::decodeFrameInput(push.frames(0).input(), frame) &&
+               restored.tick(frame) && restored.hash() == world.hash() && !room->finished() && sent.results.empty() &&
+               world.ecs().singleton<PlayerSlots>().entities.size() == 1 && manager.findRoomBySession(1002) == room,
+           "spectator alone replays the next confirmed removal with the same lock, hash and deadline");
+    const auto last = world.frame();
+    manager.setSessionOnline(1002, false);
+    expect(room->finished() && world.frame() == last && removalReply(manager, config, 1, kReturn, 8) &&
+               !manager.findRoomBySession(1002), "last spectator disconnect settles immediately and cannot impersonate return");
+    expectPartySettlement(*room, sender, config, true, {});
+    expect(sent.results.size() == 1 && sent.results.front().withdrawn_player_ids_size() == 0,
+           "no withdrawal evidence for captain return and spectator disconnect");
+}
+
+// 追帧开始前到期，回调内重新占用相同会话，旧批次和旧重试均不得推进或清理新房。
+void testExpiredVictoryRouteReuse()
+{
+    for (const bool createFirst : {false, true})
+    {
+        PartyClock clock;
+        clock.now = 123456;
+        PartyResultSender sender;
+        FakeSender nextSender;
+        battle::BattleRoomManager manager(2, 2);
+        const auto config = makePartyDungeonConfig(166);
+        const auto next = makePartyDungeonConfig(167);
+        expect(manager.createRoom(sender, config, std::ref(clock)) == battle::CreateRoomResult::Ok,
+               "deadline route fixture creates");
+        auto* room = manager.findRoom(config.battleId);
+        if (!room)
+            return;
+        startParty(*room);
+        prepareFinalBossVictory(*room);
+        room->tick(0.033f);
+        const auto lock = room->authority().currentFrame();
+        clock.now = 183455;
+        expect(manager.createRoom(nextSender, next) == battle::CreateRoomResult::SessionLimit &&
+                   manager.findRoomBySession(1001) == room && !room->finished(),
+               "the same sessions still occupy capacity at elapsed 59999 from a nonzero origin");
+        clock.now = 183456;
+        auto createNext = [&] {
+            expect(manager.createRoom(nextSender, next) == battle::CreateRoomResult::Ok,
+                   "deadline releases both session routes before the next reservation");
+        };
+        if (createFirst)
+            createNext();
+        else
+        {
+            sender.onResult = [&] {
+                createNext();
+                manager.tickAll(battle::kReadyTimeoutSeconds + 1.0f);
+                manager.collectGarbage();
+            };
+            manager.tickAll(battle::kReadyTimeoutSeconds + 1.0f);
+        }
+        auto* replacement = manager.findRoom(next.battleId);
+        expect(room->authority().currentFrame() == lock && replacement && replacement->waitingReady() &&
+                   manager.findRoomBySession(1001) == replacement && manager.findRoomBySession(1002) == replacement &&
+                   removalReply(manager, config, 0, kReturn, 3) && manager.activeSessionCount() == 2 &&
+                   nextSender.starts.empty() && nextSender.results.empty(),
+               "expired room neither catches up nor ages the replacement or releases its routes on a late request");
+        expectPartySettlement(*room, sender, config, true, {1001, 1002});
+    }
+}
+
+void testVictoryDeadlinePriority()
+{
+    enum class Boundary { LockFailure, LaterFailure, Regression, CatchUp, LateReturn, LateSnapshot,
+                          DuringSnapshot, DuringBroadcast, AfterBroadcast };
+    for (const auto which : {Boundary::LockFailure, Boundary::LaterFailure, Boundary::Regression, Boundary::CatchUp,
+                             Boundary::LateReturn, Boundary::LateSnapshot, Boundary::DuringSnapshot,
+                             Boundary::DuringBroadcast, Boundary::AfterBroadcast})
+    {
+        PartyResultSender sender;
+        auto& sent = sender.sent;
+        battle::BattleRoomManager manager;
+        const auto config = makePartyDungeonConfig(163);
+        PartyClock clock;
+        if (which == Boundary::Regression)
+            clock.now = 10;
+        int samples = 0;
+        int expireAt = 0;
+        const auto sample = [&]() -> std::optional<std::uint64_t> {
+            ++samples;
+            if (which == Boundary::LockFailure)
+                return std::nullopt;
+            if ((which == Boundary::CatchUp && samples > 1) || samples == expireAt)
+                return 60000;
+            return clock.now;
+        };
+        expect(manager.createRoom(sender, config, sample) == battle::CreateRoomResult::Ok,
+               "deadline priority fixture creates");
+        auto* room = manager.findRoom(config.battleId);
+        if (!room)
+            return;
+        startParty(*room);
+        prepareFinalBossVictory(*room);
+        const auto lock = room->authority().currentFrame() + 1;
+        expect(samples == 0, "no continuous clock reads before the actual victory frame");
+        if (which == Boundary::DuringBroadcast)
+        {
+            sender.onFrames = [&] {
+                if (sent.framesTo.back() != 1001)
+                    return;
+                clock.now = 60000;
+                expect(removalReply(manager, config, 0, kReturn, 3) && sent.ends.empty() && sent.results.empty(),
+                       "expiry during frame delivery rejects return and defers End until all confirmations are sent");
+            };
+        }
+        if (which == Boundary::AfterBroadcast)
+            sender.onFrames = [&] {
+                if (sent.framesTo.back() == 1002)
+                    clock.now = 60000;
+            };
+        const auto before = sent.frames.size();
+        manager.tickAll(which == Boundary::CatchUp ? 1.0f : 0.033f);
+        if (which == Boundary::Regression)
+        {
+            clock.now = 9;
+            manager.tickAll(0.0f);
+        }
+        if (which == Boundary::LaterFailure)
+        {
+            clock.now.reset();
+            room->submitInput(1001, makePartyRunInput(*room, 0, static_cast<std::uint32_t>(lock + 1)));
+        }
+        if (which == Boundary::LateReturn)
+        {
+            clock.now = 60000;
+            expect(removalReply(manager, config, 0, kReturn, 3) && !room->partyMemberDeparted(1001),
+                   "deadline wins over an otherwise valid return at exactly sixty seconds");
+        }
+        if (which == Boundary::LateSnapshot || which == Boundary::DuringSnapshot)
+        {
+            if (which == Boundary::LateSnapshot)
+                clock.now = 120000;
+            else
+                expireAt = samples + 2;
+            PB::Battle::BattleResyncReq request;
+            request.set_battle_id(config.battleId);
+            room->handleResync(1001, request);
+            expect(sent.snapshots.empty(), "expiry before or during resync suppresses stale snapshots");
+        }
+        expect(sent.frames.size() == before + 2, "both seats receive their final confirmation before End");
+        if (sent.frames.size() != before + 2)
+            continue;
+        const auto& head = sent.frames.back();
+        expect(room->finished() && room->authority().currentFrame() == lock && head.has_victory_window() &&
+                   head.victory_window().lock_frame() == lock && head.server_frame() == lock &&
+                   head.victory_window().remaining_ms() <= 60000 && manager.activeSessionCount() == 0,
+               "clock failure or expiry settles the locked frame before any additional step or request");
+        if (which == Boundary::LockFailure || which == Boundary::CatchUp || which == Boundary::DuringBroadcast)
+            expect(head.victory_window().remaining_ms() == 0, "a due lock-frame batch carries a present zero window");
+        expectPartySettlement(*room, sender, config, true, {1001, 1002});
+    }
+}
+
 }  // namespace
 
 void runPartyDungeonTests()
 {
     testProtocolCorrelation();
+    testVisibleMainCopyMembership();
+    testPackedPartyCopyAdmission();
     testRejectsModeAndCopyMismatch();
+    testSharedPartyStartingRoom();
     testPartySetupAndExplicitReadiness();
     testOneToFourMembersEachControlTheirHero();
     testOfflineReadinessAndNoRejoin();
     testGameRemovalBeforeReadyDoesNotBlockRemainingMembers();
     testWaitingPartyAllMembersDepartEventuallyAborts();
     testGameRemovalCorrelationAndRetry();
+    testShuffledPartySeatsAndRemovalRetry();
     testPartyParticipantRemovalKeepsRemainingMembersRunning();
     testAuthoritativePveCompletion();
+    testPartyDepartureIntentAndLastSeat();
+    testPendingVictoryLastWithdrawal();
+    testSpectatorAtVictoryEntry();
+    testVictorySpectatorAndSnapshot();
+    testExpiredVictoryRouteReuse();
+    testVictoryDeadlinePriority();
+    testFinalBossCollectWithoutMotion();
     testFinalBossAutomaticCollectionReplay();
     testDefenseTargetDeathFailure();
     testPartyDefenseTerminal(true, 0);
@@ -1790,6 +2650,7 @@ void runPartyDungeonTests()
     testSlotZeroDeathDoesNotEndLivingParty();
     testPartyWaitingRoomCancel();
     testPveFailureAndAbort();
+    testReviveAndRemovalInOneFrame();
     testReviveRequestBoundaries();
     testConfirmedPartyReviveReplay();
 }

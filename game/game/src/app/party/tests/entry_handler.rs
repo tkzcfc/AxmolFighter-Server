@@ -1,11 +1,84 @@
 use super::*;
 
+async fn assert_early_rejection(
+    delegate: &PlayerSessionDelegate,
+    copy_id: i32,
+    room_id: i32,
+    code: i32,
+    message: &str,
+) {
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    delegate.shared.session.set_gateway_tx(sender);
+    let request = PartyEnterDungeonReq { copy_id, room_id };
+    let response = tokio::select! {
+        result = delegate.on_client_request(request.into()) => result.unwrap(),
+        _ = receiver.recv() => panic!("unexpected gateway traffic before rejection"),
+    };
+    let MessageType::GamePartyEnterDungeonResp(response) = response else {
+        panic!("unexpected entry response");
+    };
+    assert_eq!(
+        response,
+        protocol::game::PartyEnterDungeonResp {
+            code,
+            message: message.into(),
+            copy_id,
+            room_id,
+            ..Default::default()
+        }
+    );
+    assert!(receiver.is_empty());
+}
+
+#[tokio::test]
+async fn invalid_positive_selection_leaves_party_and_routes_untouched_for_retry() {
+    let (shared, initial, _) = join_fixture();
+    shared.pool.close().await;
+    let captain = join_delegate(&shared, 100, 7);
+    for (copy, room) in [(106, 2010601), (18, 20017), (17, 20018)] {
+        assert_early_rejection(&captain, copy, room, 400, "invalid dungeon selection").await;
+        assert_eq!(
+            shared.domain.party.party_for_player(100).as_ref(),
+            Some(&initial)
+        );
+        assert!(shared.domain.party.party_dungeons.lock().unwrap().is_empty());
+        assert!(shared.account.try_begin_transition(&[7, 8]).is_some());
+        assert!(shared.account.account_gate.try_acquire(100).is_some());
+        for (player, sid) in [(100, 7), (200, 8)] {
+            assert_eq!(shared.account.session_for_player(player), Some(sid));
+            assert_eq!(shared.domain.town.town_instance_for_session(sid), Some(3));
+            assert!(!shared.domain.battle.session_in_battle(sid));
+            assert_eq!(shared.domain.battle.active_battle_for_player(player), None);
+        }
+    }
+    assert_reached_allocation(&shared, &captain).await;
+}
+
+#[tokio::test]
+async fn captain_and_offline_checks_keep_their_selection_error_priority() {
+    let (shared, _, _) = join_fixture();
+    shared.pool.close().await;
+    let captain = join_delegate(&shared, 100, 7);
+    let member = join_delegate(&shared, 200, 8);
+    assert_early_rejection(&member, 18, 20017, 403, "captain authorization required").await;
+    shared.on_session_offline(8);
+    member.on_stop().await;
+    assert_early_rejection(&captain, 18, 20017, 409, "party has an offline member").await;
+    assert_early_rejection(&captain, 0, 20017, 400, "invalid dungeon selection").await;
+    assert_early_rejection(&captain, 17, -1, 400, "invalid dungeon selection").await;
+}
+
 #[derive(PartialEq, Eq)]
 enum Failure {
     Replacement,
+    MissingSelectionAndMemberId,
     InvalidLevel,
     StaleProfession,
     ClosedPool,
+    RejectedSnapshot,
+    MissingAttempt,
+    MissingMovement,
+    MissingMemberId,
 }
 
 async fn assert_entry_failure(failure: Failure, code: i32, message: &str) {
@@ -77,7 +150,8 @@ async fn assert_entry_failure(failure: Failure, code: i32, message: &str) {
             }
             (3, MessageType::TownInternalTownScenePlayersReq(req)) => {
                 assert_eq!((req.session_id, req.player_id), (7, 100));
-                TownScenePlayersResp {
+                assert!(!req.subscribed_only);
+                let mut snapshot = TownScenePlayersResp {
                     scene: Some(SceneInfo {
                         map_id: 1001,
                         ..Default::default()
@@ -94,8 +168,22 @@ async fn assert_entry_failure(failure: Failure, code: i32, message: &str) {
                         })
                         .collect(),
                     ..Default::default()
+                };
+                match failure {
+                    Failure::RejectedSnapshot => {
+                        snapshot.code = 403;
+                        snapshot.message = "session player mismatch".into();
+                    }
+                    Failure::MissingAttempt => snapshot.enter_ids.truncate(1),
+                    Failure::MissingMovement => snapshot.players[1].movement = None,
+                    Failure::MissingSelectionAndMemberId => {
+                        shared.account.clear_selection(8);
+                        snapshot.player_ids[1] = 100;
+                    }
+                    Failure::MissingMemberId => snapshot.player_ids[1] = 100,
+                    _ => {}
                 }
-                .into()
+                snapshot.into()
             }
             _ => panic!("unexpected gateway request during entry"),
         };
@@ -111,18 +199,26 @@ async fn assert_entry_failure(failure: Failure, code: i32, message: &str) {
             ..Default::default()
         }
     );
+    assert!(shared.account.account_gate.try_acquire(100).is_none());
     let mut notified = Vec::new();
     while let Ok(data) = receiver.try_recv() {
         let (frame, MessageType::GamePartyStatePush(push), _, _) = transport_message(&data) else {
             panic!("only reservation release notifications are allowed");
         };
         assert!(!push.in_dungeon);
+        assert_eq!(push.revision, expected_party.revision + 2);
         notified.push(frame.session_id);
     }
     if failure == Failure::Replacement {
         assert_eq!(queries, 2);
         assert!(notified.is_empty());
         assert_eq!(shared.account.session_for_player(200), Some(11));
+    } else if matches!(
+        failure,
+        Failure::RejectedSnapshot | Failure::MissingAttempt | Failure::MissingMovement
+    ) {
+        assert_eq!(queries, 3);
+        assert!(notified.is_empty());
     } else {
         assert_eq!(queries, 3);
         expected_party.revision += 2; // Reserve and release each advance the revision.
@@ -130,10 +226,24 @@ async fn assert_entry_failure(failure: Failure, code: i32, message: &str) {
         assert_eq!(notified, [7, 8]);
     }
     assert_eq!(
-        shared.domain.party.party_for_member(100),
+        shared.domain.party.party_for_player(100),
         Some(expected_party)
     );
     assert!(shared.account.try_begin_transition(&[7, 8]).is_some());
+}
+
+#[tokio::test]
+async fn dungeon_presence_errors_keep_their_reservation_boundary() {
+    assert_entry_failure(Failure::RejectedSnapshot, 409, "town presence unavailable").await;
+    for failure in [Failure::MissingAttempt, Failure::MissingMovement] {
+        assert_entry_failure(failure, 409, "incomplete town return state").await;
+    }
+    assert_entry_failure(
+        Failure::MissingMemberId,
+        406,
+        "party member scene state is missing",
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -142,6 +252,16 @@ async fn replacement_during_second_presence_query_releases_original_guards() {
         Failure::Replacement,
         401,
         "player session changed during presence query",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn missing_selection_precedes_missing_scene_id_and_allocation_failure() {
+    assert_entry_failure(
+        Failure::MissingSelectionAndMemberId,
+        402,
+        "party member has no selected character",
     )
     .await;
 }
@@ -183,7 +303,7 @@ async fn reservation_release_after_offline_handoff_allows_reconnected_retry() {
     captain.on_stop().await;
     let handed_off = shared.domain.party.party_for_player(100).unwrap();
     assert_eq!(handed_off.leader_player_id, 200);
-    assert!(!handed_off.in_dungeon);
+    assert!(!handed_off.in_dungeon());
     assert_eq!(handed_off.reservation_id, None);
     assert_eq!(handed_off.revision, initial.revision + 3);
     assert!(!handed_off.members[0].online);
@@ -231,7 +351,7 @@ async fn stale_release_cannot_clear_new_party_reservation() {
     );
     assert!(receiver.try_recv().is_err());
     let cleared = shared.release_party_reservation(current).unwrap();
-    assert!(!cleared.in_dungeon);
+    assert!(!cleared.in_dungeon());
     assert_eq!(cleared.reservation_id, None);
     assert_eq!(cleared.revision, second.revision + 1);
     for sid in [7, 8] {

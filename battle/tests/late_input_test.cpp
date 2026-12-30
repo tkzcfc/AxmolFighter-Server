@@ -112,8 +112,8 @@ void commandAndRollback(const WorldSetup& config)
     bytes.resetPosition();
     Replay restored;
     std::string error;
-    expect(kReplayVersion == 28, "replay v28 uses the world hash after the atomic migration of legacy identities");
-    expect(restored.deserialize(bytes, replay.configSchemaHash, error), "replay v28 roundtrip");
+    expect(kWorldSnapshotVersion == 33 && kReplayVersion == 29, "replay v29 uses the snapshot v33 world layout");
+    expect(restored.deserialize(bytes, replay.configSchemaHash, error), "replay v29 roundtrip");
     World replayed = worldFor(config);
     for (const auto& frame : restored.frames)
         replayed.tick(frame);
@@ -130,12 +130,20 @@ void commandAndRollback(const WorldSetup& config)
     expect(restoredRemoval.deserialize(removalBytes, removalReplay.configSchemaHash, error) &&
                restoredRemoval.frames.front().systemCommands.size() == 1 &&
                std::holds_alternative<RemoveParticipantCommand>(restoredRemoval.frames.front().systemCommands.front()),
-           "replay v28 preserves the authority-confirmed participant-removal command");
-    removalBytes.resetPosition(4);
-    removalBytes.writeUint32(27);
-    removalBytes.resetPosition();
-    expect(!restoredRemoval.deserialize(removalBytes, removalReplay.configSchemaHash, error),
-           "replay v27 is rejected after the atomic migration of legacy identities");
+           "replay v29 preserves the authority-confirmed participant-removal command");
+    restoredRemoval.finalWorldHash = 987;
+    for (const uint32_t rejected : {27u, 28u, kReplayVersion + 1u})
+    {
+        removalBytes.resetPosition(4);
+        removalBytes.writeUint32(rejected);
+        removalBytes.resetPosition();
+        expect(!restoredRemoval.deserialize(removalBytes, removalReplay.configSchemaHash, error) &&
+                   error == "Unsupported or truncated replay header",
+               "replay v29 rejects older and future headers before reading the payload");
+        expect(restoredRemoval.finalWorldHash == 987 && restoredRemoval.frames.size() == 1 &&
+                   encodeFrameInput(restoredRemoval.frames.front()) == encodeFrameInput(removalReplay.frames.front()),
+               "rejected replay preserves the loaded hash and removal frame");
+    }
 }
 
 // 扩展栏位必须完整经过网络、权威和回放边界，紧邻的未定义位仍被拒绝。
@@ -169,7 +177,7 @@ void expandedHotbarDomain(const WorldSetup& config)
     std::string error;
     const bool restoredSuccessfully = restored.deserialize(bytes, replay.configSchemaHash, error);
     expect(restoredSuccessfully && restored.frames.size() == replay.frames.size(),
-           "replay v28 restores hotbar and weapon frames");
+           "replay v29 restores hotbar and weapon frames");
     if (restoredSuccessfully && restored.frames.size() == replay.frames.size())
         for (size_t i = 0; i < replay.frames.size(); ++i)
             expect(encodeFrameInput(restored.frames[i]) == encodeFrameInput(replay.frames[i]),

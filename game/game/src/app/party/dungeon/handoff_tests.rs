@@ -76,7 +76,7 @@ async fn aborted_recovery_snapshots_preclaim_member_attempt() {
     let (shared, party) = reserved_pair();
     let _entry = shared.account.try_begin_transition(&[7, 8]).unwrap();
     let run = PartyDungeonRecord {
-        party_id: party.party_id,
+        reservation_id: party.reservation_id.unwrap(),
         battle_id: 51,
         battle_instance_id: 4,
         party_dungeon_id: 99,
@@ -128,7 +128,8 @@ async fn aborted_recovery_snapshots_preclaim_member_attempt() {
     let state = &shared.domain.party;
     assert_eq!(shared.account.session_for_player(200), Some(8));
     assert!(shared.party_entry_active(&run));
-    assert_eq!(state.inspect_party(run.party_id).as_ref(), Some(&party));
+    assert_eq!(run.reservation_id, party.reservation_id.unwrap());
+    assert_eq!(state.inspect_party(party.party_id).as_ref(), Some(&party));
     shared
         .handle_battle_result(ServerSource::new(SERVICE_ID_BATTLE, 4), result)
         .await;
@@ -394,7 +395,7 @@ async fn aborted_before_member_mark_prevents_late_gateway_route_after_recovery()
             .party
             .inspect_party(party_id)
             .unwrap()
-            .in_dungeon
+            .in_dungeon()
     );
     assert!(shared.domain.party.party_dungeon(51).is_none());
     assert!(
@@ -467,5 +468,5 @@ async fn disconnect_between_reservation_lookup_and_release_leaves_party_reserved
     );
     let current = shared.domain.party.inspect_party(id).unwrap();
     assert_eq!(current.leader_player_id, 200);
-    assert!(current.in_dungeon);
+    assert!(current.in_dungeon());
 }

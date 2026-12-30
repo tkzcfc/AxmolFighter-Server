@@ -5,6 +5,48 @@ use protocol::battle_internal::BattleResultReq;
 use protocol::gateway_internal::BindServiceResp;
 use protocol::town_internal::TownLeaveSceneResp;
 use protocol::types::BattlePlayerResult;
+use std::collections::{HashMap, HashSet};
+
+#[tokio::test]
+async fn duel_bind_requires_the_exact_prefix_and_an_empty_next_slot() {
+    let shared = lazy_shared();
+    shared
+        .account
+        .account_sessions
+        .lock()
+        .unwrap()
+        .extend([(100, 7), (200, 8)]);
+    let battle = &shared.domain.battle;
+    let start = shared
+        .prepare_duel(
+            battle.battle_enrollment_epoch(),
+            &pending_duel(),
+            [active(9, 11), active(9, 22)],
+        )
+        .unwrap();
+    assert!(!start.commit_bind(1));
+    battle.bind_battle_session(7, 10, 1);
+    assert!(!start.commit_bind(1));
+    assert!(battle.session_battle_matches(7, 10, 1));
+    battle.clear_battle_session(7);
+
+    assert!(start.commit_bind(0));
+    assert!(!start.commit_bind(0));
+    assert!(battle.session_battle_matches(7, 9, 1));
+    assert!(!battle.session_in_battle(8));
+    assert_eq!(
+        *battle.battle_instance_sessions.lock().unwrap(),
+        HashMap::from([(1, HashSet::from([7]))])
+    );
+    assert!(start.commit_bind(1));
+    assert_eq!(battle.battle_sessions.lock().unwrap().len(), 2);
+    assert!(battle.session_battle_matches(7, 9, 1));
+    assert!(battle.session_battle_matches(8, 9, 1));
+    assert_eq!(
+        *battle.battle_instance_sessions.lock().unwrap(),
+        HashMap::from([(1, HashSet::from([7, 8]))])
+    );
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Timing {

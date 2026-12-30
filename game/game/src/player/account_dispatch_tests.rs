@@ -149,7 +149,7 @@ fn assert_captain_handoff(shared: &GameShared, initial: &PartySnapshot) {
     );
     assert_eq!(
         shared.domain.town.session_in_town(OTHER_SESSION),
-        !initial.in_dungeon
+        !initial.in_dungeon()
     );
 }
 
@@ -164,7 +164,13 @@ fn handled_requests() -> Vec<MessageType> {
         MessageType::GamePartyCreateReq(PartyCreateReq::default()),
         MessageType::GamePartyInviteReq(PartyInviteReq::default()),
         MessageType::GamePartyRespondReq(PartyRespondReq::default()),
-        MessageType::GamePartyLeaveReq(PartyLeaveReq::default()),
+        MessageType::GamePartyLeaveReq(PartyLeaveReq {
+            intent: -7,
+            party_id: 91,
+            party_revision: 13,
+            battle_id: 42,
+            party_dungeon_id: 51,
+        }),
         MessageType::GamePartyKickReq(PartyKickReq::default()),
         MessageType::GamePartyBrowseReq(PartyBrowseReq::default()),
         MessageType::GamePartyInspectReq(PartyInspectReq::default()),
@@ -219,7 +225,19 @@ fn resp_code(msg: &MessageType) -> i32 {
         MessageType::GamePartyCreateResp(r) => r.code,
         MessageType::GamePartyInviteResp(r) => r.code,
         MessageType::GamePartyRespondResp(r) => r.code,
-        MessageType::GamePartyLeaveResp(r) => r.code,
+        MessageType::GamePartyLeaveResp(r) => {
+            assert_eq!(
+                (
+                    r.intent,
+                    r.party_id,
+                    r.party_revision,
+                    r.battle_id,
+                    r.party_dungeon_id
+                ),
+                (-7, 91, 13, 42, 51)
+            );
+            r.code
+        }
         MessageType::GamePartyKickResp(r) => r.code,
         MessageType::GamePartyBrowseResp(r) => r.code,
         MessageType::GamePartyInspectResp(r) => r.code,
@@ -532,7 +550,7 @@ async fn captain_stop_before_offline_retains_slot_and_late_callback_spares_retur
         .domain
         .party
         .register_party_dungeon(PartyDungeonRecord {
-            party_id: initial.party_id,
+            reservation_id: initial.reservation_id.unwrap(),
             battle_id: 71,
             battle_instance_id: 4,
             copy_id: 17,

@@ -110,6 +110,12 @@ pub(super) mod tests {
     use crate::game_shared::GameShared;
 
     pub(in crate::player) async fn delegate() -> PlayerSessionDelegate {
+        delegate_with_tables(crate::tables::tests::sample_tables()).await
+    }
+
+    pub(super) async fn delegate_with_tables(
+        tables: crate::tables::GameTables,
+    ) -> PlayerSessionDelegate {
         let pool = PgPoolOptions::new()
             .connect_lazy("postgres://test:test@127.0.0.1/test")
             .unwrap();
@@ -117,7 +123,7 @@ pub(super) mod tests {
         pool.close().await;
         let shared = GameShared::new(
             pool,
-            Arc::new(crate::tables::tests::sample_tables()),
+            Arc::new(tables),
             BackendSession::new(SERVICE_ID_GAME, 1),
         );
         let (identity, owner) = ConnectionIdentity::issue_owned(42);
@@ -337,6 +343,10 @@ pub(super) mod tests {
         assert_eq!(
             (pet.code, pet.message.as_str()),
             (3, "pet config_id must be positive")
+        );
+        assert_eq!(
+            (pet.commit_status(), pet.character_id),
+            (CommitStatus::Rejected, 0)
         );
 
         let cached = player.selected_character().unwrap();

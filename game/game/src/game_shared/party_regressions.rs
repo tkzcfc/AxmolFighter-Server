@@ -18,6 +18,7 @@ use backend_framework::delegate::BackendDelegate;
 use backend_framework::service_id::{SERVICE_ID_BATTLE, SERVICE_ID_TOWN};
 use backend_framework::session::BackendSession;
 use protocol::message_map::MessageType;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -140,6 +141,8 @@ async fn lost_leave_response(evidence: LeaveEvidence, remove_party: bool) {
         .extend([(100, 7), (200, 8)]);
     shared.domain.town.bind_town_session(7, 3);
     shared.domain.town.bind_town_session(8, 3);
+    let town = &shared.domain.town;
+    let original = town.town_sessions.lock().unwrap().clone();
     let party = add_party(&shared);
     let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
     shared.session.set_gateway_tx(sender);
@@ -277,6 +280,11 @@ async fn lost_leave_response(evidence: LeaveEvidence, remove_party: bool) {
     if evidence == LeaveEvidence::Absent {
         assert!(result);
         assert_eq!(shared.domain.town.town_instance_for_session(7), None);
+        assert!(*town.town_sessions.lock().unwrap() == HashMap::from([(8, original[&8])]));
+        assert_eq!(
+            *town.town_instance_sessions.lock().unwrap(),
+            HashMap::from([(3, HashSet::from([8]))])
+        );
         if remove_party {
             assert!(shared.domain.party.party_for_player(100).is_none());
             let remaining = shared.domain.party.party_for_player(200).unwrap();
@@ -285,6 +293,9 @@ async fn lost_leave_response(evidence: LeaveEvidence, remove_party: bool) {
         } else {
             assert_eq!(shared.domain.party.party_for_player(100), Some(party));
         }
+        town.clear_town_session(8);
+        assert!(town.town_sessions.lock().unwrap().is_empty());
+        assert!(town.town_instance_sessions.lock().unwrap().is_empty());
     } else {
         assert!(
             !result,
@@ -295,6 +306,19 @@ async fn lost_leave_response(evidence: LeaveEvidence, remove_party: bool) {
             Some(expected_party)
         );
         assert_eq!(shared.domain.town.town_instance_for_session(7), Some(3));
+        if matches!(
+            evidence,
+            LeaveEvidence::ReboundSameTown | LeaveEvidence::ConfirmedRebound
+        ) {
+            let towns = town.town_sessions.lock().unwrap();
+            assert_eq!(towns.len(), 2);
+            assert!(towns[&7] != original[&7]);
+            assert!(towns[&8] == original[&8]);
+            assert_eq!(
+                *town.town_instance_sessions.lock().unwrap(),
+                HashMap::from([(3, HashSet::from([7, 8]))])
+            );
+        }
         if evidence == LeaveEvidence::ReplacedLogin {
             assert_eq!(shared.domain.town.town_instance_for_session(9), Some(3));
             assert_eq!(shared.account.session_for_player(100), Some(9));
@@ -341,7 +365,10 @@ async fn town_leave_evidence_cannot_remove_replacement_login_binding_or_generati
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn battle_offline_and_party_enrollment_have_one_atomic_order() {
     let shared = shared();
+    let party = add_party(&shared);
     for battle_id in 1..=16 {
+        let reservation = shared.set_party_dungeon(party.party_id, 100, true).unwrap();
+        let id = reservation.reservation_id.unwrap();
         shared.on_server_online(SERVICE_ID_BATTLE, 4);
         let epoch = shared.domain.battle.battle_enrollment_epoch();
         let barrier = std::sync::Barrier::new(2);
@@ -352,7 +379,7 @@ async fn battle_offline_and_party_enrollment_have_one_atomic_order() {
                 shared.enroll_party_dungeon(
                     epoch,
                     PartyDungeonRecord {
-                        party_id: 1,
+                        reservation_id: id,
                         battle_id,
                         battle_instance_id: 4,
                         copy_id: 17,
@@ -384,6 +411,16 @@ async fn battle_offline_and_party_enrollment_have_one_atomic_order() {
         })
         .await
         .unwrap();
+        // If offline won before enrollment there was no recovery owner.
+        if shared
+            .domain
+            .party
+            .inspect_party(party.party_id)
+            .unwrap()
+            .in_dungeon()
+        {
+            shared.release_party_reservation(id).unwrap();
+        }
     }
 }
 
@@ -475,12 +512,12 @@ async fn captain_can_kick_offline_slot_during_dungeon_without_mutating_frozen_re
         .lock()
         .unwrap()
         .extend([(100, 7), (200, 8)]);
-    shared.set_party_dungeon(party.party_id, 100, true).unwrap();
+    let party = shared.set_party_dungeon(party.party_id, 100, true).unwrap();
     shared
         .domain
         .party
         .register_party_dungeon(PartyDungeonRecord {
-            party_id: party.party_id,
+            reservation_id: party.reservation_id.unwrap(),
             battle_id: 71,
             battle_instance_id: 4,
             copy_id: 17,
@@ -510,7 +547,7 @@ async fn captain_can_kick_offline_slot_during_dungeon_without_mutating_frozen_re
         .unwrap();
     shared.on_session_offline(8);
     let offline = shared.domain.party.party_for_player(100).unwrap();
-    assert!(offline.in_dungeon);
+    assert!(offline.in_dungeon());
     assert_eq!(offline.leader_player_id, 100);
     assert!(!offline.members[1].online);
     assert_eq!(
@@ -521,7 +558,7 @@ async fn captain_can_kick_offline_slot_during_dungeon_without_mutating_frozen_re
         .kick_offline_party_member(7, &offline, 100, 200)
         .unwrap()
         .unwrap();
-    assert!(remaining.in_dungeon);
+    assert!(remaining.in_dungeon());
     assert_eq!(
         remaining
             .members
@@ -548,19 +585,17 @@ async fn captain_can_kick_offline_slot_during_dungeon_without_mutating_frozen_re
     );
 }
 
-#[tokio::test]
-async fn explicit_leave_claims_one_exact_party_dungeon_member_and_is_single_owner() {
-    let shared = shared();
-    let party = add_party(&shared);
+fn reserved_party_run(shared: &GameShared) -> (PartySnapshot, PartyDungeonRecord) {
+    let party = add_party(shared);
     shared
         .account
         .account_sessions
         .lock()
         .unwrap()
         .extend([(100, 7), (200, 8)]);
-    shared.set_party_dungeon(party.party_id, 100, true).unwrap();
+    let party = shared.set_party_dungeon(party.party_id, 100, true).unwrap();
     let record = PartyDungeonRecord {
-        party_id: party.party_id,
+        reservation_id: party.reservation_id.unwrap(),
         battle_id: 71,
         battle_instance_id: 4,
         copy_id: 17,
@@ -587,6 +622,82 @@ async fn explicit_leave_claims_one_exact_party_dungeon_member_and_is_single_owne
             },
         ],
     };
+    (party, record)
+}
+
+#[tokio::test]
+async fn party_bind_requires_an_attempt_and_the_exact_route_prefix() {
+    let shared = shared();
+    let (party, record) = reserved_party_run(&shared);
+    for (member, seat) in party.members.iter().zip(&record.members) {
+        shared.account.seed_selection_for_test(
+            member.player_id,
+            seat.session_id,
+            crate::account::SelectedCharacter::for_test(protocol::types::CharacterInfo {
+                character_id: member.character_id,
+                class_id: member.class_id,
+                ..Default::default()
+            }),
+        );
+    }
+    let battle = &shared.domain.battle;
+    assert!(shared.enroll_party_dungeon(battle.battle_enrollment_epoch(), record.clone()));
+    assert!(shared.commit_party_entry_players(&party, &record));
+    let bind = |slot| shared.commit_party_entry_route(&party, &record, slot);
+    assert!(shared.try_mark_party_battle_route_attempt(&record, 7));
+    assert!(bind(0));
+    assert!(!bind(0));
+    // The prefix is valid, but only the captain has a recorded attempt.
+    assert!(!bind(1));
+    assert!(battle.session_battle_matches(7, 71, 4));
+    assert!(!battle.session_in_battle(8));
+    assert_eq!(
+        *battle.battle_instance_sessions.lock().unwrap(),
+        HashMap::from([(4, HashSet::from([7]))])
+    );
+    assert!(shared.try_mark_party_battle_route_attempt(&record, 8));
+    battle.bind_battle_session(7, 71, 5);
+    assert!(!bind(1));
+    assert!(battle.session_battle_matches(7, 71, 5));
+    battle.bind_battle_session(7, 71, 4);
+    assert!(bind(1));
+    assert_eq!(battle.battle_sessions.lock().unwrap().len(), 2);
+    assert!(battle.session_battle_matches(7, 71, 4));
+    assert!(battle.session_battle_matches(8, 71, 4));
+    assert_eq!(
+        *battle.battle_instance_sessions.lock().unwrap(),
+        HashMap::from([(4, HashSet::from([7, 8]))])
+    );
+}
+
+#[tokio::test]
+async fn obsolete_group_return_cannot_release_a_new_reservation_for_the_same_captain() {
+    let shared = shared();
+    let (party, old) = reserved_party_run(&shared);
+    shared
+        .domain
+        .party
+        .register_party_dungeon(old.clone())
+        .unwrap();
+    shared
+        .release_party_reservation(old.reservation_id)
+        .unwrap();
+    let newer = shared.set_party_dungeon(party.party_id, 100, true).unwrap();
+    assert_ne!(newer.reservation_id, Some(old.reservation_id));
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    shared.session.set_gateway_tx(tx);
+    shared.return_party_dungeon(old, &[]).await;
+    assert_eq!(
+        shared.domain.party.inspect_party(party.party_id),
+        Some(newer)
+    );
+    assert!(rx.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn explicit_leave_claims_one_exact_party_dungeon_member_and_is_single_owner() {
+    let shared = shared();
+    let (_, record) = reserved_party_run(&shared);
     shared.domain.battle.register_battle(
         record.battle_id,
         BattleRecord {
@@ -618,38 +729,67 @@ async fn explicit_leave_claims_one_exact_party_dungeon_member_and_is_single_owne
         .party
         .register_party_dungeon(record.clone())
         .unwrap();
-    let (claimed_record, member) = shared.begin_party_dungeon_member_leave(100, 7).unwrap();
-    assert_eq!(claimed_record.battle_id, record.battle_id);
-    assert_eq!(member.player_id, 100);
+    use crate::domain::party::PartyDeparture;
+    use protocol::types::PartyDepartureIntent::WithdrawDungeon;
+    let op = PartyDeparture {
+        run: &record,
+        player_id: 100,
+        session_id: 7,
+        intent: WithdrawDungeon,
+    };
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    shared.session.set_gateway_tx(tx);
+    let bytes = tokio::select! {
+        result = shared.request_party_departure(&op, Duration::from_secs(1)) => panic!("early completion: {result:?}"),
+        bytes = rx.recv() => bytes.unwrap(),
+    };
+    let frame = try_extract_frame(&mut BytesMut::from(bytes.as_ref()))
+        .unwrap()
+        .unwrap();
+    let MessageType::GatewayInternalForwardToServerReq(forward) =
+        decode_message(frame.msg_id as u32, &frame.payload).unwrap()
+    else {
+        panic!("expected Battle RPC")
+    };
+    let inner = try_extract_frame(&mut BytesMut::from(forward.payload.as_slice()))
+        .unwrap()
+        .unwrap();
+    let MessageType::BattleInternalBattleRemovePartyMemberReq(req) =
+        decode_message(inner.msg_id as u32, &inner.payload).unwrap()
+    else {
+        panic!("expected member removal")
+    };
+    assert_eq!(req.battle_id, record.battle_id);
+    assert_eq!(req.player_id, 100);
     assert_eq!(
         shared.domain.party.party_dungeon_member_status(71, 7),
-        PartyDungeonMemberStatus::Removing
+        PartyDungeonMemberStatus::Removing(WithdrawDungeon)
     );
-    assert!(matches!(
-        shared.begin_party_dungeon_member_leave(100, 7),
-        Err(PartyError::PartyChanged)
-    ));
-    assert!(
+    assert_eq!(
         shared
-            .domain
-            .party
-            .finish_party_dungeon_member_removal(71, 902, 100, 7, true)
+            .request_party_departure(&op, Duration::from_secs(1))
+            .await,
+        Err(PartyError::PartyChanged)
     );
+    let mut stale = record.clone();
+    stale.party_dungeon_id = 901;
+    let wrong = PartyDeparture { run: &stale, ..op };
+    assert_eq!(
+        shared.finish_party_departure(&wrong, Some(0)),
+        Err(PartyError::PartyChanged)
+    );
+    assert_eq!(shared.finish_party_departure(&op, Some(0)), Ok(true));
     assert_eq!(
         shared.domain.party.party_dungeon_member_status(71, 7),
         PartyDungeonMemberStatus::Returning
     );
-    assert!(
-        !shared
-            .domain
-            .party
-            .finish_party_dungeon_member_removal(71, 901, 100, 7, true)
+    assert_eq!(
+        shared.finish_party_departure(&wrong, Some(0)),
+        Err(PartyError::PartyChanged)
     );
-    assert!(
-        !shared
-            .domain
-            .party
-            .finish_party_dungeon_member_removal(71, 902, 100, 7, true)
+    assert_eq!(
+        shared.finish_party_departure(&op, Some(0)),
+        Err(PartyError::PartyChanged)
     );
     assert_eq!(
         shared.domain.party.party_dungeon(71).unwrap().members.len(),
@@ -719,7 +859,7 @@ async fn offline_slot_blocks_reservation_until_manual_removal_or_reconnect() {
         let reservation = shared
             .reserve_party_dungeon(&eligible_party, &presence)
             .unwrap();
-        assert!(reservation.in_dungeon);
+        assert!(reservation.in_dungeon());
         assert_eq!(
             reservation
                 .members

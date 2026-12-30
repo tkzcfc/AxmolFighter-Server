@@ -35,7 +35,7 @@ async fn profession_uses_latest_party_revision_and_one_push_per_member_before_ro
     let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
     shared.session.set_gateway_tx(sender);
     assert!(member.project_party_profession(id, party_id));
-    let confirmed = shared.domain.party.party_for_member(200).unwrap();
+    let confirmed = shared.domain.party.party_for_player(200).unwrap();
     assert_eq!(confirmed.revision, handed_off.revision + 1);
     assert_eq!(confirmed.leader_player_id, 200);
     assert_eq!(confirmed.members[0], original.members[0]);
@@ -56,7 +56,7 @@ async fn profession_uses_latest_party_revision_and_one_push_per_member_before_ro
     assert!(member.project_party_profession(id, party_id));
     assert!(receiver.try_recv().is_err());
     assert_eq!(
-        shared.domain.party.party_for_member(200).unwrap(),
+        shared.domain.party.party_for_player(200).unwrap(),
         confirmed
     );
     let character = shared.account.character_for_session(8).unwrap();

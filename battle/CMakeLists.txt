@@ -120,6 +120,7 @@ file(GLOB_RECURSE BATTLE_CORE_SOURCES CONFIGURE_DEPENDS
 )
 
 add_library(battle_core STATIC ${BATTLE_CORE_SOURCES})
+target_sources(battle_core PRIVATE "${CLIENT_SOURCE_DIR}/battle/VictoryDeadline.cpp")
 target_include_directories(battle_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol"
