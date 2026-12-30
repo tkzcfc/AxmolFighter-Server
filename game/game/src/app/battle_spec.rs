@@ -58,7 +58,7 @@ pub(super) fn battle_player_spec(
     }
     let appearance =
         appearance_from_character(tables, selected).map_err(|(_, message)| message.to_string())?;
-    // 旧档允许保留未知配置并在城镇取消跟随，冻结开局则必须能解析当前跟随。
+    // 旧档和城镇可以保留未知或零骨架跟随；仅新建房逐席校验，不改写原外观。
     if !tables.valid_follower(&character.pets, appearance.pet_id) {
         return Err("active pet is unavailable for battle".into());
     }
@@ -278,6 +278,82 @@ mod tests {
         c.character.skill_slots[0].leaf_id = 0;
         c.character.skill_slots.pop();
         assert!(battle_player_spec(&tables, 42, 100, &c, 0, 2).is_err());
+    }
+
+    #[test]
+    fn legacy_followers_are_readable_but_block_either_new_duel_seat_until_replaced() {
+        use crate::mapping::character_snapshot;
+        use crate::repository::character::{CharacterRow, SummaryRow};
+        use crate::values::CharacterProgress;
+        use protocol::types::{InventoryInfo, PetInfo};
+
+        let tables = crate::tables::selection_tables();
+        let read = |player_id, active_pet_id| {
+            let mut pets = tables.initial_pets();
+            pets.push(PetInfo {
+                config_id: 99,
+                level: 111,
+                star: 40,
+            });
+            let snapshot = character_snapshot(
+                &tables,
+                player_id,
+                CharacterRow {
+                    summary: SummaryRow {
+                        id: player_id + 1,
+                        player_id,
+                        name: format!("Hero{player_id}"),
+                        class_id: 1,
+                        profession_id: 1,
+                        gender: 0,
+                        level: 10,
+                        hair_fashion_id: 1,
+                        clothes_fashion_id: 2,
+                        skin_fashion_id: 3,
+                        current_weapon_id: 0,
+                    },
+                    active_pet_id,
+                    exp: 0,
+                    gold: 0,
+                },
+                CharacterProgress {
+                    skill_slots: tables.complete_hotbar(&[]),
+                    pets: pets.clone(),
+                    ..Default::default()
+                },
+                InventoryInfo::default(),
+            )
+            .unwrap();
+            let character = snapshot.character.unwrap();
+            assert_eq!(character.active_pet_id, Some(active_pet_id));
+            assert_eq!(character.pets, pets);
+            let selected = SelectedCharacter::for_test(character);
+            let town = appearance_from_character(&tables, &selected).unwrap();
+            assert_eq!(town.pet_id, active_pet_id);
+            selected
+        };
+        let duel = |a: &SelectedCharacter, b: &SelectedCharacter| {
+            build_duel_player_specs(&tables, 42, 100, a, 43, 200, b)
+        };
+        let first = read(100, 10);
+        let second = read(200, 20);
+        let frozen = duel(&first, &second).unwrap();
+        for active in [30, 99] {
+            let mut invalid = read(100, active);
+            let original = invalid.clone();
+            assert!(battle_player_spec(&tables, 42, 100, &invalid, 0, 2).is_err());
+            assert!(duel(&invalid, &second).is_err());
+            assert!(duel(&first, &read(200, active)).is_err());
+            assert_eq!(invalid, original);
+            for replacement in [0, 20] {
+                invalid.character.active_pet_id = Some(replacement);
+                let next = duel(&invalid, &second).unwrap();
+                assert_eq!(next[0].appearance.as_ref().unwrap().pet_id, replacement);
+                assert_eq!(next[1].appearance.as_ref().unwrap().pet_id, 20);
+            }
+        }
+        assert_eq!(frozen[0].appearance.as_ref().unwrap().pet_id, 10);
+        assert_eq!(frozen[1].appearance.as_ref().unwrap().pet_id, 20);
     }
 
     #[test]

@@ -18,9 +18,9 @@ fn validate_request(tables: &GameTables, req: &mut PetSyncReq) -> Result<(), Wri
     }
     if let Some(id) = req.target_active_pet_id
         && id != 0
-        && !tables.known_pet(id)
+        && !tables.can_follow(id)
     {
-        return Err(invalid("unknown active pet"));
+        return Err(invalid("active pet is not available"));
     }
     req.targets.sort_unstable_by_key(|target| target.config_id);
     let mut previous = None;
@@ -81,7 +81,7 @@ fn merge_targets(
     if req.target_active_pet_id.is_some() && !tables.valid_follower(&all, active) {
         return Err(invalid("active pet is not available"));
     }
-    // 已跟随的未知配置可以保留或明确取消，不能因此丢弃其它未改的宠物。
+    // 省略跟随字段时保留有持有行的旧值（含未知或零骨架），不重新选择或自动修复。
     if all.iter().any(|p| !tables.valid_saved_pet(p))
         || (active != 0 && !all.iter().any(|p| p.config_id == active))
     {

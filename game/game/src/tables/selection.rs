@@ -9,7 +9,7 @@ use std::path::Path;
 struct WeaponId(i32);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-struct SpineId(i32);
+pub(super) struct SpineId(pub(super) i32);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct SkillId(i32);
@@ -81,7 +81,7 @@ impl SelectionRules {
         leaves: &[Table],
         resources: &HashSet<ResFashionId>,
         tables: &GameTables,
-    ) -> anyhow::Result<Self> {
+    ) -> anyhow::Result<(Self, HashSet<SpineId>)> {
         Self::build(|name| eval_rows(lua, dir, name), leaves, resources, tables)
     }
 
@@ -90,7 +90,7 @@ impl SelectionRules {
         leaves: &[Table],
         resources: &HashSet<ResFashionId>,
         tables: &GameTables,
-    ) -> anyhow::Result<Self> {
+    ) -> anyhow::Result<(Self, HashSet<SpineId>)> {
         let mut rules = Self::default();
         let mut skills = HashSet::new();
         for row in rows("skill")? {
@@ -223,7 +223,7 @@ impl SelectionRules {
         rules
             .active
             .retain(|_, skill| !mapped.contains(skill) || available.contains(skill));
-        Ok(rules)
+        Ok((rules, spines))
     }
 
     #[cfg(test)]
@@ -263,7 +263,12 @@ pub(super) mod tests {
                 {id=206, activation=1, basicAction=0, skillId=91, pvpForbidden=false},
                 {id=207, activation=1, basicAction=0, skillId=93, pvpForbidden=false},
             },
-            res_spine = {{id=70, fileName='/a'}, {id=71, fileName='/b'}},
+            res_spine = {{id=70, fileName='/a'}, {id=71, fileName='/b'}, {id=72, fileName='/pet'}},
+            pet = {
+                {id=10, levelMax=100, starMax=25, spineId=72},
+                {id=20, levelMax=100, starMax=25, spineId=70},
+                {id=30, levelMax=7, starMax=2, spineId=0},
+            },
             avatar_class = {{id=1, defaultWeapon=70}, {id=2, defaultWeapon=71},
                             {id=3, defaultWeapon=0}, {id=4, defaultWeapon=0}},
             create_role = {{id=1, roleId=10, enabled=true,canSelectFashion=true,hairLooks={{id=1}},clothLooks={{id=2,skinId=3}}}, {id=2, roleId=20, enabled=true,canSelectFashion=true,hairLooks={{id=1}},clothLooks={{id=2,skinId=3}}},
@@ -285,7 +290,10 @@ pub(super) mod tests {
         let rows = |name: &str| super::super::read_rows(&data.raw_get(name)?);
         let mut tables = sample_tables();
         let resources = [1, 2, 3].map(ResFashionId).into_iter().collect();
-        tables.selection = SelectionRules::build(&rows, &rows("skill_leaf")?, &resources, &tables)?;
+        let (selection, spines) =
+            SelectionRules::build(&rows, &rows("skill_leaf")?, &resources, &tables)?;
+        tables.pets = super::super::pets::PetCatalog::parse(&rows("pet")?, &spines)?;
+        tables.selection = selection;
         Ok(tables)
     }
 
@@ -464,6 +472,20 @@ pub(super) mod tests {
             (rows.len(), variants, all.len(), open.len()),
             (244, 183, 61, 60)
         );
+    }
+
+    #[test]
+    fn pets_share_the_validated_spine_registry_with_selection() {
+        let tables = selection_tables();
+        let pets = tables.initial_pets();
+        // 独占资源和与武器共用的资源都以注册表为准，不从武器集合反推。
+        assert!(tables.valid_follower(&pets, 10));
+        assert!(tables.valid_follower(&pets, 20));
+        assert!(tables.known_pet(30));
+        assert!(!tables.valid_follower(&pets, 30));
+        for replacement in ["", ", {id=72, fileName=' '}", ", {id=70, fileName='/pet'}"] {
+            assert!(fixture(&SOURCE.replace(", {id=72, fileName='/pet'}", replacement)).is_err());
+        }
     }
 
     #[test]
