@@ -2,20 +2,19 @@ extern crate prost_build;
 use heck::{ToSnakeCase, ToUpperCamelCase};
 use prost_build::Config;
 use regex::Regex;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::env::set_var;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
-#[derive(Debug)]
 struct MessageInfo {
     name: String,
-    package: String,
+    module: String,
     id: u32,
 }
 
-const ANNOTATION_PREFIX: &str = "//@build_automatically_generate_message_id@";
+const RETIRED_MARKER: &str = "//@build_automatically_generate_message_id@";
 
 // https://docs.rs/prost-build/latest/prost_build/
 fn main() -> io::Result<()> {
@@ -48,61 +47,26 @@ fn main() -> io::Result<()> {
         "pb/gateway_client.proto",
         "pb/gateway_internal.proto",
     ];
-    let include_list = [dunce::canonicalize("pb").unwrap()];
-    let out_dir = Path::new("src");
+    let proto_files = proto_file_list.iter().map(dunce::canonicalize).collect::<io::Result<Vec<_>>>()?;
+    let (messages, modules) = collect_messages(&proto_files)?;
 
-    // 使用迭代器功能将proto_file_list里面的路径转换为绝对路径
-    let proto_file_list: Vec<_> = proto_file_list
-        .iter()
-        .map(|p| env::current_dir().unwrap().join(p))
-        .map(|p| dunce::canonicalize(p).unwrap())
-        .collect();
-
-    let mut backups = HashMap::new();
-
-    // 备份协议文件
-    for proto_file in &proto_file_list {
-        let contents = fs::read_to_string(proto_file)?;
-        let proto_file = env::current_dir()?.join(proto_file);
-        backups.insert(proto_file, contents);
+    // OUT_DIR 跨构建保留；旧文件不能补足本轮缺失的模块。
+    let stage = PathBuf::from(env::var_os("OUT_DIR").expect("missing Cargo OUT_DIR")).join("protocol");
+    if stage.try_exists()? {
+        fs::remove_dir_all(&stage)?;
     }
+    fs::create_dir(&stage)?;
+    Config::new()
+        .out_dir(&stage)
+        .type_attribute(".", "#[cfg_attr(feature = \"serde-serialize\", derive(serde::Serialize, serde::Deserialize))]")
+        .compile_protos(&proto_files, &[dunce::canonicalize("pb")?])?;
 
-    let result = build(&proto_file_list, &include_list, out_dir);
-
-    // 还原协议文件
-    for proto_file in &proto_file_list {
-        let proto_file = env::current_dir()?.join(proto_file);
-        let content = backups.get(&proto_file).unwrap();
-
-        let lines = content
-            .lines()
-            .map(|line| {
-                if line.starts_with(ANNOTATION_PREFIX) {
-                    return line.trim_start_matches(ANNOTATION_PREFIX);
-                }
-                line
-            })
-            .collect::<Vec<&str>>();
-
-        fs::write(&proto_file, lines.join("\n"))?;
+    let mut outputs = BTreeMap::new();
+    for module in modules {
+        outputs.insert(format!("{module}.rs"), fs::read(stage.join(format!("pb.{module}.rs")))?);
     }
-
-    match result {
-        Ok(messages) => {
-            // 检查消息id是否重复
-            let mut set = HashSet::new();
-            for it in messages.iter() {
-                if !set.insert(it.id) {
-                    panic!("消息id重复：{:?}", it);
-                }
-            }
-        }
-        Err(err) => {
-            return Err(err);
-        }
-    }
-
-    Ok(())
+    outputs.insert("message_map.rs".to_owned(), build_code(&messages).into_bytes());
+    publish(Path::new("src"), outputs)
 }
 
 // 与 run_proto_gen.ps1 一致的 protoc 版本与平台目录：AxmolFighter-Tools/protoc/bin/<版本>/<平台>/protoc[.exe]。
@@ -196,17 +160,12 @@ fn to_upper_camel(s: &str) -> String {
     ident
 }
 
-fn format_package_name(message_info: &MessageInfo) -> String {
-    let package = message_info.package.replace("PB.", "");
-    to_snake(&package)
-}
-
 fn format_message_full_type(message_info: &MessageInfo) -> String {
-    format!("super::{}::{}", format_package_name(message_info), to_upper_camel(&message_info.name))
+    format!("super::{}::{}", message_info.module, to_upper_camel(&message_info.name))
 }
 
 fn format_message_type_name(message_info: &MessageInfo) -> String {
-    format!("{}{}", to_upper_camel(&format_package_name(message_info)), to_upper_camel(&message_info.name))
+    format!("{}{}", to_upper_camel(&message_info.module), to_upper_camel(&message_info.name))
 }
 
 fn build_code(messages: &[MessageInfo]) -> String {
@@ -340,118 +299,109 @@ pub fn serialize_to_json(message: &MessageType) -> serde_json::Result<String> {{
     code
 }
 
-fn build(proto_file_list: &[impl AsRef<Path>], include_list: &[impl AsRef<Path>], out_dir: &Path) -> io::Result<Vec<MessageInfo>> {
-    let package_re = Regex::new(r#"package\s+([\w.]+)"#).unwrap();
-    let msg_re = Regex::new(r#"message\s+(\w+)"#).unwrap();
-    let id_match_re = Regex::new(r#"enum\s+MsgId\s+"#).unwrap();
-    let id_re = Regex::new(r#"Id\s+=\s+(\d+);"#).unwrap();
+fn collect_messages(proto_files: &[PathBuf]) -> io::Result<(Vec<MessageInfo>, BTreeSet<String>)> {
+    let package_re = Regex::new(r#"^package\s+PB\.(\w+)"#).unwrap();
+    let msg_re = Regex::new(r#"^message\s+(\w+)"#).unwrap();
+    let id_match_re = Regex::new(r#"^enum\s+MsgId\b"#).unwrap();
+    let id_re = Regex::new(r#"\bId\s*=\s*(\d+)\s*;"#).unwrap();
 
     let mut messages = Vec::new();
-
-    // 备份并修改协议文件
-    for filename in proto_file_list {
-        // 当前包名
-        let mut package_name = String::new();
-        // 当前消息名称
+    let mut ids = HashSet::new();
+    let mut modules = BTreeSet::new();
+    for filename in proto_files {
+        let mut module = String::new();
         let mut msg_name = String::new();
-        // 当前消息id
-        let mut msg_id = 0u32;
         let mut in_msg_id_enum = false;
-        let mut msg_id_recorded = false;
-
-        let mut lines = Vec::new();
+        let mut msg_id = None;
 
         let contents = fs::read_to_string(filename)?;
-
-        for line in contents.lines() {
-            lines.push(line.to_string());
-
+        for (index, line) in contents.lines().enumerate() {
             let line = line.trim();
-
-            // 获取包名
-            if line.starts_with("package") {
-                for id_cap in package_re.captures_iter(line) {
-                    package_name = id_cap.get(1).map_or("", |m| m.as_str()).to_string();
-                }
-            } else if line.starts_with("message ") {
-                for msg_cap in msg_re.captures_iter(line) {
-                    msg_name = msg_cap.get(1).map_or("", |m| m.as_str()).to_string();
-                }
-            } else if line.starts_with("enum") && id_match_re.captures(line).is_some() {
+            let invalid = |reason: &str| {
+                io::Error::new(io::ErrorKind::InvalidData, format!("{}:{}: {reason}", filename.display(), index + 1))
+            };
+            if line.starts_with(RETIRED_MARKER) {
+                return Err(invalid("retired MsgId marker; declare the enum directly"));
+            }
+            let line = line.split_once("//").map_or(line, |(code, _)| code);
+            if let Some(package) = package_re.captures(line) {
+                module = to_snake(&package[1]);
+            } else if let Some(message) = msg_re.captures(line) {
+                msg_name = message[1].to_owned();
+            } else if id_match_re.is_match(line) {
                 in_msg_id_enum = true;
-                msg_id_recorded = false;
-                for id_cap in id_re.captures_iter(line) {
-                    msg_id = id_cap.get(1).map_or("", |m| m.as_str()).parse().expect("message id not a number");
-                    messages.push(MessageInfo {
-                        name: msg_name.clone(),
-                        package: package_name.clone(),
-                        id: msg_id,
-                    });
-                    msg_id_recorded = true;
+            }
+            if !in_msg_id_enum {
+                continue;
+            }
+            if let Some(value) = id_re.captures(line) {
+                msg_id = Some(value[1].parse::<u32>().map_err(|_| invalid("invalid message ID"))?);
+            }
+            if line.contains('}') {
+                let id = msg_id.take().ok_or_else(|| invalid("missing Id in MsgId enum"))?;
+                if !ids.insert(id) {
+                    return Err(invalid(&format!("duplicate message ID {id} for {module}::{msg_name}")));
                 }
-                if line.contains('}') {
-                    in_msg_id_enum = false;
-                }
-            } else if in_msg_id_enum {
-                for id_cap in id_re.captures_iter(line) {
-                    if !msg_id_recorded {
-                        msg_id = id_cap.get(1).map_or("", |m| m.as_str()).parse().expect("message id not a number");
-                        messages.push(MessageInfo {
-                            name: msg_name.clone(),
-                            package: package_name.clone(),
-                            id: msg_id,
-                        });
-                        msg_id_recorded = true;
-                    }
-                }
-                if line.contains('}') {
-                    in_msg_id_enum = false;
-                }
-            } else if (line.starts_with(ANNOTATION_PREFIX) || line.starts_with("enum")) && id_match_re.captures(line).is_some() {
-                let mut has_id = false;
-                for id_cap in id_re.captures_iter(line) {
-                    has_id = true;
-                    msg_id = id_cap.get(1).map_or("", |m| m.as_str()).parse().expect("message id not a number");
-                }
-                if has_id {
-                    // 注释消息id
-                    if !line.starts_with(ANNOTATION_PREFIX) {
-                        *lines.last_mut().unwrap() = format!("{}{}", ANNOTATION_PREFIX, lines.last().unwrap());
-                    }
-                    messages.push(MessageInfo {
-                        name: msg_name.clone(),
-                        package: package_name.clone(),
-                        id: msg_id,
-                    });
-                }
+                messages.push(MessageInfo { name: msg_name.clone(), module: module.clone(), id });
+                in_msg_id_enum = false;
             }
         }
+        if matches!(module.as_str(), "" | "lib" | "message_map") {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, format!("invalid protocol package in {}", filename.display())));
+        }
+        modules.insert(module);
+    }
+    Ok((messages, modules))
+}
 
-        fs::write(filename, lines.join("\n"))?;
+fn publish(src: &Path, outputs: BTreeMap<String, Vec<u8>>) -> io::Result<()> {
+    let mut changes = Vec::new();
+    for (name, bytes) in outputs {
+        let dest = src.join(&name);
+        let exists = match fs::read(&dest) {
+            Ok(current) if current == bytes => continue,
+            Ok(_) => true,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+            Err(e) => return Err(e),
+        };
+        changes.push((dest, bytes, exists));
+    }
+    if changes.is_empty() {
+        return Ok(());
     }
 
-    fs::write(out_dir.join("message_map.rs"), build_code(&messages))?;
-
-    Config::new()
-        .out_dir(out_dir)
-        .type_attribute(".", "#[cfg_attr(feature = \"serde-serialize\", derive(serde::Serialize, serde::Deserialize))]")
-        .compile_protos(proto_file_list, include_list)?;
-
-    // 将生成的 pb.abc_def.rc重命名为abc_def.rc
-    for entry in fs::read_dir(out_dir)? {
-        let entry = entry?;
-        let path = entry.path();
-
-        // 判断文件是否以pb.开头
-        if let Some(name) = path.file_stem()
-            && name.to_string_lossy().starts_with("pb.")
-        {
-            let new_name = name.to_string_lossy().replace("pb.", "");
-            let new_path = out_dir.join(new_name + ".rs");
-            // 重命名文件
-            fs::rename(path, new_path)?;
+    // OUT_DIR 和源码可能不同卷。先在目标卷备齐全部替换件与回滚件，再逐文件原子替换。
+    let pending = src.join(".protocol-publish");
+    fs::create_dir(&pending)?;
+    let staged = |dest: &Path, extension: &str| pending.join(dest.file_name().unwrap()).with_extension(extension);
+    let mut installed = 0;
+    let result = (|| -> io::Result<()> {
+        for (dest, bytes, exists) in &changes {
+            fs::write(staged(dest, "new"), bytes)?;
+            if *exists {
+                fs::copy(dest, staged(dest, "old"))?;
+            }
+        }
+        for (dest, _, _) in &changes {
+            fs::rename(staged(dest, "new"), dest)?;
+            installed += 1;
+        }
+        Ok(())
+    })();
+    if let Err(error) = &result {
+        let mut failures = Vec::new();
+        for (dest, _, exists) in changes[..installed].iter().rev() {
+            let restore = if *exists { fs::rename(staged(dest, "old"), dest) } else { fs::remove_file(dest) };
+            if let Err(e) = restore {
+                failures.push(format!("{}: {e}", dest.display()));
+            }
+        }
+        if !failures.is_empty() {
+            return Err(io::Error::other(format!(
+                "publish failed: {error}; rollback failed for {}; retained {}", failures.join(", "), pending.display()
+            )));
         }
     }
-
-    Ok(messages)
+    fs::remove_dir_all(pending)?;
+    result
 }
