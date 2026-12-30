@@ -67,15 +67,7 @@ inline constexpr std::uint64_t kResyncCooldownFrames = 30;
 // 同一槽位哈希不一致告警日志的最小间隔（权威帧数，约 10 秒）；间隔内的不一致只计数，下次告警时一并报出。
 inline constexpr std::uint64_t kHashMismatchLogIntervalFrames = 300;
 
-// 当前会话的开局投递状态，独立于房间是否已推进模拟帧。
-enum class StartDelivery
-{
-    Initial,  // 普通首开局
-    Resume,   // 重入或错过首开局，Start 后必须紧跟当前快照
-    Sent,     // 已投递，重复 Ready 不重发
-};
-
-// 单个已入座玩家。
+// 建房时冻结的玩家身份与装配。sessionId 为原会话，不随 Duel 重入改变。
 struct PlayerSlot
 {
     std::uint32_t sessionId = 0;
@@ -96,19 +88,6 @@ struct PlayerSlot
     std::int32_t clickRunModeCode = 0;
     // 外观必须与冻结的职业根和武器一致，不作为模拟选装来源。
     PB::Types::TownAppearance appearance;
-    bool ready = false;
-    bool connected = true;
-    // 断线后累计秒数，重连时清零。
-    float disconnectedSeconds = 0.0f;
-    StartDelivery startDelivery = StartDelivery::Initial;
-    // 最近一次收到的 BattleInputPush.client_time_ms，下一条 BattleFramesPush 回显后清零（0 表示无待回显）。
-    std::uint64_t echoClientTimeMs = 0;
-    // 最近一次响应 BattleResyncReq 时的权威帧号；hasResynced 为 false 时无意义。
-    std::uint64_t lastResyncFrame = 0;
-    bool hasResynced = false;
-    // 下一次允许输出哈希不一致告警的权威帧号，以及此前被抑制的不一致次数。
-    std::uint64_t nextMismatchLogFrame = 0;
-    std::uint32_t suppressedMismatches = 0;
 };
 
 // 战斗房间创建参数（已从 BattleCreateReq 解析）。

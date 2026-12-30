@@ -333,6 +333,14 @@ message SceneInfo {
 // 战斗内部描述类型
 // ============================================================================
 
+// 未指定或未知的意图一律拒绝，不得降级为普通退队。
+enum PartyDepartureIntent {
+	PARTY_DEPARTURE_INTENT_UNSPECIFIED = 0;
+	PARTY_DEPARTURE_INTENT_LEAVE_PARTY = 1;
+	PARTY_DEPARTURE_INTENT_WITHDRAW_DUNGEON = 2;
+	PARTY_DEPARTURE_INTENT_RETURN_AFTER_VICTORY = 3;
+}
+
 // 来自决斗建房时本方的 BattlePlayerSpec，持久角色快照不能重建这些原局数据。
 message FrozenDuelSeat {
 	int64 player_id = 1;

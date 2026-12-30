@@ -2,12 +2,13 @@
 
 #include "battle/BattleTypes.h"
 #include "battle/IBattleSender.h"
-#include "mugen/sim/WorldSetup.h"
+#include "battle/VictoryDeadline.h"
 #include "mugen/sim/net/LockstepAuthority.h"
 
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -15,7 +16,7 @@
 namespace battle
 {
 
-// Game 发起 party 成员移除时的 Battle 确认码；失败时不改动房间或会话路由。
+// Game 离席回执；到期结算优先于本次申请，拒绝不改变此前受理的离席原因。
 enum class PartyMemberRemovalCode : std::int32_t
 {
     Accepted = 0,
@@ -24,6 +25,9 @@ enum class PartyMemberRemovalCode : std::int32_t
     BattleEnded = 3,
     CommandRejected = 4,
     Unauthorized = 5,
+    NotLocked = 6,
+    AlreadyLocked = 7,
+    DepartureConflict = 8,
 };
 
 // 单场战斗实例：持有服务器权威世界，负责就绪收集、固定帧推进、输入提交、
@@ -33,11 +37,13 @@ class BattleRoom
 public:
     // 进入 Ended 后、对外通知前同步调用；持有者只释放路由，不在回调中销毁房间。
     using EndCallback = std::function<void(std::uint32_t battleId)>;
+    // 仅留场使用连续时钟，原同步时间戳和模拟帧仍走各自时基。
+    using VictoryClock = std::function<std::optional<std::uint64_t>()>;
 
     // 以解析后的创建参数构造权威世界。这是建房的校验边界：玩家为空、槽位越界或重复、会话 / 玩家重复、
     // 阵营非法、职业 / 等级 / 装配非法、房间配置缺失或世界引导失败时记录错误并返回 nullptr。
     static std::unique_ptr<BattleRoom> create(IBattleSender& sender, const BattleRoomConfig& config,
-                                              EndCallback onEnded = {});
+                                              EndCallback onEnded = {}, VictoryClock clock = game::victoryClockNowMs);
 
     ~BattleRoom();
 
@@ -50,9 +56,9 @@ public:
     void handleResync(std::uint32_t sessionId, const PB::Battle::BattleResyncReq& req);
     // 处理投降 / 主动离开；battle_id 不匹配时忽略。
     void handleLeave(std::uint32_t sessionId, const PB::Battle::BattleLeaveReq& req);
-    // 仅由已认证的 Game 内部请求调用；以原始建房身份幂等准入并排入权威成员移除命令。
+    // Game 按原始建房身份及受理原因幂等离席；锁胜后末席不再排入新帧。
     PartyMemberRemovalCode removePartyMember(std::uint64_t partyDungeonId, std::int64_t playerId,
-                                             std::uint32_t originalSessionId);
+                                             std::uint32_t originalSessionId, PB::Types::PartyDepartureIntent intent);
     // 仅团灭等待且预算可用时，将复活请求排入下一权威帧，不直接修改世界。
     void handleRevive(std::uint32_t sessionId, const PB::Battle::BattleReviveReq& req);
     // 会话上线 / 下线（断线标记与宽限计时）。下线后该槽位的输入被替换为空输入并松开所有按键，
@@ -76,11 +82,69 @@ public:
     const mugen::sim::net::LockstepAuthority& authority() const { return *m_authority; }
 
 private:
+    // Manager 必须先校验模式与副本，再检查容量和路由；直建入口也须通过同一预检。
+    friend class BattleRoomManager;
+    static std::unique_ptr<BattleRoom> createAfterModeAndCopyCheck(IBattleSender& sender,
+                                                                   const BattleRoomConfig& config,
+                                                                   EndCallback onEnded, VictoryClock clock);
+
     enum class State
     {
         WaitingReady,
         Running,
         Ended,
+    };
+
+    // 权威世界建立后仍需保留的房间参数，不再单独持有建房名单。
+    struct RoomParameters
+    {
+        std::uint32_t battleId;
+        BattleMode mode;
+        std::int32_t copyId;
+        std::uint64_t partyDungeonId;
+        float reconnectGraceSeconds;
+    };
+
+    // 当前会话的开局投递状态，独立于房间是否已推进模拟帧。
+    enum class StartDelivery
+    {
+        Initial,  // 普通首开局
+        Resume,   // 重入或错过首开局，Start 后必须紧跟当前快照
+        Sent,     // 已投递，重复 Ready 不重发
+    };
+
+    enum class Departure
+    {
+        None,
+        Disconnected,
+        Withdrawn,
+        Returned,
+    };
+
+    // 冻结的原席位与其唯一一份运行状态。Duel 重入只更换当前会话。
+    struct Seat
+    {
+        explicit Seat(const PlayerSlot& player) : original(player), sessionId(player.sessionId) {}
+
+        const PlayerSlot original;
+        std::uint32_t sessionId;
+        bool ready = false;
+        bool connected = true;
+        // 受理即冻结原因，不能等下一模拟帧，也不能把断线当作主动操作。
+        Departure departure = Departure::None;
+        bool departed() const { return departure != Departure::None; }
+        float disconnectedSeconds = 0.0f;
+        StartDelivery startDelivery = StartDelivery::Initial;
+        // 输入时间仅回显一次；重入不延续旧会话的回显和快照冷却。
+        std::uint64_t echoClientTimeMs = 0;
+        std::uint64_t lastResyncFrame = 0;
+        bool hasResynced = false;
+        // 哈希告警按席位限频，跨重入保留截止帧和抑制次数。
+        std::uint64_t nextMismatchLogFrame = 0;
+        std::uint32_t suppressedMismatches = 0;
+
+        // 仅用于组队副本的输入、重同步和复活请求。
+        bool acceptsPartyRequest() const { return connected && ready && startDelivery == StartDelivery::Sent; }
     };
 
     // 本 tick 新确认的一帧输入（已编码）。
@@ -90,7 +154,7 @@ private:
         std::string encoded;
     };
 
-    BattleRoom(IBattleSender& sender, BattleRoomConfig config);
+    BattleRoom(IBattleSender& sender, const BattleRoomConfig& config, VictoryClock clock);
 
     void tickEnded(float dt);
     void tickWaitingReady(float dt);
@@ -100,36 +164,48 @@ private:
     void resolveOutcome(PveResult pveResult);
 
     void start();
-    bool queuePartyParticipantRemoval(PlayerSlot& slot);
+    bool isVictorySpectator(std::uint32_t slot) const;
+    bool depart(Seat& slot, Departure cause);
+    bool refreshVictoryWindow();
+    bool settleExpiredVictory();
     void end(BattleEndReason reason, int32_t winnerCamp, PveResult pveResult = PveResult::None);
     // 向每个已同步且在线的会话发送本 tick 的确认帧、新哈希与输入到达反馈。
     void broadcastFrames(const std::vector<ConfirmedFrame>& stepped,
                          const std::vector<std::pair<std::uint64_t, std::uint64_t>>& newHashes);
     // 首开局与运行中 Ready 共用；重入即使处于帧 0 也需要快照。
-    void deliverStart(PlayerSlot& slot);
+    void deliverStart(Seat& slot);
     PB::Battle::BattleStartPush makeStartPush(const PlayerSlot& slot, bool resume) const;
     // 向会话下发当前世界快照（重同步与重连共用）。
     void sendWorldSnapshot(std::uint32_t sessionId);
     // 广播结束并上报 game 服。
     void pushEnd(BattleEndReason reason, int32_t winnerCamp, PveResult pveResult);
-    // PvE 终局只读取权威世界已完成的房间事实。
-    PveResult authoritativePveResult() const;
+    // 每个已确认帧后判定，首次锁胜即固定权威帧号和外层截止点。
+    PveResult afterConfirmedFrame();
     // 找到除离场会话外的剩余阵营，作为判负的胜方。
     int32_t opponentCamp(std::uint32_t leavingSession) const;
 
-    PlayerSlot* findSlot(std::uint32_t sessionId);
-    const PlayerSlot* findSlot(std::uint32_t sessionId) const;
+    Seat* findSlot(std::uint32_t sessionId);
+    const Seat* findSlot(std::uint32_t sessionId) const;
 
     static std::uint64_t nowMs();
 
 private:
     IBattleSender& m_sender;
-    BattleRoomConfig m_config;
+    const RoomParameters m_config;
+    // 保留建房原序；模拟槽号取 original.slot，不是向量下标。
+    std::vector<Seat> m_seats;
     EndCallback m_onEnded;
-    // 随开始广播下发的世界配置（含 seed/room/mapKey/玩家）。
-    mugen::sim::WorldSetup m_setup;
     std::unique_ptr<mugen::sim::net::LockstepAuthority> m_authority;
     State m_state = State::WaitingReady;
+    VictoryClock m_victoryClock;
+    game::VictoryDeadline m_victoryDeadline;
+    std::optional<std::uint64_t> m_lastVictorySample;
+    // 仅从确认帧产生；锁胜后不按余员、死亡或拾取尾段重判。
+    std::optional<PB::Battle::VictoryWindow> m_victoryWindow;
+    // 发送回调可同步离席；必须先向仍在场者发完本批确认，再结算。
+    bool m_broadcasting = false;
+    bool m_victoryDue = false;
+    bool m_deliveringEnd = false;
 
     // 运行期间按固定 dt 累加的毫秒数，驱动目标帧。
     double m_elapsedMs = 0.0;
@@ -141,8 +217,6 @@ private:
     float m_endedSeconds = 0.0f;
     // 已广播过的最大哈希帧号。
     std::uint64_t m_lastSentHashFrame = 0;
-    // PartyDungeon 中已离场的固定槽位；只做服务端 admission 幂等性，不改写初始 roster。
-    std::vector<std::int32_t> m_departedPartySlots;
 };
 
 }  // namespace battle

@@ -4,9 +4,11 @@
 //! battle 服独立复核装配并负责施放；这里不读取技能伤害或消耗公式。
 
 mod creation;
+mod dungeon;
 mod pets;
 mod selection;
 mod story;
+pub(crate) use dungeon::{CopyId, RoomId};
 use selection::SelectionRules;
 #[cfg(test)]
 pub(crate) use selection::tests::selection_tables;
@@ -74,6 +76,7 @@ pub struct DefaultLoadoutRow {
 #[derive(Debug)]
 pub struct GameTables {
     selection: SelectionRules,
+    dungeons: dungeon::DungeonCatalog,
     fashions: creation::FashionCatalog,
     pets: pets::PetCatalog,
     stories: story::StoryCatalog,
@@ -114,18 +117,27 @@ impl GameTables {
         )
         .with_context(|| format!("invalid config tables in {}", dir.display()))?;
         let resources = tables.validate_appearance_resources(&load_appearance_resources(&lua, dir)?)?;
-        tables.pets = pets::PetCatalog::parse(&eval_rows(&lua, dir, "pet")?).context("pet")?;
+        tables.dungeons = dungeon::DungeonCatalog::parse(
+            &eval_rows(&lua, dir, "chapter")?,
+            &eval_rows(&lua, dir, "copy")?,
+            &eval_rows(&lua, dir, "stage")?,
+        )
+        .context("invalid party dungeon catalog")?;
         tables.stories =
             story::StoryCatalog::parse(&eval_rows(&lua, &dir.join("../story"), "other_story")?)
                 .context("other_story")?;
-        tables.selection = SelectionRules::load(
+        let (selection, spines) = SelectionRules::load(
             &lua,
             dir,
             &eval_rows(&lua, dir, "skill_leaf")?,
             &resources,
             &tables,
         )
-            .with_context(|| format!("invalid selection tables in {}", dir.display()))?;
+        .with_context(|| format!("invalid selection tables in {}", dir.display()))?;
+        // 只在加载期间共享同一份已校验的骨架集合，不把资源索引留在运行时。
+        tables.pets =
+            pets::PetCatalog::parse(&eval_rows(&lua, dir, "pet")?, &spines).context("pet")?;
+        tables.selection = selection;
         tables.index_fashions(
             &eval_rows(&lua, dir, "fashion")?,
             &eval_rows(&lua, dir, "fashion_suit")?,
@@ -255,6 +267,7 @@ impl GameTables {
 
         Ok(Self {
             selection: SelectionRules::default(),
+            dungeons: dungeon::DungeonCatalog::default(),
             fashions: creation::FashionCatalog::default(),
             pets: pets::PetCatalog::default(),
             stories: story::StoryCatalog::default(),
@@ -696,6 +709,7 @@ pub(crate) mod tests {
         )
         .unwrap();
         tables.selection = SelectionRules::sample();
+        tables.dungeons = dungeon::DungeonCatalog::sample();
         tables.pets = pets::PetCatalog::sample();
         tables.stories = story::StoryCatalog::sample();
         tables.index_sample_fashions();

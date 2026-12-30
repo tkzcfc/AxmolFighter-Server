@@ -8,7 +8,9 @@ use super::mapping::{dungeon_error, party_error_code, party_error_message};
 use crate::account::{AccountPermit, TransitionGuard};
 use crate::app::battle_spec::battle_player_spec;
 use crate::domain::party::{PARTY_MEMBER_LIMIT, PartySnapshot};
+use crate::game_shared::town_snapshot::DungeonScene;
 use crate::player::PlayerSessionDelegate;
+use crate::tables::{CopyId, RoomId};
 
 #[cfg(test)]
 mod handoff_tests;
@@ -23,13 +25,13 @@ impl PlayerSessionDelegate {
         let Some(captain_id) = self.account_id() else {
             return error(401, "please login first");
         };
-        let Some(party) = self.shared.domain.party.party_for_member(captain_id) else {
+        let Some(party) = self.shared.domain.party.party_for_player(captain_id) else {
             return error(404, "party not found");
         };
         if party.leader_player_id != captain_id {
             return error(403, "captain authorization required");
         }
-        if party.in_dungeon {
+        if party.in_dungeon() {
             return error(409, "party is already in a dungeon");
         }
         if req.copy_id <= 0 || req.room_id <= 0 {
@@ -45,6 +47,13 @@ impl PlayerSessionDelegate {
             .party_has_offline_member(party.party_id)
         {
             return error(409, "party has an offline member");
+        }
+        if !self
+            .shared
+            .tables
+            .allows_party_dungeon(CopyId(req.copy_id), RoomId(req.room_id))
+        {
+            return error(400, "invalid dungeon selection");
         }
         let other_ids: Vec<_> = party
             .members
@@ -76,103 +85,79 @@ impl PlayerSessionDelegate {
             .town_scene_players(self.session_id, captain_id)
             .await
         {
-            Ok(snapshot) if snapshot.code == 0 => snapshot,
-            _ => return error(409, "town presence unavailable"),
+            Ok(snapshot) => snapshot,
+            Err(_) => return error(409, "town presence unavailable"),
         };
-        if town_snapshot.scene.is_none()
-            || town_snapshot.player_ids.len() != town_snapshot.enter_ids.len()
-            || town_snapshot.player_ids.len() != town_snapshot.accepted_enter_ids.len()
-            || town_snapshot.enter_ids.iter().any(|id| *id == 0)
-            || town_snapshot
-                .enter_ids
-                .iter()
-                .zip(&town_snapshot.accepted_enter_ids)
-                .any(|(attempt, accepted)| *accepted == 0 || accepted > attempt)
-            || party.members.iter().any(|member| {
-                !town_snapshot
-                    .players
-                    .iter()
-                    .any(|player| player.player_id == member.player_id && player.movement.is_some())
-            })
-        {
+        let Some(town) =
+            DungeonScene::parse(&town_snapshot, party.members.iter().map(|m| m.player_id))
+        else {
             return error(409, "incomplete town return state");
-        }
+        };
         let party_dungeon_id = self.shared.domain.party.next_party_dungeon_id();
         let reservation = match self.shared.reserve_party_dungeon(&party, &presence) {
             Ok(party) => party,
             Err(reason) => return error(party_error_code(reason), party_error_message(reason)),
         };
-        let mut players = Vec::with_capacity(party.members.len());
-        let mut return_members = Vec::with_capacity(party.members.len());
-        for (slot, member) in party.members.iter().enumerate() {
-            let Some(session_id) = self
-                .shared
-                .account
-                .session_for_player(member.player_id)
-                .filter(|sid| presence.participants.contains(&(member.player_id, *sid)))
-            else {
-                self.finish_party_dungeon_reservation(&reservation);
-                return error(409, "party member session changed");
-            };
-            let Some(character) = self.shared.account.character_for_session(session_id) else {
-                self.finish_party_dungeon_reservation(&reservation);
-                return error(402, "party member has no selected character");
-            };
-            if character.character.character_id != member.character_id
-                || character.character.class_id != member.class_id
-                || character.character.profession_id != member.profession_id
-            {
-                self.finish_party_dungeon_reservation(&reservation);
-                return error(409, "party member character or profession changed");
-            }
-            // Town 只确认在场和回程位置，外观可能落后于已提交的选择。
-            let Some(movement) = town_snapshot
-                .players
-                .iter()
-                .find(|player| player.player_id == member.player_id)
-                .map(|player| player.movement.clone().unwrap_or_default())
-            else {
-                self.finish_party_dungeon_reservation(&reservation);
-                return error(406, "party member is no longer in the same town scene");
-            };
-            let spec = match battle_player_spec(
-                &self.shared.tables,
-                session_id,
-                member.player_id,
-                &character,
-                slot as i32,
-                2,
-            ) {
-                Ok(spec) => spec,
-                Err(message) => {
-                    self.finish_party_dungeon_reservation(&reservation);
-                    return error(400, &message);
+        let prepare = async {
+            let mut players = Vec::with_capacity(party.members.len());
+            let mut return_members = Vec::with_capacity(party.members.len());
+            for (slot, member) in party.members.iter().enumerate() {
+                let session_id = self
+                    .shared
+                    .account
+                    .session_for_player(member.player_id)
+                    .filter(|sid| presence.participants.contains(&(member.player_id, *sid)))
+                    .ok_or_else(|| error(409, "party member session changed"))?;
+                let character = self
+                    .shared
+                    .account
+                    .character_for_session(session_id)
+                    .ok_or_else(|| error(402, "party member has no selected character"))?;
+                if character.character.character_id != member.character_id
+                    || character.character.class_id != member.class_id
+                    || character.character.profession_id != member.profession_id
+                {
+                    return Err(error(409, "party member character or profession changed"));
                 }
-            };
-            players.push(spec);
-            let Some(index) = town_snapshot
-                .player_ids
-                .iter()
-                .position(|id| *id == member.player_id)
-            else {
+                // Town 只确认在场和回程位置，外观可能落后于已提交的选择。
+                let movement = town.movement(member.player_id).ok_or_else(|| {
+                    error(406, "party member is no longer in the same town scene")
+                })?;
+                let spec = battle_player_spec(
+                    &self.shared.tables,
+                    session_id,
+                    member.player_id,
+                    &character,
+                    slot as i32,
+                    2,
+                )
+                .map_err(|message| error(400, &message))?;
+                players.push(spec);
+                let enter_id = town
+                    .latest(member.player_id)
+                    .ok_or_else(|| error(406, "party member scene state is missing"))?;
+                return_members.push(crate::domain::party::PartyDungeonMemberReturn {
+                    player_id: member.player_id,
+                    session_id,
+                    town_instance_id: presence.town_instance_id,
+                    enter_id,
+                    return_enter_id: 0,
+                    scene: town.scene.clone(),
+                    movement,
+                });
+            }
+            let battle_id = self
+                .shared
+                .next_battle_id()
+                .await
+                .map_err(|err| error(-1, &format!("allocate battle id failed: {err}")))?;
+            Ok((players, return_members, battle_id))
+        };
+        let (players, return_members, battle_id) = match prepare.await {
+            Ok(inputs) => inputs,
+            Err(response) => {
                 self.finish_party_dungeon_reservation(&reservation);
-                return error(406, "party member scene state is missing");
-            };
-            return_members.push(crate::domain::party::PartyDungeonMemberReturn {
-                player_id: member.player_id,
-                session_id,
-                town_instance_id: presence.town_instance_id,
-                enter_id: town_snapshot.enter_ids[index],
-                return_enter_id: 0,
-                scene: town_snapshot.scene.clone().unwrap(),
-                movement,
-            });
-        }
-        let battle_id = match self.shared.next_battle_id().await {
-            Ok(id) => id,
-            Err(err) => {
-                self.finish_party_dungeon_reservation(&reservation);
-                return error(-1, &format!("allocate battle id failed: {err}"));
+                return response;
             }
         };
         self.start_party_dungeon(
@@ -202,16 +187,19 @@ impl PlayerSessionDelegate {
     ) -> PartyEnterDungeonResp {
         let party = &reservation;
         let error = |code, message: &str| dungeon_error(&req, code, message);
-        for member in &mut return_members {
+        let return_ids = return_members.iter_mut().try_for_each(|member| {
             if member.enter_id == 0 {
-                self.finish_party_dungeon_reservation(&reservation);
-                return error(400, "invalid town entry id");
+                return Err((400, "invalid town entry id"));
             }
-            let Some(attempt) = member.enter_id.checked_add(1) else {
-                self.finish_party_dungeon_reservation(&reservation);
-                return error(409, "town entry id exhausted");
-            };
-            member.return_enter_id = attempt;
+            member.return_enter_id = member
+                .enter_id
+                .checked_add(1)
+                .ok_or((409, "town entry id exhausted"))?;
+            Ok(())
+        });
+        if let Err((code, message)) = return_ids {
+            self.finish_party_dungeon_reservation(&reservation);
+            return error(code, message);
         }
         let captain = return_members
             .iter()
@@ -221,37 +209,42 @@ impl PlayerSessionDelegate {
         // sent until the gateway has supplied one validated concrete destination.
         let mut attempted = vec![captain.clone()];
         let enrollment_epoch = self.shared.domain.battle.battle_enrollment_epoch();
-        let destination = match self
+        let enrollment = self
             .bind_party_battle(captain.session_id, -1, rpc_timeout)
             .await
-        {
-            Ok(instance) => instance,
-            Err(()) => {
+            .map_err(|()| "battle destination selection failed")
+            .and_then(|destination| {
+                let record = crate::domain::party::PartyDungeonRecord {
+                    reservation_id: party.reservation_id.unwrap(),
+                    battle_id,
+                    battle_instance_id: destination,
+                    copy_id: req.copy_id,
+                    room_id: req.room_id,
+                    party_dungeon_id,
+                    members: return_members.clone(),
+                };
+                if !self.shared.enroll_party_dungeon_with_route_attempts(
+                    enrollment_epoch,
+                    record.clone(),
+                    &[captain.session_id],
+                ) {
+                    return Err("battle destination changed during selection");
+                }
+                Ok(record)
+            });
+        let record = match enrollment {
+            Ok(record) => record,
+            Err(message) => {
                 drop(permit.take());
-                self.shared.unbind_party_battle(captain, rpc_timeout).await;
+                self.shared
+                    .unbind_party_battle(None, captain, rpc_timeout)
+                    .await;
                 self.finish_party_dungeon_reservation(&reservation);
-                return error(503, "battle destination selection failed");
+                return error(503, message);
             }
         };
-        let record = crate::domain::party::PartyDungeonRecord {
-            party_id: party.party_id,
-            battle_id,
-            battle_instance_id: destination,
-            copy_id: req.copy_id,
-            room_id: req.room_id,
-            party_dungeon_id,
-            members: return_members.clone(),
-        };
-        if !self.shared.enroll_party_dungeon_with_route_attempts(
-            enrollment_epoch,
-            record.clone(),
-            &[captain.session_id],
-        ) {
-            drop(permit.take());
-            self.shared.unbind_party_battle(captain, rpc_timeout).await;
-            self.finish_party_dungeon_reservation(&reservation);
-            return error(503, "battle destination changed during selection");
-        }
+        // 登记后即使立刻失去运行归属，也只能由运行回滚或恢复任务清理。
+        let destination = record.battle_instance_id;
         if !self.shared.party_entry_active(&record) {
             return error(503, "battle destination went offline");
         }

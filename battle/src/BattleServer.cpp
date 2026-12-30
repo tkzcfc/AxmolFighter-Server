@@ -347,23 +347,17 @@ battle::SerializedMessagePtr BattleServer::onBattleRemovePartyMember(battle::Ser
     if (!battle::parsePayload(req, frame.payload))
         return nullptr;
 
-    PB::BattleInternal::BattleRemovePartyMemberResp resp;
-    resp.set_battle_id(req.battle_id());
-    resp.set_party_dungeon_id(req.party_dungeon_id());
-    resp.set_player_id(req.player_id());
-    resp.set_session_id(req.session_id());
+    const auto resp = battle::BattleRoomManager::handlePartyRemoval(source.serviceId, req, m_roomManager.get());
     if (source.serviceId != battle::kServiceIdGame)
     {
-        resp.set_code(static_cast<std::int32_t>(battle::PartyMemberRemovalCode::Unauthorized));
         spdlog::warn("Rejected BattleRemovePartyMemberReq from service_id={} instance_id={}",
                      source.serviceId, source.instanceId);
         return battle::makeSerializedMessage(resp);
     }
 
-    resp.set_code(static_cast<std::int32_t>(m_roomManager->removePartyMember(
-        req.battle_id(), req.party_dungeon_id(), req.player_id(), req.session_id())));
-    spdlog::info("BattleRemovePartyMember battle={} party_dungeon={} player={} session={} -> code={}",
-                 req.battle_id(), req.party_dungeon_id(), req.player_id(), req.session_id(), resp.code());
+    spdlog::info("BattleRemovePartyMember battle={} party_dungeon={} player={} session={} intent={} -> code={}",
+                 req.battle_id(), req.party_dungeon_id(), req.player_id(), req.session_id(),
+                 static_cast<std::int32_t>(req.intent()), resp.code());
     return battle::makeSerializedMessage(resp);
 }
 

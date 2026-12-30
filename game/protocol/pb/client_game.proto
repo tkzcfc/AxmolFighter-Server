@@ -325,6 +325,13 @@ message PartyRespondResp {
 
 message PartyLeaveReq {
     enum MsgId { None = 0; Id = 1326; }
+
+    // 普通退队只填队伍和版本；副本离席只填战斗和运行标识。所选两项均须为正，另两项为零。
+    PB.Types.PartyDepartureIntent intent = 1;
+    uint64 party_id = 2;
+    uint64 party_revision = 3;
+    uint32 battle_id = 4;
+    uint64 party_dungeon_id = 5;
 }
 
 message PartyLeaveResp {
@@ -332,6 +339,12 @@ message PartyLeaveResp {
 
     int32 code = 1;
     string message = 2;
+    // 原样回显请求意图与身份，供调用方核对迟到的回执。
+    PB.Types.PartyDepartureIntent intent = 3;
+    uint64 party_id = 4;
+    uint64 party_revision = 5;
+    uint32 battle_id = 6;
+    uint64 party_dungeon_id = 7;
 }
 
 message PartyKickReq {

@@ -644,3 +644,43 @@ impl SceneEnterType {
         }
     }
 }
+/// 未指定或未知的意图一律拒绝，不得降级为普通退队。
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum PartyDepartureIntent {
+    Unspecified = 0,
+    LeaveParty = 1,
+    WithdrawDungeon = 2,
+    ReturnAfterVictory = 3,
+}
+impl PartyDepartureIntent {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            PartyDepartureIntent::Unspecified => "PARTY_DEPARTURE_INTENT_UNSPECIFIED",
+            PartyDepartureIntent::LeaveParty => "PARTY_DEPARTURE_INTENT_LEAVE_PARTY",
+            PartyDepartureIntent::WithdrawDungeon => {
+                "PARTY_DEPARTURE_INTENT_WITHDRAW_DUNGEON"
+            }
+            PartyDepartureIntent::ReturnAfterVictory => {
+                "PARTY_DEPARTURE_INTENT_RETURN_AFTER_VICTORY"
+            }
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "PARTY_DEPARTURE_INTENT_UNSPECIFIED" => Some(Self::Unspecified),
+            "PARTY_DEPARTURE_INTENT_LEAVE_PARTY" => Some(Self::LeaveParty),
+            "PARTY_DEPARTURE_INTENT_WITHDRAW_DUNGEON" => Some(Self::WithdrawDungeon),
+            "PARTY_DEPARTURE_INTENT_RETURN_AFTER_VICTORY" => {
+                Some(Self::ReturnAfterVictory)
+            }
+            _ => None,
+        }
+    }
+}

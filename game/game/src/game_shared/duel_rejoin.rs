@@ -1,5 +1,5 @@
 use super::GameShared;
-use crate::domain::battle::{ActivePlayerBattle, BattleRecord, BattleSessionState};
+use crate::domain::battle::{ActivePlayerBattle, BattleRecord};
 use crate::domain::duel::PendingDuel;
 use crate::domain::rejoin::DuelRejoinAttempt;
 use backend_framework::server_source::ServerSource;
@@ -64,22 +64,10 @@ impl PreparingDuel<'_> {
             preparing.remove(&id);
         } else {
             let sid = self.sessions[bound];
-            routes.insert(
-                sid,
-                BattleSessionState {
-                    battle_id: id,
-                    battle_instance_id: instance,
-                },
-            );
             shared
                 .domain
                 .battle
-                .battle_instance_sessions
-                .lock()
-                .unwrap()
-                .entry(instance)
-                .or_default()
-                .insert(sid);
+                .bind_battle_session_locked(&mut routes, sid, id, instance);
         }
         true
     }

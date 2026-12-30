@@ -889,6 +889,7 @@ class BattleResultReq final :
 
   enum : int {
     kPlayersFieldNumber = 5,
+    kWithdrawnPlayerIdsFieldNumber = 10,
     kBattleIdFieldNumber = 1,
     kWinnerCampFieldNumber = 2,
     kReasonFieldNumber = 3,
@@ -915,6 +916,28 @@ class BattleResultReq final :
   ::PB::Types::BattlePlayerResult* add_players();
   const ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Types::BattlePlayerResult >&
       players() const;
+
+  // repeated int64 withdrawn_player_ids = 10;
+  int withdrawn_player_ids_size() const;
+  private:
+  int _internal_withdrawn_player_ids_size() const;
+  public:
+  void clear_withdrawn_player_ids();
+  private:
+  int64_t _internal_withdrawn_player_ids(int index) const;
+  const ::PROTOBUF_NAMESPACE_ID::RepeatedField< int64_t >&
+      _internal_withdrawn_player_ids() const;
+  void _internal_add_withdrawn_player_ids(int64_t value);
+  ::PROTOBUF_NAMESPACE_ID::RepeatedField< int64_t >*
+      _internal_mutable_withdrawn_player_ids();
+  public:
+  int64_t withdrawn_player_ids(int index) const;
+  void set_withdrawn_player_ids(int index, int64_t value);
+  void add_withdrawn_player_ids(int64_t value);
+  const ::PROTOBUF_NAMESPACE_ID::RepeatedField< int64_t >&
+      withdrawn_player_ids() const;
+  ::PROTOBUF_NAMESPACE_ID::RepeatedField< int64_t >*
+      mutable_withdrawn_player_ids();
 
   // uint32 battle_id = 1;
   void clear_battle_id();
@@ -997,6 +1020,8 @@ class BattleResultReq final :
   typedef void DestructorSkippable_;
   struct Impl_ {
     ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Types::BattlePlayerResult > players_;
+    ::PROTOBUF_NAMESPACE_ID::RepeatedField< int64_t > withdrawn_player_ids_;
+    mutable std::atomic<int> _withdrawn_player_ids_cached_byte_size_;
     uint32_t battle_id_;
     int32_t winner_camp_;
     int32_t reason_;
@@ -1807,6 +1832,7 @@ class BattleRemovePartyMemberReq final :
     kBattleIdFieldNumber = 1,
     kSessionIdFieldNumber = 4,
     kPlayerIdFieldNumber = 3,
+    kIntentFieldNumber = 5,
   };
   // uint64 party_dungeon_id = 2;
   void clear_party_dungeon_id();
@@ -1844,6 +1870,15 @@ class BattleRemovePartyMemberReq final :
   void _internal_set_player_id(int64_t value);
   public:
 
+  // .PB.Types.PartyDepartureIntent intent = 5;
+  void clear_intent();
+  ::PB::Types::PartyDepartureIntent intent() const;
+  void set_intent(::PB::Types::PartyDepartureIntent value);
+  private:
+  ::PB::Types::PartyDepartureIntent _internal_intent() const;
+  void _internal_set_intent(::PB::Types::PartyDepartureIntent value);
+  public:
+
   // @@protoc_insertion_point(class_scope:PB.BattleInternal.BattleRemovePartyMemberReq)
  private:
   class _Internal;
@@ -1856,6 +1891,7 @@ class BattleRemovePartyMemberReq final :
     uint32_t battle_id_;
     uint32_t session_id_;
     int64_t player_id_;
+    int intent_;
     mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
   };
   union { Impl_ _impl_; };
@@ -1997,6 +2033,7 @@ class BattleRemovePartyMemberResp final :
     kPartyDungeonIdFieldNumber = 3,
     kPlayerIdFieldNumber = 4,
     kSessionIdFieldNumber = 5,
+    kIntentFieldNumber = 6,
   };
   // int32 code = 1;
   void clear_code();
@@ -2043,6 +2080,15 @@ class BattleRemovePartyMemberResp final :
   void _internal_set_session_id(uint32_t value);
   public:
 
+  // .PB.Types.PartyDepartureIntent intent = 6;
+  void clear_intent();
+  ::PB::Types::PartyDepartureIntent intent() const;
+  void set_intent(::PB::Types::PartyDepartureIntent value);
+  private:
+  ::PB::Types::PartyDepartureIntent _internal_intent() const;
+  void _internal_set_intent(::PB::Types::PartyDepartureIntent value);
+  public:
+
   // @@protoc_insertion_point(class_scope:PB.BattleInternal.BattleRemovePartyMemberResp)
  private:
   class _Internal;
@@ -2056,6 +2102,7 @@ class BattleRemovePartyMemberResp final :
     uint64_t party_dungeon_id_;
     int64_t player_id_;
     uint32_t session_id_;
+    int intent_;
     mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
   };
   union { Impl_ _impl_; };
@@ -2564,6 +2611,53 @@ inline void BattleResultReq::set_pve_result(::PB::BattleInternal::PveResult valu
   // @@protoc_insertion_point(field_set:PB.BattleInternal.BattleResultReq.pve_result)
 }
 
+// repeated int64 withdrawn_player_ids = 10;
+inline int BattleResultReq::_internal_withdrawn_player_ids_size() const {
+  return _impl_.withdrawn_player_ids_.size();
+}
+inline int BattleResultReq::withdrawn_player_ids_size() const {
+  return _internal_withdrawn_player_ids_size();
+}
+inline void BattleResultReq::clear_withdrawn_player_ids() {
+  _impl_.withdrawn_player_ids_.Clear();
+}
+inline int64_t BattleResultReq::_internal_withdrawn_player_ids(int index) const {
+  return _impl_.withdrawn_player_ids_.Get(index);
+}
+inline int64_t BattleResultReq::withdrawn_player_ids(int index) const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.BattleResultReq.withdrawn_player_ids)
+  return _internal_withdrawn_player_ids(index);
+}
+inline void BattleResultReq::set_withdrawn_player_ids(int index, int64_t value) {
+  _impl_.withdrawn_player_ids_.Set(index, value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.BattleResultReq.withdrawn_player_ids)
+}
+inline void BattleResultReq::_internal_add_withdrawn_player_ids(int64_t value) {
+  _impl_.withdrawn_player_ids_.Add(value);
+}
+inline void BattleResultReq::add_withdrawn_player_ids(int64_t value) {
+  _internal_add_withdrawn_player_ids(value);
+  // @@protoc_insertion_point(field_add:PB.BattleInternal.BattleResultReq.withdrawn_player_ids)
+}
+inline const ::PROTOBUF_NAMESPACE_ID::RepeatedField< int64_t >&
+BattleResultReq::_internal_withdrawn_player_ids() const {
+  return _impl_.withdrawn_player_ids_;
+}
+inline const ::PROTOBUF_NAMESPACE_ID::RepeatedField< int64_t >&
+BattleResultReq::withdrawn_player_ids() const {
+  // @@protoc_insertion_point(field_list:PB.BattleInternal.BattleResultReq.withdrawn_player_ids)
+  return _internal_withdrawn_player_ids();
+}
+inline ::PROTOBUF_NAMESPACE_ID::RepeatedField< int64_t >*
+BattleResultReq::_internal_mutable_withdrawn_player_ids() {
+  return &_impl_.withdrawn_player_ids_;
+}
+inline ::PROTOBUF_NAMESPACE_ID::RepeatedField< int64_t >*
+BattleResultReq::mutable_withdrawn_player_ids() {
+  // @@protoc_insertion_point(field_mutable_list:PB.BattleInternal.BattleResultReq.withdrawn_player_ids)
+  return _internal_mutable_withdrawn_player_ids();
+}
+
 // -------------------------------------------------------------------
 
 // BattleRejoinReq
@@ -2834,6 +2928,26 @@ inline void BattleRemovePartyMemberReq::set_session_id(uint32_t value) {
   // @@protoc_insertion_point(field_set:PB.BattleInternal.BattleRemovePartyMemberReq.session_id)
 }
 
+// .PB.Types.PartyDepartureIntent intent = 5;
+inline void BattleRemovePartyMemberReq::clear_intent() {
+  _impl_.intent_ = 0;
+}
+inline ::PB::Types::PartyDepartureIntent BattleRemovePartyMemberReq::_internal_intent() const {
+  return static_cast< ::PB::Types::PartyDepartureIntent >(_impl_.intent_);
+}
+inline ::PB::Types::PartyDepartureIntent BattleRemovePartyMemberReq::intent() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.BattleRemovePartyMemberReq.intent)
+  return _internal_intent();
+}
+inline void BattleRemovePartyMemberReq::_internal_set_intent(::PB::Types::PartyDepartureIntent value) {
+  
+  _impl_.intent_ = value;
+}
+inline void BattleRemovePartyMemberReq::set_intent(::PB::Types::PartyDepartureIntent value) {
+  _internal_set_intent(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.BattleRemovePartyMemberReq.intent)
+}
+
 // -------------------------------------------------------------------
 
 // BattleRemovePartyMemberResp
@@ -2936,6 +3050,26 @@ inline void BattleRemovePartyMemberResp::_internal_set_session_id(uint32_t value
 inline void BattleRemovePartyMemberResp::set_session_id(uint32_t value) {
   _internal_set_session_id(value);
   // @@protoc_insertion_point(field_set:PB.BattleInternal.BattleRemovePartyMemberResp.session_id)
+}
+
+// .PB.Types.PartyDepartureIntent intent = 6;
+inline void BattleRemovePartyMemberResp::clear_intent() {
+  _impl_.intent_ = 0;
+}
+inline ::PB::Types::PartyDepartureIntent BattleRemovePartyMemberResp::_internal_intent() const {
+  return static_cast< ::PB::Types::PartyDepartureIntent >(_impl_.intent_);
+}
+inline ::PB::Types::PartyDepartureIntent BattleRemovePartyMemberResp::intent() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.BattleRemovePartyMemberResp.intent)
+  return _internal_intent();
+}
+inline void BattleRemovePartyMemberResp::_internal_set_intent(::PB::Types::PartyDepartureIntent value) {
+  
+  _impl_.intent_ = value;
+}
+inline void BattleRemovePartyMemberResp::set_intent(::PB::Types::PartyDepartureIntent value) {
+  _internal_set_intent(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.BattleRemovePartyMemberResp.intent)
 }
 
 #ifdef __GNUC__

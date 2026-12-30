@@ -1,9 +1,10 @@
 use backend_framework::rpc::RpcError;
 use protocol::game::EnterSceneResp;
 use protocol::message_map::MessageType;
-use protocol::town_internal::{TownEnterSceneResp, TownScenePlayersResp};
-use protocol::types::SceneInfo;
+use protocol::town_internal::TownEnterSceneResp;
 use tracing::warn;
+
+pub(super) use crate::game_shared::town_snapshot::accepted_town_scene;
 
 pub(super) fn enter_scene_error(enter_id: u64, code: i32, message: &str) -> EnterSceneResp {
     EnterSceneResp {
@@ -82,45 +83,4 @@ pub(super) fn town_enter_reply(
         ));
     }
     Ok(town_resp)
-}
-
-pub(super) fn accepted_town_scene(
-    snapshot: &TownScenePlayersResp,
-    player_id: i64,
-) -> Result<Option<&SceneInfo>, ()> {
-    if snapshot.code != 0
-        || snapshot.player_ids.len() != snapshot.enter_ids.len()
-        || snapshot.player_ids.len() != snapshot.accepted_enter_ids.len()
-    {
-        return Err(());
-    }
-    let mut indices = snapshot
-        .player_ids
-        .iter()
-        .enumerate()
-        .filter_map(|(index, id)| (*id == player_id).then_some(index));
-    let Some(index) = indices.next() else {
-        return Err(());
-    };
-    if indices.next().is_some() {
-        return Err(());
-    }
-    let accepted_id = snapshot.accepted_enter_ids[index];
-    if accepted_id > snapshot.enter_ids[index] || (accepted_id == 0) != snapshot.scene.is_none() {
-        return Err(());
-    }
-    if snapshot.scene.is_some() {
-        if snapshot.players.len() != snapshot.player_ids.len()
-            || snapshot
-                .players
-                .iter()
-                .zip(&snapshot.player_ids)
-                .any(|(player, id)| player.player_id != *id)
-        {
-            return Err(());
-        }
-    } else if snapshot.player_ids != [player_id] || !snapshot.players.is_empty() {
-        return Err(());
-    }
-    Ok(snapshot.scene.as_ref())
 }

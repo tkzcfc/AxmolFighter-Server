@@ -60,12 +60,9 @@ pub(crate) fn replaced_401(msg: &MessageType) -> MessageType {
             ..Default::default()
         }
         .into(),
-        MessageType::GamePartyLeaveReq(_) => PartyLeaveResp {
-            code: 401,
-            message: MESSAGE.to_string(),
-            ..Default::default()
+        MessageType::GamePartyLeaveReq(req) => {
+            crate::mapping::party_leave_response(req, 401, MESSAGE).into()
         }
-        .into(),
         MessageType::GamePartyKickReq(_) => PartyKickResp {
             code: 401,
             message: MESSAGE.to_string(),

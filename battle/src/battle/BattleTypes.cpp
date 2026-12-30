@@ -1,6 +1,10 @@
 #include "battle/BattleTypes.h"
+#include "mugen/conf/MainCopyRules.h"
+#include "mugen/conf/ReflectedConfig.h"
 
 #include <spdlog/spdlog.h>
+
+#include <utility>
 
 namespace battle
 {
@@ -36,6 +40,12 @@ bool validateBattleModeAndCopy(const BattleRoomConfig& config)
         if (!mugen::sim::validateWorldSetup(setup, error))
         {
             spdlog::error("BattleRoom {}: invalid copy setup: {}", config.battleId, error);
+            return false;
+        }
+        const auto& chapters = mugen::conf::Config::instance().table<mugen::conf::ChapterConfig>();
+        if (!mugen::conf::isVisibleMainCopy(chapters, config.copyId))
+        {
+            spdlog::error("BattleRoom {}: copy {} is not a visible main copy", config.battleId, config.copyId);
             return false;
         }
         return true;

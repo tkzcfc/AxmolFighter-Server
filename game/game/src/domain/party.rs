@@ -31,7 +31,7 @@ pub(crate) struct PartyDungeonMemberReturn {
 
 #[derive(Clone, Debug)]
 pub(crate) struct PartyDungeonRecord {
-    pub party_id: u64,
+    pub reservation_id: PartyReservationId,
     pub battle_id: u32,
     pub battle_instance_id: u32,
     pub copy_id: i32,
@@ -40,11 +40,19 @@ pub(crate) struct PartyDungeonRecord {
     pub members: Vec<PartyDungeonMemberReturn>,
 }
 
+pub(crate) struct PartyDeparture<'a> {
+    pub run: &'a PartyDungeonRecord,
+    pub player_id: i64,
+    pub session_id: u32,
+    pub intent: protocol::types::PartyDepartureIntent,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum PartyDungeonMemberStatus {
     #[default]
     Active,
-    Removing,
+    Removing(protocol::types::PartyDepartureIntent),
+    WithdrawalConfirmed,
     Returning,
     Returned,
 }
@@ -74,8 +82,9 @@ pub(crate) struct PartySnapshot {
     pub leader_player_id: i64,
     pub members: Vec<PartyMember>,
     pub revision: u64,
-    pub in_dungeon: bool,
     pub reservation_id: Option<PartyReservationId>,
+    // Admission closes at reservation; clients see occupancy only after the full handoff.
+    pub dungeon_started: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -162,10 +171,17 @@ pub(crate) struct PartyAuthority {
     party_by_player: HashMap<i64, u64>,
     invitations: HashMap<i64, PendingPartyInvite>,
     join_requests: HashMap<(u64, i64), PendingPartyJoin>,
-    offline_members: std::collections::HashSet<i64>,
 }
 
 impl PartySnapshot {
+    pub(crate) fn in_dungeon(&self) -> bool {
+        self.reservation_id.is_some()
+    }
+
+    fn has_offline_member(&self) -> bool {
+        self.members.iter().any(|member| !member.online)
+    }
+
     /// 断线期间数据库可能已提交转职。在线状态和职业在同一次队员确认里只推进一个版本。
     pub(crate) fn confirm_character(
         &mut self,
@@ -207,7 +223,6 @@ impl PartyAuthority {
             .get_mut(party_id)
             .ok_or(PartyError::PartyChanged)?;
         let changed = party.confirm_character(player_id, character_id, profession_id)?;
-        self.offline_members.remove(&player_id);
         Ok((party.clone(), changed))
     }
 
@@ -236,11 +251,10 @@ impl PartyAuthority {
             leader_player_id: leader.player_id,
             members: vec![leader.clone()],
             revision: 1,
-            in_dungeon: false,
             reservation_id: None,
+            dungeon_started: false,
         };
         self.invitations.remove(&leader.player_id);
-        self.offline_members.remove(&leader.player_id);
         self.party_by_player.insert(leader.player_id, party_id);
         self.parties.insert(party_id, snapshot.clone());
         Ok(snapshot)
@@ -273,7 +287,7 @@ impl PartyAuthority {
         if party.leader_player_id != from_player_id {
             return Err(PartyError::NotCaptain);
         }
-        if party.in_dungeon {
+        if party.in_dungeon() {
             return Err(PartyError::PartyChanged);
         }
         if party.members.len() >= PARTY_MEMBER_LIMIT {
@@ -334,7 +348,7 @@ impl PartyAuthority {
             .parties
             .get(&party_id)
             .ok_or(PartyError::UnknownParty)?;
-        if party.in_dungeon {
+        if party.in_dungeon() {
             return Err(PartyError::PartyChanged);
         }
         if party.members.len() >= PARTY_MEMBER_LIMIT {
@@ -401,7 +415,7 @@ impl PartyAuthority {
         if party.leader_player_id != captain_player_id {
             return Err(PartyError::NotCaptain);
         }
-        if party.in_dungeon {
+        if party.in_dungeon() {
             return Err(PartyError::PartyChanged);
         }
         if self
@@ -439,7 +453,6 @@ impl PartyAuthority {
         party.revision = revision;
         self.party_by_player
             .insert(request.requester_player_id, request.party_id);
-        self.offline_members.remove(&request.requester_player_id);
         Ok(Some(party.clone()))
     }
 
@@ -456,7 +469,7 @@ impl PartyAuthority {
         if party.leader_player_id != captain_player_id {
             return Err(PartyError::NotCaptain);
         }
-        if party.in_dungeon {
+        if party.in_dungeon() {
             return Err(PartyError::PartyChanged);
         }
         if !party
@@ -490,13 +503,24 @@ impl PartyAuthority {
         if party.leader_player_id != captain_player_id {
             return Err(PartyError::NotCaptain);
         }
-        if in_dungeon && party.members.iter().any(|member| !member.online) {
+        if in_dungeon && party.has_offline_member() {
             return Err(PartyError::PartyChanged);
         }
-        if party.in_dungeon == in_dungeon {
+        if party.in_dungeon() == in_dungeon {
             return Err(PartyError::PartyChanged);
         }
         Self::update_dungeon_state(party, in_dungeon)
+    }
+
+    pub(crate) fn publish_reservation(&mut self, id: PartyReservationId) -> Option<PartySnapshot> {
+        let party = self.parties.get_mut(&id.party_id)?;
+        if party.reservation_id != Some(id) || party.dungeon_started {
+            return None;
+        }
+        // A read during preselection may already have observed the reservation revision.
+        party.revision = party.revision.checked_add(1)?;
+        party.dungeon_started = true;
+        Some(party.clone())
     }
 
     pub(crate) fn release_reservation(
@@ -521,7 +545,7 @@ impl PartyAuthority {
             .revision
             .checked_add(1)
             .ok_or(PartyError::IdExhausted)?;
-        party.in_dungeon = in_dungeon;
+        party.dungeon_started = false;
         party.reservation_id = in_dungeon.then_some(PartyReservationId {
             party_id: party.party_id,
             reserved_at_revision: revision,
@@ -552,7 +576,7 @@ impl PartyAuthority {
         if self
             .parties
             .get(&party_id)
-            .is_none_or(|party| party.in_dungeon)
+            .is_none_or(PartySnapshot::in_dungeon)
         {
             return Err(PartyError::PartyChanged);
         }
@@ -590,7 +614,6 @@ impl PartyAuthority {
         party.revision = revision;
         self.party_by_player
             .insert(target_player_id, invitation.party_id);
-        self.offline_members.remove(&target_player_id);
         Ok(Some(party.clone()))
     }
 
@@ -618,11 +641,6 @@ impl PartyAuthority {
             .checked_add(1)
             .expect("party revision exhausted");
         member.online = online;
-        if online {
-            self.offline_members.remove(&player_id);
-        } else {
-            self.offline_members.insert(player_id);
-        }
         party.revision = revision;
         let leadership_changed = !online && party.leader_player_id == player_id;
         if !online {
@@ -656,25 +674,26 @@ impl PartyAuthority {
     }
 
     pub fn has_offline_member(&self, party_id: u64) -> bool {
-        self.parties.get(&party_id).is_some_and(|party| {
-            party
-                .members
-                .iter()
-                .any(|member| self.offline_members.contains(&member.player_id))
-        })
+        self.parties
+            .get(&party_id)
+            .is_some_and(PartySnapshot::has_offline_member)
+    }
+
+    fn member(&self, player_id: i64) -> Option<&PartyMember> {
+        let party_id = self.party_by_player.get(&player_id)?;
+        self.parties
+            .get(party_id)?
+            .members
+            .iter()
+            .find(|member| member.player_id == player_id)
     }
 
     pub fn is_offline(&self, player_id: i64) -> bool {
-        self.offline_members.contains(&player_id)
+        self.member(player_id).is_some_and(|member| !member.online)
     }
 
     pub fn is_online(&self, player_id: i64) -> bool {
-        self.party_for(player_id).is_some_and(|party| {
-            party
-                .members
-                .iter()
-                .any(|member| member.player_id == player_id && member.online)
-        })
+        self.member(player_id).is_some_and(|member| member.online)
     }
 
     pub fn remove_member(&mut self, player_id: i64) -> Option<PartyRemoval> {
@@ -682,7 +701,6 @@ impl PartyAuthority {
             .retain(|target, invite| *target != player_id && invite.from_player_id != player_id);
         self.join_requests
             .retain(|(_, requester), _| *requester != player_id);
-        self.offline_members.remove(&player_id);
         let party_id = self.party_by_player.remove(&player_id)?;
         let party = self.parties.get_mut(&party_id)?;
         let previous_member_ids = party
@@ -734,7 +752,6 @@ impl PartyAuthority {
         self.party_by_player.clear();
         self.invitations.clear();
         self.join_requests.clear();
-        self.offline_members.clear();
     }
 
     fn disband_party(&mut self, party_id: u64) {
@@ -745,8 +762,6 @@ impl PartyAuthority {
             .retain(|_, invitation| invitation.party_id != party_id);
         self.join_requests
             .retain(|(current, _), _| *current != party_id);
-        self.offline_members
-            .retain(|player_id| self.party_by_player.contains_key(player_id));
     }
 
     fn remove_expired_invites(&mut self, now: Instant) {
@@ -845,10 +860,7 @@ impl PartyState {
         self.party_authority
             .lock()
             .unwrap()
-            .party_for(player_id)?
-            .members
-            .into_iter()
-            .find(|member| member.player_id == player_id)
+            .member(player_id)
             .map(|member| member.character_id)
     }
 
@@ -858,10 +870,6 @@ impl PartyState {
 
     pub(crate) fn inspect_party(&self, party_id: u64) -> Option<PartySnapshot> {
         self.party_authority.lock().unwrap().inspect(party_id)
-    }
-
-    pub(crate) fn party_for_member(&self, player_id: i64) -> Option<PartySnapshot> {
-        self.party_authority.lock().unwrap().party_for(player_id)
     }
 
     pub(crate) fn register_party_dungeon(
@@ -946,40 +954,8 @@ impl PartyState {
             .lock()
             .unwrap()
             .values()
-            .find(|record| record.party_id == party_id)
+            .find(|record| record.reservation_id.party_id == party_id)
             .cloned()
-    }
-
-    pub(crate) fn finish_party_dungeon_member_removal(
-        &self,
-        battle_id: u32,
-        party_dungeon_id: u64,
-        player_id: i64,
-        session_id: u32,
-        accepted: bool,
-    ) -> bool {
-        let records = self.party_dungeons.lock().unwrap();
-        let matches = records.get(&battle_id).is_some_and(|record| {
-            record.party_dungeon_id == party_dungeon_id
-                && record
-                    .members
-                    .iter()
-                    .any(|member| member.player_id == player_id && member.session_id == session_id)
-        });
-        if !matches {
-            return false;
-        }
-        let mut statuses = self.party_dungeon_member_status.lock().unwrap();
-        let state = statuses.entry((battle_id, session_id)).or_default();
-        if *state != PartyDungeonMemberStatus::Removing {
-            return false;
-        }
-        *state = if accepted {
-            PartyDungeonMemberStatus::Returning
-        } else {
-            PartyDungeonMemberStatus::Active
-        };
-        true
     }
 
     pub(crate) fn party_dungeon_member_status(
@@ -1206,9 +1182,50 @@ mod tests {
             authority.set_in_dungeon(party.party_id, 1, true),
             Err(PartyError::NotCaptain)
         );
-        let active = authority.set_in_dungeon(party.party_id, 2, true).unwrap();
-        assert!(active.in_dungeon);
-        assert_eq!(active.revision, 4);
+        let reserved = authority.set_in_dungeon(party.party_id, 2, true).unwrap();
+        assert!(reserved.in_dungeon());
+        assert_eq!(reserved.revision, 4);
+        let id = reserved.reservation_id.unwrap();
+        assert_eq!(id.reserved_at_revision, reserved.revision);
+        assert!(!reserved.summary().in_dungeon);
+        assert!(!reserved.to_info().in_dungeon);
+
+        let active = authority.publish_reservation(id).unwrap();
+        assert_eq!(active.reservation_id, Some(id));
+        assert_eq!(active.revision, reserved.revision + 1);
+        assert!(active.in_dungeon());
+        assert!(active.summary().in_dungeon);
+        assert!(active.to_info().in_dungeon);
+        assert!(authority.publish_reservation(id).is_none());
+        assert_eq!(authority.inspect(party.party_id).as_ref(), Some(&active));
+
+        let offline = authority.mark_offline(2).unwrap();
+        assert_eq!(offline.leader_player_id, 1);
+        assert_eq!(offline.revision, active.revision + 1);
+        assert!(authority.is_offline(2));
+        assert!(offline.in_dungeon());
+        assert_eq!(offline.reservation_id, Some(id));
+        assert!(offline.summary().in_dungeon);
+        assert!(offline.to_info().in_dungeon);
+        let (confirmed, changed) = authority
+            .confirm_character(2, member(2).character_id, 7)
+            .unwrap();
+        assert!(changed);
+        assert_eq!(confirmed.revision, offline.revision + 1);
+        assert_eq!(confirmed.leader_player_id, 1);
+        assert_eq!(confirmed.reservation_id, Some(id));
+        assert!(confirmed.in_dungeon());
+        assert!(confirmed.summary().in_dungeon);
+        assert!(confirmed.to_info().in_dungeon);
+        assert!(authority.is_online(2));
+        assert!(!authority.has_offline_member(party.party_id));
+
+        let released = authority.release_reservation(id).unwrap();
+        assert_eq!(released.revision, confirmed.revision + 1);
+        assert_eq!(released.reservation_id, None);
+        assert!(!released.in_dungeon());
+        assert!(!released.summary().in_dungeon);
+        assert!(!released.to_info().in_dungeon);
     }
 
     #[test]
@@ -1430,6 +1447,9 @@ mod tests {
 
         let removal = authority.remove_member(2).unwrap();
         assert_eq!(removal.revision, offline.revision + 1);
+        assert!(!authority.is_online(2));
+        assert!(!authority.is_offline(2));
+        assert!(!authority.has_offline_member(party.party_id));
         let remaining = removal.remaining.unwrap();
         assert_eq!(remaining.revision, removal.revision);
         assert_eq!(remaining.leader_player_id, 3);
@@ -1524,7 +1544,7 @@ mod tests {
             authority.mark_offline(1).unwrap();
             let last_online = authority.mark_offline(3).unwrap();
             assert_eq!(last_online.leader_player_id, 2);
-            assert_eq!(last_online.in_dungeon, in_dungeon);
+            assert_eq!(last_online.in_dungeon(), in_dungeon);
             assert_eq!(
                 last_online
                     .members
@@ -1570,7 +1590,7 @@ mod tests {
             Err(PartyError::PartyChanged)
         );
         let returned = authority.set_in_dungeon(party.party_id, 2, false).unwrap();
-        assert!(!returned.in_dungeon);
+        assert!(!returned.in_dungeon());
         assert_eq!(returned.members.len(), 2);
         assert_eq!(returned.members[0].player_id, 1);
         assert!(!returned.members[0].online);

@@ -1460,7 +1460,19 @@ pub mod party_respond_resp {
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
 #[allow(clippy::derive_partial_eq_without_eq)]
 #[derive(Clone, PartialEq, ::prost::Message)]
-pub struct PartyLeaveReq {}
+pub struct PartyLeaveReq {
+    /// 普通退队只填队伍和版本；副本离席只填战斗和运行标识。所选两项均须为正，另两项为零。
+    #[prost(enumeration = "super::types::PartyDepartureIntent", tag = "1")]
+    pub intent: i32,
+    #[prost(uint64, tag = "2")]
+    pub party_id: u64,
+    #[prost(uint64, tag = "3")]
+    pub party_revision: u64,
+    #[prost(uint32, tag = "4")]
+    pub battle_id: u32,
+    #[prost(uint64, tag = "5")]
+    pub party_dungeon_id: u64,
+}
 /// Nested message and enum types in `PartyLeaveReq`.
 pub mod party_leave_req {
     #[cfg_attr(
@@ -1512,6 +1524,17 @@ pub struct PartyLeaveResp {
     pub code: i32,
     #[prost(string, tag = "2")]
     pub message: ::prost::alloc::string::String,
+    /// 原样回显请求意图与身份，供调用方核对迟到的回执。
+    #[prost(enumeration = "super::types::PartyDepartureIntent", tag = "3")]
+    pub intent: i32,
+    #[prost(uint64, tag = "4")]
+    pub party_id: u64,
+    #[prost(uint64, tag = "5")]
+    pub party_revision: u64,
+    #[prost(uint32, tag = "6")]
+    pub battle_id: u32,
+    #[prost(uint64, tag = "7")]
+    pub party_dungeon_id: u64,
 }
 /// Nested message and enum types in `PartyLeaveResp`.
 pub mod party_leave_resp {

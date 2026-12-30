@@ -1,6 +1,22 @@
 use crate::domain::party::{PartyMember, PartySnapshot};
 use protocol::game::PartyMemberInfo;
 
+pub(crate) fn party_leave_response(
+    req: &protocol::game::PartyLeaveReq,
+    code: i32,
+    message: &str,
+) -> protocol::game::PartyLeaveResp {
+    protocol::game::PartyLeaveResp {
+        code,
+        message: message.to_owned(),
+        intent: req.intent,
+        party_id: req.party_id,
+        party_revision: req.party_revision,
+        battle_id: req.battle_id,
+        party_dungeon_id: req.party_dungeon_id,
+    }
+}
+
 impl From<&PartyMember> for PartyMemberInfo {
     fn from(member: &PartyMember) -> Self {
         Self {
@@ -24,7 +40,7 @@ impl PartySnapshot {
             leader_player_id: self.leader_player_id,
             members: self.member_info(),
             revision: self.revision,
-            in_dungeon: self.in_dungeon,
+            in_dungeon: self.dungeon_started,
         }
     }
 
@@ -40,7 +56,7 @@ impl PartySnapshot {
                 .map_or_else(String::new, |member| member.name.clone()),
             member_count: self.members.len() as i32,
             revision: self.revision,
-            in_dungeon: self.in_dungeon,
+            in_dungeon: self.dungeon_started,
         }
     }
 }

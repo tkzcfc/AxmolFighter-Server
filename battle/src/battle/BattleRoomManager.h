@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <memory>
 #include <unordered_map>
+#include <vector>
 
 namespace battle
 {
@@ -23,14 +24,20 @@ public:
 
     // 创建房间并登记会话路由。battle_id 为 0 / 已存在、房间数或会话数超容量、会话已在其他战斗中、
     // 或参数未通过 BattleRoom::create 校验时不创建，返回对应原因。
-    CreateRoomResult createRoom(IBattleSender& sender, const BattleRoomConfig& config);
+    CreateRoomResult createRoom(IBattleSender& sender, const BattleRoomConfig& config,
+                                BattleRoom::VictoryClock clock = game::victoryClockNowMs);
     // 编排失败的房间不走结束结算，直接释放房间及其全部会话路由。
     CancelRoomResult cancelRoom(std::uint32_t battleId);
     BattleRoom* findRoom(std::uint32_t battleId);
     BattleRoom* findRoomBySession(std::uint32_t sessionId);
+    // 对可解析的跨服请求始终回显全部原始关联字段，包括未授权和未知意图。
+    static PB::BattleInternal::BattleRemovePartyMemberResp handlePartyRemoval(
+        std::uint32_t serviceId, const PB::BattleInternal::BattleRemovePartyMemberReq& request,
+        BattleRoomManager* manager);
     // Game 已校验 party/run 后，请求 Battle 将建房时的成员与原 session 移出当前地图。
     PartyMemberRemovalCode removePartyMember(std::uint32_t battleId, std::uint64_t partyDungeonId,
-                                             std::int64_t playerId, std::uint32_t originalSessionId);
+                                             std::int64_t playerId, std::uint32_t originalSessionId,
+                                             PB::Types::PartyDepartureIntent intent);
     // 转发 session 状态；party disconnect 一旦被权威移除就释放其旧 session 路由。
     void setSessionOnline(std::uint32_t sessionId, bool online);
     // 玩家用新会话重新接入进行中的战斗：改绑槽位并更新 session 路由。
@@ -53,6 +60,9 @@ private:
 
     std::uint32_t m_maxRooms;
     std::uint32_t m_maxSessions;
+    bool m_ticking = false;
+    // 只推进本批开始时的房间；取消时剔除旧 ID，允许同 ID 立即建新局。
+    std::vector<std::uint32_t> m_tickIds;
     // 仅活跃路由占用会话容量；结束宽限期内房间仍占用 battle_id 和房间容量。
     std::unordered_map<std::uint32_t, std::uint32_t> m_sessionToRoom;
     std::unordered_map<std::uint32_t, std::unique_ptr<BattleRoom>> m_rooms;

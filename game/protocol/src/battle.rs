@@ -230,6 +230,16 @@ pub struct BattleInputFrame {
     #[prost(bytes = "vec", tag = "2")]
     pub input: ::prost::alloc::vec::Vec<u8>,
 }
+/// 消息存在即已权威锁胜。剩余时间按同一截止点计算，迟包或重同步不得重置倒计时。
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct VictoryWindow {
+    #[prost(uint32, tag = "1")]
+    pub lock_frame: u32,
+    #[prost(uint32, tag = "2")]
+    pub remaining_ms: u32,
+}
 /// battle 服广播确认的帧输入。
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
 #[allow(clippy::derive_partial_eq_without_eq)]
@@ -269,6 +279,8 @@ pub struct BattleFramesPush {
     /// 其中非空且迟到不超过上限的命令会顺延到下一帧执行，其余被丢弃）。
     #[prost(uint32, tag = "10")]
     pub late_inputs: u32,
+    #[prost(message, optional, tag = "11")]
+    pub victory_window: ::core::option::Option<VictoryWindow>,
 }
 /// Nested message and enum types in `BattleFramesPush`.
 pub mod battle_frames_push {
@@ -410,6 +422,8 @@ pub struct BattleSnapshotPush {
     /// （重连时帧号远大于 0，不能沿用 BattleStartPush 的帧 0 时钟再慢慢收敛）。
     #[prost(uint64, tag = "5")]
     pub server_time_ms: u64,
+    #[prost(message, optional, tag = "6")]
+    pub victory_window: ::core::option::Option<VictoryWindow>,
 }
 /// Nested message and enum types in `BattleSnapshotPush`.
 pub mod battle_snapshot_push {

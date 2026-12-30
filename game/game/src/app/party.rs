@@ -220,7 +220,7 @@ impl PlayerSessionDelegate {
                 .as_ref()
                 .map_or_else(String::new, |party| party.name.clone()),
             revision: party.as_ref().map_or(0, |party| party.revision),
-            in_dungeon: party.as_ref().is_some_and(|party| party.in_dungeon),
+            in_dungeon: party.as_ref().is_some_and(|party| party.dungeon_started),
         }
     }
 
@@ -321,7 +321,7 @@ impl PlayerSessionDelegate {
         let players = ids
             .into_iter()
             .filter(|id| *id != player_id)
-            .filter(|id| self.shared.domain.party.party_for_member(*id).is_none())
+            .filter(|id| self.shared.domain.party.party_for_player(*id).is_none())
             .filter_map(|id| {
                 let session = self.shared.account.session_for_player(id)?;
                 if self.shared.domain.battle.session_in_battle(session)
@@ -379,7 +379,7 @@ impl PlayerSessionDelegate {
                 remaining_ms: 0,
             };
         };
-        if party.in_dungeon || party.members.len() >= PARTY_MEMBER_LIMIT {
+        if party.in_dungeon() || party.members.len() >= PARTY_MEMBER_LIMIT {
             return PartyJoinResp {
                 code: 409,
                 message: "party is unavailable".into(),
@@ -391,7 +391,7 @@ impl PlayerSessionDelegate {
             .shared
             .domain
             .party
-            .party_for_member(player_id)
+            .party_for_player(player_id)
             .is_some()
         {
             return PartyJoinResp {
@@ -505,7 +505,7 @@ impl PlayerSessionDelegate {
                 request_id: req.request_id,
             };
         }
-        let Some(captain) = self.shared.domain.party.party_for_member(captain_id) else {
+        let Some(captain) = self.shared.domain.party.party_for_player(captain_id) else {
             return PartyJoinRespondResp {
                 code: 404,
                 message: "captain has no party".into(),
@@ -671,14 +671,14 @@ impl PlayerSessionDelegate {
                 party: None,
             };
         };
-        let Some(party) = self.shared.domain.party.party_for_member(captain_id) else {
+        let Some(party) = self.shared.domain.party.party_for_player(captain_id) else {
             return PartyTransferCaptainResp {
                 code: 404,
                 message: "party not found".into(),
                 party: None,
             };
         };
-        if party.leader_player_id != captain_id || party.in_dungeon {
+        if party.leader_player_id != captain_id || party.in_dungeon() {
             return PartyTransferCaptainResp {
                 code: 403,
                 message: "captain authorization required".into(),

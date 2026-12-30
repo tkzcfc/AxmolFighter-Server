@@ -56,12 +56,7 @@ impl TownState {
     ) {
         let mut by_instance = self.town_instance_sessions.lock().unwrap();
         if let Some(old) = towns.get(&session_id) {
-            if let Some(sessions) = by_instance.get_mut(&old.instance_id) {
-                sessions.remove(&session_id);
-                if sessions.is_empty() {
-                    by_instance.remove(&old.instance_id);
-                }
-            }
+            Self::remove_town_instance_session(&mut by_instance, session_id, old.instance_id);
         }
         let generation = self
             .town_binding_counter
@@ -84,14 +79,29 @@ impl TownState {
 
     pub(crate) fn clear_town_session(&self, session_id: u32) {
         let mut towns = self.town_sessions.lock().unwrap();
-        let old = towns.remove(&session_id);
-        if let Some(state) = old {
+        self.clear_town_session_locked(&mut towns, session_id);
+    }
+
+    pub(crate) fn clear_town_session_locked(
+        &self,
+        towns: &mut HashMap<u32, TownSessionState>,
+        session_id: u32,
+    ) {
+        if let Some(state) = towns.remove(&session_id) {
             let mut by_instance = self.town_instance_sessions.lock().unwrap();
-            if let Some(sessions) = by_instance.get_mut(&state.instance_id) {
-                sessions.remove(&session_id);
-                if sessions.is_empty() {
-                    by_instance.remove(&state.instance_id);
-                }
+            Self::remove_town_instance_session(&mut by_instance, session_id, state.instance_id);
+        }
+    }
+
+    fn remove_town_instance_session(
+        by_instance: &mut HashMap<u32, HashSet<u32>>,
+        session_id: u32,
+        instance_id: u32,
+    ) {
+        if let Some(sessions) = by_instance.get_mut(&instance_id) {
+            sessions.remove(&session_id);
+            if sessions.is_empty() {
+                by_instance.remove(&instance_id);
             }
         }
     }

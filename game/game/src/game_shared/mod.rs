@@ -27,6 +27,7 @@ mod sessions;
 #[cfg(test)]
 mod tests;
 mod town_presence;
+pub(crate) mod town_snapshot;
 
 pub(crate) use data::SnapshotLoad;
 pub(crate) use duel_rejoin::DuelRejoinDecision;

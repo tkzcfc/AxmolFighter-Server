@@ -1,34 +1,41 @@
 use super::GameShared;
+use super::town_snapshot::is_absent;
 use backend_framework::rpc::RpcError;
 use backend_framework::server_source::ServerSource;
 use backend_framework::service_id::SERVICE_ID_TOWN;
 use protocol::message_map::MessageType;
+use protocol::town_internal::{TownScenePlayersReq, TownScenePlayersResp};
 use std::time::Duration;
+
+fn scene_query(
+    session_id: u32,
+    player_id: i64,
+    instance: u32,
+    subscribed_only: bool,
+) -> (ServerSource, MessageType) {
+    (
+        ServerSource::new(SERVICE_ID_TOWN, instance as i32),
+        MessageType::TownInternalTownScenePlayersReq(TownScenePlayersReq {
+            session_id,
+            player_id,
+            subscribed_only,
+        }),
+    )
+}
 
 impl GameShared {
     pub(crate) async fn town_scene_players(
         &self,
         session_id: u32,
         player_id: i64,
-    ) -> Result<protocol::town_internal::TownScenePlayersResp, RpcError> {
+    ) -> Result<TownScenePlayersResp, RpcError> {
         let town_instance = self
             .domain
             .town
             .town_instance_for_session(session_id)
             .ok_or_else(|| RpcError::Send("player is not in town".to_string()))?;
-        let response = self
-            .request_server(
-                ServerSource::new(SERVICE_ID_TOWN, town_instance as i32),
-                MessageType::TownInternalTownScenePlayersReq(
-                    protocol::town_internal::TownScenePlayersReq {
-                        session_id,
-                        player_id,
-                        subscribed_only: false,
-                    },
-                ),
-            )
-            .await?;
-        match response {
+        let (target, request) = scene_query(session_id, player_id, town_instance, false);
+        match self.request_server(target, request).await? {
             MessageType::TownInternalTownScenePlayersResp(resp) if resp.code == 0 => Ok(resp),
             MessageType::TownInternalTownScenePlayersResp(resp) => {
                 Err(RpcError::Send(resp.message))
@@ -98,17 +105,12 @@ impl GameShared {
             )
             .await,
             Ok(MessageType::TownInternalTownLeaveSceneResp(resp)) if resp.code == 0);
-        let absent = if confirmed {
-            true
-        } else {
-            // An absent snapshot names exactly the queried player and retains its
-            // attempt high-water mark. Empty/mismatched metadata cannot prove leave.
-            matches!(self.query_town_presence_timeout(session_id, player_id, original.instance_id, false, timeout).await,
-                Ok(snapshot) if snapshot.code == 0 && snapshot.scene.is_none()
-                    && snapshot.players.is_empty() && snapshot.player_ids == [player_id]
-                    && snapshot.enter_ids.len() == 1 && snapshot.accepted_enter_ids == [0])
-        };
-        if !absent {
+        if !confirmed
+            && !self
+                .query_town_presence_timeout(session_id, player_id, original.instance_id, false, timeout)
+                .await
+                .is_ok_and(|snapshot| is_absent(&snapshot, player_id))
+        {
             return false;
         }
         // The evidence and its authority are committed together, before a restart,
@@ -122,15 +124,9 @@ impl GameShared {
         {
             return false;
         }
-        towns.remove(&session_id);
-        let mut by_instance = self.domain.town.town_instance_sessions.lock().unwrap();
-        if let Some(town_sessions) = by_instance.get_mut(&original.instance_id) {
-            town_sessions.remove(&session_id);
-            if town_sessions.is_empty() {
-                by_instance.remove(&original.instance_id);
-            }
-        }
-        drop(by_instance);
+        self.domain
+            .town
+            .clear_town_session_locked(&mut towns, session_id);
         if remove_party {
             self.remove_party_member_with_sessions(player_id, &sessions);
         }
@@ -142,7 +138,7 @@ impl GameShared {
         session_id: u32,
         player_id: i64,
         town_instance_id: u32,
-    ) -> Result<protocol::town_internal::TownScenePlayersResp, RpcError> {
+    ) -> Result<TownScenePlayersResp, RpcError> {
         self.query_town_presence_timeout(
             session_id,
             player_id,
@@ -160,21 +156,10 @@ impl GameShared {
         town_instance_id: u32,
         subscribed_only: bool,
         timeout: Duration,
-    ) -> Result<protocol::town_internal::TownScenePlayersResp, RpcError> {
-        match self
-            .request_server_timeout(
-                ServerSource::new(SERVICE_ID_TOWN, town_instance_id as i32),
-                MessageType::TownInternalTownScenePlayersReq(
-                    protocol::town_internal::TownScenePlayersReq {
-                        session_id,
-                        player_id,
-                        subscribed_only,
-                    },
-                ),
-                timeout,
-            )
-            .await?
-        {
+    ) -> Result<TownScenePlayersResp, RpcError> {
+        let (target, request) =
+            scene_query(session_id, player_id, town_instance_id, subscribed_only);
+        match self.request_server_timeout(target, request, timeout).await? {
             MessageType::TownInternalTownScenePlayersResp(snapshot) => Ok(snapshot),
             _ => Err(RpcError::Send("invalid Town presence response".into())),
         }

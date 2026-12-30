@@ -26,7 +26,7 @@ pub(super) fn party_create_response(party: &PartySnapshot) -> PartyCreateResp {
         leader_player_id: party.leader_player_id,
         name: party.name.clone(),
         revision: party.revision,
-        in_dungeon: party.in_dungeon,
+        in_dungeon: party.dungeon_started,
     }
 }
 
@@ -70,20 +70,6 @@ pub(super) fn party_respond_error(code: i32, message: &str) -> PartyRespondResp 
         name: String::new(),
         revision: 0,
         in_dungeon: false,
-    }
-}
-
-pub(super) fn party_leave_error(code: i32, message: &str) -> PartyLeaveResp {
-    PartyLeaveResp {
-        code,
-        message: message.to_string(),
-    }
-}
-
-pub(super) fn party_dungeon_leave_error(error: PartyError) -> PartyLeaveResp {
-    match error {
-        PartyError::InactiveSession => party_leave_error(401, "session is no longer active"),
-        _ => party_leave_error(409, "party dungeon changed during leave"),
     }
 }
 

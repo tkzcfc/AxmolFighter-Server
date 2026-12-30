@@ -227,13 +227,32 @@ impl GameShared {
     /// Explicit client departure. Disconnect handling marks a retained slot offline.
     pub(crate) fn remove_party_member_explicit_for_session(
         &self,
+        player_id: i64,
         session_id: u32,
-    ) -> Option<PartyRemoval> {
+        party_id: u64,
+        revision: u64,
+    ) -> Result<(), PartyError> {
         let sessions = self.account.account_sessions.lock().unwrap();
-        let player_id = sessions
-            .iter()
-            .find_map(|(id, sid)| (*sid == session_id).then_some(*id))?;
-        self.remove_party_member_with_sessions(player_id, &sessions)
+        if sessions.get(&player_id) != Some(&session_id) {
+            return Err(PartyError::InactiveSession);
+        }
+        let mut authority = self.domain.party.party_authority.lock().unwrap();
+        let party = authority
+            .party_for(player_id)
+            .ok_or(PartyError::NotInParty)?;
+        let players = self.domain.battle.player_battles.lock().unwrap();
+        let routes = self.domain.battle.battle_sessions.lock().unwrap();
+        // A replacement login has neither original index, even if the party is still busy.
+        if party.party_id != party_id
+            || party.revision != revision
+            || players.contains_key(&player_id)
+            || routes.contains_key(&session_id)
+        {
+            return Err(PartyError::PartyChanged);
+        }
+        self.remove_party_member_locked(&mut authority, player_id, &sessions)
+            .map(|_| ())
+            .ok_or(PartyError::PartyChanged)
     }
 
     pub(crate) fn kick_offline_party_member(
@@ -299,7 +318,7 @@ impl GameShared {
                     leader_player_id: party.leader_player_id,
                     name: party.name.clone(),
                     revision: party.revision,
-                    in_dungeon: party.in_dungeon,
+                    in_dungeon: party.dungeon_started,
                 }
             };
             self.send_msg(&MessageType::GamePartyStatePush(message), 0, session_id);
@@ -357,11 +376,20 @@ impl GameShared {
         sessions: &HashMap<i64, u32>,
     ) -> Option<PartyRemoval> {
         let mut authority = self.domain.party.party_authority.lock().unwrap();
+        self.remove_party_member_locked(&mut authority, player_id, sessions)
+    }
+
+    pub(super) fn remove_party_member_locked(
+        &self,
+        authority: &mut PartyAuthority,
+        player_id: i64,
+        sessions: &HashMap<i64, u32>,
+    ) -> Option<PartyRemoval> {
         let was_captain = authority
             .party_for(player_id)
             .is_some_and(|party| party.leader_player_id == player_id);
         let removal = authority.remove_member(player_id)?;
-        self.notify_party_removal(&authority, sessions, &removal, was_captain);
+        self.notify_party_removal(authority, sessions, &removal, was_captain);
         Some(removal)
     }
 
@@ -409,7 +437,7 @@ impl GameShared {
             leader_player_id: party.leader_player_id,
             name: party.name.clone(),
             revision: party.revision,
-            in_dungeon: party.in_dungeon,
+            in_dungeon: party.dungeon_started,
         });
         for member in &party.members {
             if let Some(session_id) = sessions.get(&member.player_id).copied() {
@@ -439,6 +467,10 @@ impl GameShared {
         let sessions = self.account.account_sessions.lock().unwrap();
         let mut authority = self.domain.party.party_authority.lock().unwrap();
         let party = authority.set_in_dungeon(party_id, captain_player_id, in_dungeon)?;
+        let party = match party.reservation_id {
+            Some(id) => authority.publish_reservation(id).unwrap(),
+            None => party,
+        };
         self.notify_party_with_sessions(&party, &sessions);
         Ok(party)
     }

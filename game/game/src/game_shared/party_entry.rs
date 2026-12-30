@@ -1,5 +1,5 @@
 use super::GameShared;
-use crate::domain::battle::{ActivePlayerBattle, BattleRecord, BattleSessionState};
+use crate::domain::battle::{ActivePlayerBattle, BattleRecord};
 use crate::domain::party::{
     PartyDungeonMemberReturn, PartyDungeonMemberStatus, PartyDungeonRecord, PartySnapshot,
 };
@@ -12,8 +12,27 @@ use std::time::Duration;
 use tracing::warn;
 
 impl PartyDungeonRecord {
+    pub(super) fn same_run(&self, run: &Self) -> bool {
+        run.battle_id == self.battle_id
+            && run.battle_instance_id == self.battle_instance_id
+            && run.party_dungeon_id == self.party_dungeon_id
+            && run.reservation_id == self.reservation_id
+            && run.copy_id == self.copy_id
+            && run.room_id == self.room_id
+    }
+
+    pub(super) fn owns_seat(&self, runs: &HashMap<u32, Self>, pid: i64, sid: u32) -> bool {
+        runs.get(&self.battle_id).is_some_and(|run| {
+            self.same_run(run)
+                && run
+                    .members
+                    .iter()
+                    .any(|m| m.player_id == pid && m.session_id == sid)
+        })
+    }
+
     // Return attempts may advance during recovery. The run and its ordered seats are frozen.
-    fn owns_entry(
+    pub(super) fn owns_entry(
         &self,
         battles: &HashMap<u32, BattleRecord>,
         runs: &HashMap<u32, PartyDungeonRecord>,
@@ -25,12 +44,7 @@ impl PartyDungeonRecord {
             return false;
         };
         active.battle_instance_id == self.battle_instance_id
-            && run.battle_id == self.battle_id
-            && run.battle_instance_id == self.battle_instance_id
-            && run.party_dungeon_id == self.party_dungeon_id
-            && run.party_id == self.party_id
-            && run.copy_id == self.copy_id
-            && run.room_id == self.room_id
+            && self.same_run(run)
             && active
                 .player_ids
                 .iter()
@@ -113,8 +127,7 @@ impl GameShared {
         if lifecycle.instances.get(&instance) == Some(&false)
             || !record.owns_entry(&active, &runs)
             || self.domain.party.party_recovery_pending(id)
-            || !party.in_dungeon
-            || party.party_id != record.party_id
+            || party.reservation_id != Some(record.reservation_id)
             || authority.inspect(party.party_id).as_ref() != Some(party)
             || party.members.len() != record.members.len()
         {
@@ -176,15 +189,9 @@ impl GameShared {
             if attempts.instance_for(id, sid) != Some(&instance) {
                 return false;
             }
-            let mut by_instance = self.domain.battle.battle_instance_sessions.lock().unwrap();
-            routes.insert(
-                sid,
-                BattleSessionState {
-                    battle_id: id,
-                    battle_instance_id: instance,
-                },
-            );
-            by_instance.entry(instance).or_default().insert(sid);
+            self.domain
+                .battle
+                .bind_battle_session_locked(&mut routes, sid, id, instance);
         } else {
             for member in &party.members {
                 players.insert(
@@ -253,11 +260,23 @@ impl GameShared {
             if matches!(response, Ok(MessageType::GatewayInternalUnbindServiceResp(resp))
                 if resp.code == 0 && resp.session_id == sid && resp.service_id == SERVICE_ID_BATTLE)
             {
-                self.domain
-                    .battle
-                    .clear_battle_session_for_run(sid, id, instance);
-                // Retain the intent until the run is cleared so a result taking over
-                // during Town restoration still waits for this session's transition.
+                // Retain the recovery obligation, not an already acknowledged route.
+                let runs = self.domain.party.party_dungeons.lock().unwrap();
+                if record.owns_seat(&runs, member.player_id, sid) {
+                    let mut statuses = self
+                        .domain
+                        .party
+                        .party_dungeon_member_status
+                        .lock()
+                        .unwrap();
+                    statuses.insert((id, sid), PartyDungeonMemberStatus::Returning);
+                    self.domain
+                        .battle
+                        .clear_battle_session_for_run(sid, id, instance);
+                    self.domain
+                        .party
+                        .clear_party_battle_route_attempt(id, sid, instance);
+                }
                 return;
             }
             if !self.party_entry_active(record) {
@@ -302,12 +321,7 @@ impl GameShared {
         drop(runs);
         self.domain.battle.clear_player_battles_of(record.battle_id);
         self.domain.party.clear_party_dungeon(record.battle_id);
-        if !restore_town
-            && let Some(party) = authority.inspect(record.party_id)
-            && party.in_dungeon
-            && let Ok(updated) =
-                authority.set_in_dungeon(record.party_id, party.leader_player_id, false)
-        {
+        if !restore_town && let Ok(updated) = authority.release_reservation(record.reservation_id) {
             self.notify_party_with_sessions(&updated, &sessions);
         }
     }

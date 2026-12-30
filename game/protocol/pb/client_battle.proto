@@ -90,6 +90,12 @@ message BattleInputFrame {
     bytes input = 2;
 }
 
+// 消息存在即已权威锁胜。剩余时间按同一截止点计算，迟包或重同步不得重置倒计时。
+message VictoryWindow {
+    uint32 lock_frame = 1;
+    uint32 remaining_ms = 2;
+}
+
 // battle 服广播确认的帧输入。
 message BattleFramesPush {
     enum MsgId { None = 0; Id = 20013; }
@@ -118,6 +124,7 @@ message BattleFramesPush {
     // 该槽位自战斗开始累计的迟到输入帧数（首次到达时已被 tick；
     // 其中非空且迟到不超过上限的命令会顺延到下一帧执行，其余被丢弃）。
     uint32 late_inputs = 10;
+    VictoryWindow victory_window = 11;
 }
 
 // 单个已确认帧（mugen 序列化的 FrameInput）。
@@ -159,6 +166,7 @@ message BattleSnapshotPush {
     // 快照生成时服务器墙钟时间戳（毫秒），客户端据此重置时钟偏移
     // （重连时帧号远大于 0，不能沿用 BattleStartPush 的帧 0 时钟再慢慢收敛）。
     uint64 server_time_ms = 5;
+    VictoryWindow victory_window = 6;
 }
 
 // battle 服下发战斗结束结果。

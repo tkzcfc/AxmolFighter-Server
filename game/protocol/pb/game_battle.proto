@@ -88,6 +88,8 @@ message BattleResultReq {
     uint64 party_dungeon_id = 8;
     // PvE 结果；Duel 始终为 NONE。
     PveResult pve_result = 9;
+    // 仅组队副本中 Battle 已受理的锁胜前主动退出者；不含断线或锁胜后个人返城。
+    repeated int64 withdrawn_player_ids = 10;
 }
 // [断线重连] 60003-60004
 
@@ -139,6 +141,8 @@ message BattleRemovePartyMemberReq {
     uint64 party_dungeon_id = 2;
     int64 player_id = 3;
     uint32 session_id = 4;
+    // 仅允许锁胜前退出副本并退队，或锁胜后个人返城。
+    PB.Types.PartyDepartureIntent intent = 5;
 }
 
 message BattleRemovePartyMemberResp {
@@ -149,4 +153,6 @@ message BattleRemovePartyMemberResp {
     uint64 party_dungeon_id = 3;
     int64 player_id = 4;
     uint32 session_id = 5;
+    // 回显副本离席意图，重试须与首次受理原因一致。
+    PB.Types.PartyDepartureIntent intent = 6;
 }

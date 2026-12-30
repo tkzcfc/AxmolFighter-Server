@@ -168,6 +168,9 @@ pub struct BattleResultReq {
     /// PvE 结果；Duel 始终为 NONE。
     #[prost(enumeration = "PveResult", tag = "9")]
     pub pve_result: i32,
+    /// 仅组队副本中 Battle 已受理的锁胜前主动退出者；不含断线或锁胜后个人返城。
+    #[prost(int64, repeated, tag = "10")]
+    pub withdrawn_player_ids: ::prost::alloc::vec::Vec<i64>,
 }
 /// Nested message and enum types in `BattleResultReq`.
 pub mod battle_result_req {
@@ -442,6 +445,9 @@ pub struct BattleRemovePartyMemberReq {
     pub player_id: i64,
     #[prost(uint32, tag = "4")]
     pub session_id: u32,
+    /// 仅允许锁胜前退出副本并退队，或锁胜后个人返城。
+    #[prost(enumeration = "super::types::PartyDepartureIntent", tag = "5")]
+    pub intent: i32,
 }
 /// Nested message and enum types in `BattleRemovePartyMemberReq`.
 pub mod battle_remove_party_member_req {
@@ -500,6 +506,9 @@ pub struct BattleRemovePartyMemberResp {
     pub player_id: i64,
     #[prost(uint32, tag = "5")]
     pub session_id: u32,
+    /// 回显副本离席意图，重试须与首次受理原因一致。
+    #[prost(enumeration = "super::types::PartyDepartureIntent", tag = "6")]
+    pub intent: i32,
 }
 /// Nested message and enum types in `BattleRemovePartyMemberResp`.
 pub mod battle_remove_party_member_resp {
