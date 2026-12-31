@@ -6,6 +6,127 @@ use protocol::gateway_internal::BindServiceResp;
 use protocol::town_internal::TownLeaveSceneResp;
 use protocol::types::BattlePlayerResult;
 use std::collections::{HashMap, HashSet};
+use crate::player::character::prologue::{PrologueMark, ProloguePresetId, PrologueTerminal};
+
+fn pending_mark() -> PrologueMark {
+    PrologueMark::Pending { preset_id: ProloguePresetId::new(73).unwrap() }
+}
+
+#[test]
+fn duel_specs_only_block_pending_and_never_substitute_a_preset() {
+    let tables = tables();
+    let original = [character(11, "Alice", 2, 42), character(22, "Bob", 4, 37)];
+    let describe = |pair: &[SelectedCharacter; 2]| {
+        build_duel_player_specs(&tables, 7, 100, &pair[0], 8, 200, &pair[1])
+    };
+    let ordinary = describe(&original).unwrap();
+    let retained = freeze_duel_seats(&tables, &ordinary).unwrap();
+    for slot in 0..2 {
+        let mut pair = original.clone();
+        pair[slot].prologue = pending_mark();
+        assert_eq!(describe(&pair).unwrap_err(), PROLOGUE_REQUIRED);
+        let id = pair[slot].character.character_id;
+        let (candidate, prior) = resolve_select_character(999, Some(active(9, id)));
+        assert_eq!(candidate, id);
+        assert_eq!(prior.unwrap().rejoin_info().seat.as_ref(), Some(&retained[slot]));
+        for terminal in [PrologueTerminal::Completed, PrologueTerminal::Skipped] {
+            pair[slot].prologue = PrologueMark::Finished(terminal);
+            assert_eq!(describe(&pair).unwrap(), ordinary);
+        }
+    }
+}
+
+#[tokio::test]
+async fn new_duel_refreshes_both_seats_without_rewriting_retained_seats() {
+    let alice = character(11, "Alice", 2, 42);
+    let bob = character(22, "Bob", 4, 37);
+    let prior = build_duel_player_specs(&tables(), 7, 100, &alice, 8, 200, &bob).unwrap();
+    let retained = freeze_duel_seats(&tables(), &prior).unwrap();
+    for unresolved in [false, true] {
+        let mut a = alice.clone();
+        let mut b = bob.clone();
+        a.character.level += 1;
+        b.character.level += 2;
+        let mut snapshots = vec![a.into_snapshot(100)];
+        if !unresolved { snapshots.push(b.into_snapshot(200)); }
+        let read = Arc::new(crate::player::IndependentRead { snapshots, ..Default::default() });
+        let shared = crate::game_shared::GameShared::with_mainline(
+            PgPoolOptions::new().connect_lazy("postgres://test:test@127.0.0.1/test").unwrap(),
+            Arc::new(tables()), BackendSession::new(SERVICE_ID_GAME, 1), read.clone(), None,
+        );
+        shared.pool.close().await;
+        let _challenger = login_town_player(&shared, 7, 100, alice.clone());
+        let target = login_town_player(&shared, 8, 200, bob.clone());
+        let _transition = shared.account.try_begin_transition(&[7, 8]).unwrap();
+        let pending = pending_duel();
+        let mut pins = target.recheck_duel_participants(&pending).unwrap();
+        let result = target.prepare_duel_players(&pending, &mut pins).await;
+        assert_eq!(read.reads.load(std::sync::atomic::Ordering::SeqCst), 2);
+        if unresolved {
+            assert!(result.is_err());
+            assert_eq!(target.selected_character().unwrap().character.level, 37);
+        } else {
+            let players = result.unwrap();
+            assert_eq!((players[0].level, players[1].level), (43, 39));
+            assert_eq!((prior[0].level, prior[1].level), (42, 37));
+            assert_eq!(freeze_duel_seats(&shared.tables, &prior).unwrap(), retained);
+            shared.account.seed_selection_for_test(100, 7, (*pins[0].selected).clone());
+            assert!(!target.pins_live(&pins));
+        }
+    }
+}
+
+#[tokio::test]
+async fn either_pending_seat_blocks_invite_and_accept_but_can_still_decline() {
+    for (player, sid) in [(100, 7), (200, 8)] {
+        let shared = lazy_shared();
+        shared.pool.close().await;
+        let challenger = login_town_player(&shared, 7, 100, character(11, "Alice", 2, 42));
+        let target = login_town_player(&shared, 8, 200, character(22, "Bob", 4, 37));
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        shared.session.set_gateway_tx(tx);
+        let mark = |prologue| {
+            let mut hero = (*shared.account.character_for_session(sid).unwrap()).clone();
+            hero.prologue = prologue;
+            shared.account.seed_selection_for_test(player, sid, hero);
+        };
+        let invite = || challenger.handle_duel_invite(DuelInviteReq { target_player_id: 200 });
+        mark(pending_mark());
+        let denied = invite().await;
+        assert_eq!((denied.code, denied.message.as_str()), (409, PROLOGUE_REQUIRED));
+        assert!(!shared.domain.duel.has_pending_duel_from(7));
+        assert!(rx.is_empty());
+
+        for accept in [1, 0] {
+            mark(PrologueMark::Finished(PrologueTerminal::Completed));
+            assert_eq!(invite().await.code, 0);
+            assert!(matches!(decode(&rx.try_recv().unwrap()).1, MessageType::GameDuelInvitePush(_)));
+            let pending = shared.domain.duel.find_pending_duel_for_target(8).unwrap();
+            assert!(target.recheck_duel_participants(&pending).is_ok());
+            mark(pending_mark());
+            let result = target.handle_duel_respond(DuelRespondReq { accept }).await;
+            let (reason, recipients) = if accept == 1 {
+                assert_eq!((result.code, result.message.as_str()), (405, PROLOGUE_REQUIRED));
+                (3, &[7, 8][..])
+            } else {
+                assert_eq!(result.code, 0);
+                (1, &[7][..])
+            };
+            for &recipient in recipients {
+                let (frame, message) = decode(&rx.try_recv().unwrap());
+                assert_eq!(frame.session_id, recipient);
+                assert!(matches!(message, MessageType::GameDuelEndPush(push) if push.reason == reason));
+            }
+            assert!(rx.is_empty());
+            assert!(!shared.domain.duel.has_pending_duel_from(7));
+            assert!(shared.account.try_begin_transition(&[7, 8]).is_some());
+            for session in [7, 8] {
+                assert!(shared.domain.town.session_in_town(session));
+                assert!(!shared.domain.battle.session_in_battle(session));
+            }
+        }
+    }
+}
 
 #[tokio::test]
 async fn duel_bind_requires_the_exact_prefix_and_an_empty_next_slot() {

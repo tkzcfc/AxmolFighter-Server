@@ -3,12 +3,14 @@ mod attempts;
 mod membership;
 mod motion;
 mod presence;
+mod standing;
 #[cfg(test)]
 mod tests;
 
 use attempts::EntryAttempts;
 use membership::Admission;
 use motion::{MotionStream, StatePacket};
+use standing::{EntryPosition, PositionProvenance, ReturnAnchor};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -39,12 +41,13 @@ struct Player {
     game_instance_id: u32,
     appearance: TownAppearance,
     movement: AcceptedMovement,
+    position_provenance: PositionProvenance,
     motion: MotionStream,
     /// 当前 AOI 邻居（开启 AOI 时维护）。
     neighbors: HashSet<i64>,
     /// 上次接受移动上报的时刻（用于位移预算的时间间隔累积）。
     last_report_at: Instant,
-    /// 位移预算（token bucket，像素）。进入场景时置满，随上报消耗、随时间恢复。
+    /// 位移预算（token bucket，像素）。随上报消耗、随时间恢复；可信锚入场不预支。
     move_budget_px: f32,
     /// 待客户端确认的校正序号（已下发的最近一次校正的 client_seq）。
     pending_correction_seq: Option<u32>,
@@ -106,6 +109,7 @@ impl PushBatch {
 struct EnterSceneResult {
     response: TownEnterSceneResp,
     pushes: PushBatch,
+    scene_id: Option<u64>,
 }
 
 struct LeaveSceneResult {
@@ -164,6 +168,16 @@ impl SceneManager {
         game_instance_id: u32,
         req: TownEnterSceneReq,
     ) -> EnterSceneResult {
+        self.enter_with_position(instance_id, game_instance_id, req, EntryPosition::SyncOnly)
+    }
+
+    fn enter_with_position(
+        &mut self,
+        instance_id: u32,
+        game_instance_id: u32,
+        req: TownEnterSceneReq,
+        position: EntryPosition,
+    ) -> EnterSceneResult {
         let reject = |code: i32, message: &str| EnterSceneResult {
             response: TownEnterSceneResp {
                 enter_id: req.enter_id,
@@ -174,7 +188,17 @@ impl SceneManager {
                 players: vec![],
             },
             pushes: PushBatch::default(),
+            scene_id: None,
         };
+        if position != EntryPosition::SyncOnly
+            && let Err((code, message)) = self.check_standing_entry_owner(
+                req.session_id,
+                req.player_id,
+                game_instance_id,
+            )
+        {
+            return reject(code, message);
+        }
         if let Err((code, message)) =
             self.consume_attempt(req.session_id, req.enter_id, game_instance_id)
         {
@@ -190,10 +214,15 @@ impl SceneManager {
             Ok(key) => key,
             Err(message) => return reject(400, message),
         };
-        let movement = req.movement.unwrap_or_default();
-        if let Err(message) = self.config.check_movement_fields(&movement) {
-            return reject(400, message);
-        }
+        let (movement, position_provenance) = match self.resolve_entry_position(
+            position,
+            key,
+            game_instance_id,
+            &req,
+        ) {
+            Ok(position) => position,
+            Err((code, message)) => return reject(code, message),
+        };
         let Some(appearance) = valid_appearance(req.appearance) else {
             return reject(400, "missing or invalid current weapon");
         };
@@ -202,7 +231,6 @@ impl SceneManager {
             Some(scene_id) => self.scenes[scene_id].players[&req.player_id].motion.seq,
             None => self.attempts.departed_seq(req.session_id, req.player_id),
         };
-        let movement = movement.into();
         let Some(motion) = MotionStream::enter(req.player_id, previous_seq, &movement) else {
             return reject(409, "motion sequence exhausted");
         };
@@ -213,15 +241,17 @@ impl SceneManager {
             enter_id: req.enter_id,
             game_instance_id,
             movement,
+            position_provenance,
             motion,
             appearance,
         };
-        self.attempts.accept(req.session_id, game_instance_id);
+        self.attempts.accept(req.session_id, req.player_id, game_instance_id);
         let mut pushes = PushBatch::default();
         let scene_id = self.admit(entry, &mut pushes);
         EnterSceneResult {
             response: self.enter_response(instance_id, scene_id, req.player_id),
             pushes,
+            scene_id: Some(scene_id),
         }
     }
 
@@ -229,9 +259,9 @@ impl SceneManager {
         let mut pushes = PushBatch::default();
         match self.session_players.get(&req.session_id).copied() {
             Some(player_id) if player_id == req.player_id => {
-                let owner = self.scenes[&self.player_scenes[&player_id]].players[&player_id]
-                    .game_instance_id;
-                if owner != game_instance_id {
+                let scene = &self.scenes[&self.player_scenes[&player_id]];
+                let player = &scene.players[&player_id];
+                if player.game_instance_id != game_instance_id {
                     return LeaveSceneResult {
                         response: TownLeaveSceneResp {
                             code: 403,
@@ -240,7 +270,9 @@ impl SceneManager {
                         pushes,
                     };
                 }
+                let anchor = ReturnAnchor::capture(scene.key, player);
                 self.remove_player(player_id, &mut pushes);
+                self.attempts.set_return_anchor(player_id, anchor);
             }
             Some(_) => {
                 return LeaveSceneResult {
@@ -376,6 +408,7 @@ impl SceneManager {
             if let Some(grid) = &mut scene.grid {
                 grid.move_player(player_id, &player.movement.pos, &validate.accepted.pos);
             }
+            // 已接受的位置沿原入场锚继承来源；校正不是新的可信锚，普通同步也不会提升来源。
             player.movement = validate.accepted;
             player.motion.enqueue(
                 player_id,

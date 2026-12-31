@@ -11,6 +11,8 @@ void runBattleConfigLoaderTests();
 void runBackendCodecTests();
 void runBattleRoomTests();
 void runPartyDungeonTests();
+void runPartyNaturalTests();
+void runPartyNaturalSelectedTests();
 void runNetDuelTests();
 void runBattleResultQueueTests();
 void runLateInputTests();
@@ -29,6 +31,7 @@ const Suite kSuites[] = {
     {"codec", runBackendCodecTests},
     {"room", runBattleRoomTests},
     {"party", runPartyDungeonTests},
+    {"party-natural", runPartyNaturalTests},
     {"net-duel", runNetDuelTests},
     {"result-queue", runBattleResultQueueTests},
     {"late-input", runLateInputTests},
@@ -126,7 +129,11 @@ int main(int argc, char* argv[])
         return 1;
     }
 
-    runSuite(suite);
+    // 只有显式选择自然战斗时才允许读取隔离交接目录；全量回归不产生交接文件。
+    if (suite == "party-natural")
+        runPartyNaturalSelectedTests();
+    else
+        runSuite(suite);
 
     if (battle_test::g_failures != 0)
     {

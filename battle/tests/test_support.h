@@ -89,6 +89,7 @@ inline void setDefaultLoadout(battle::PlayerSlot& player)
     const auto setup  = mugen::loadout::defaultSetup(*roleId);
     const auto& slots = mugen::conf::Config::instance().table<mugen::conf::HotbarSlotConfig>();
     player.professionId = static_cast<std::int32_t>(setup.professionId);
+    player.confirmedProfessionSkillRuleIds.emplace();
     player.appearance.set_class_id(player.classId);
     player.appearance.set_name(player.name);
     player.appearance.set_level(player.level);
@@ -179,6 +180,7 @@ inline PB::BattleInternal::BattleCreateReq createRequest(const battle::BattleRoo
         auto* spec = request.add_players();
         spec->set_session_id(slot.sessionId);
         spec->set_player_id(slot.playerId);
+        spec->set_character_id(slot.characterId);
         spec->set_name(slot.name);
         spec->set_class_id(slot.classId);
         spec->set_slot(slot.slot);
@@ -188,6 +190,12 @@ inline PB::BattleInternal::BattleCreateReq createRequest(const battle::BattleRoo
         spec->set_click_run_mode(slot.clickRunModeCode);
         if (slot.currentWeaponId)
             spec->set_current_weapon_id(*slot.currentWeaponId);
+        if (slot.confirmedProfessionSkillRuleIds)
+        {
+            auto* authorization = spec->mutable_profession_skill_authorization();
+            for (const auto id : *slot.confirmedProfessionSkillRuleIds)
+                authorization->add_confirmed_rule_ids(static_cast<std::int32_t>(id));
+        }
         *spec->mutable_appearance() = slot.appearance;
         for (const auto& entry : slot.hotbar)
             *spec->add_hotbar() = entry;

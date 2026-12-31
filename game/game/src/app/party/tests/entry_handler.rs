@@ -9,7 +9,7 @@ async fn assert_early_rejection(
 ) {
     let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
     delegate.shared.session.set_gateway_tx(sender);
-    let request = PartyEnterDungeonReq { copy_id, room_id };
+    let request = PartyEnterDungeonReq { copy_id, room_id, mainline_departure: None };
     let response = tokio::select! {
         result = delegate.on_client_request(request.into()) => result.unwrap(),
         _ = receiver.recv() => panic!("unexpected gateway traffic before rejection"),
@@ -105,6 +105,7 @@ async fn assert_entry_failure(failure: Failure, code: i32, message: &str) {
     let mut permit = Some(shared.account.account_gate.acquire(100).await);
     let entry = captain.handle_party_enter_dungeon(
         PartyEnterDungeonReq {
+            mainline_departure: None,
             copy_id: 17,
             room_id: 20017,
         },
@@ -370,6 +371,7 @@ async fn assert_reached_allocation(shared: &Arc<GameShared>, captain: &Arc<Playe
     shared.session.set_gateway_tx(sender);
     let entry = captain.on_client_request(
         PartyEnterDungeonReq {
+            mainline_departure: None,
             copy_id: 17,
             room_id: 20017,
         }

@@ -1,0 +1,11 @@
+[package]
+name = "result_store"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+async-trait = "0.1"
+prost = "0.12"
+protocol = { path = "../protocol" }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres"] }

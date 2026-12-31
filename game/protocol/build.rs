@@ -1,4 +1,5 @@
 extern crate prost_build;
+mod protocol_publish;
 use heck::{ToSnakeCase, ToUpperCamelCase};
 use prost_build::Config;
 use regex::Regex;
@@ -19,12 +20,17 @@ const RETIRED_MARKER: &str = "//@build_automatically_generate_message_id@";
 // https://docs.rs/prost-build/latest/prost_build/
 fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=pb");
+    println!("cargo:rerun-if-changed=protocol_publish.rs");
+    println!("cargo:rerun-if-env-changed=AXMOL_PROTOCOL_STAGE_DIR");
     let profile = env::var("PROFILE").unwrap();
     // release 构建直接使用已提交的 src/*.rs，不重新生成；debug 构建每次都按 pb/*.proto 重新生成。
     if profile == "release" {
         println!("cargo:warning=release profile: skipping protobuf regeneration, using checked-in src/*.rs");
         return Ok(());
     }
+    let publish_root = env::var_os("AXMOL_PROTOCOL_STAGE_DIR").map(PathBuf::from);
+    let src = Path::new("src");
+    protocol_publish::validate_root(src, publish_root.as_deref())?;
     // 需要重新生成时必须找到 protoc；找不到直接失败，避免静默沿用过期的生成代码。
     let protoc = resolve_protoc().unwrap_or_else(|searched| {
         panic!(
@@ -52,8 +58,18 @@ fn main() -> io::Result<()> {
 
     // OUT_DIR 跨构建保留；旧文件不能补足本轮缺失的模块。
     let stage = PathBuf::from(env::var_os("OUT_DIR").expect("missing Cargo OUT_DIR")).join("protocol");
-    if stage.try_exists()? {
-        fs::remove_dir_all(&stage)?;
+    match fs::symlink_metadata(&stage) {
+        Ok(meta) if meta.is_dir() && !protocol_publish::is_link(&meta) => {
+            if let Some(root) = &publish_root
+                && fs::canonicalize(root)?.starts_with(fs::canonicalize(&stage)?)
+            {
+                return Err(io::Error::other("AXMOL_PROTOCOL_STAGE_DIR overlaps Cargo generation directory"));
+            }
+            fs::remove_dir_all(&stage)?;
+        }
+        Ok(_) => return Err(io::Error::other("invalid Cargo protocol generation directory")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
     }
     fs::create_dir(&stage)?;
     Config::new()
@@ -63,10 +79,12 @@ fn main() -> io::Result<()> {
 
     let mut outputs = BTreeMap::new();
     for module in modules {
-        outputs.insert(format!("{module}.rs"), fs::read(stage.join(format!("pb.{module}.rs")))?);
+        let bytes = protocol_publish::read_regular(&stage.join(format!("pb.{module}.rs")))?;
+        outputs.insert(format!("{module}.rs"), bytes);
     }
     outputs.insert("message_map.rs".to_owned(), build_code(&messages).into_bytes());
-    publish(Path::new("src"), outputs)
+    // 调用者必须独占源码输出并串行生成；不同暂存根之间没有互斥保护。
+    protocol_publish::publish(src, publish_root.as_deref(), outputs)
 }
 
 // 与 run_proto_gen.ps1 一致的 protoc 版本与平台目录：AxmolFighter-Tools/protoc/bin/<版本>/<平台>/protoc[.exe]。
@@ -352,56 +370,4 @@ fn collect_messages(proto_files: &[PathBuf]) -> io::Result<(Vec<MessageInfo>, BT
         modules.insert(module);
     }
     Ok((messages, modules))
-}
-
-fn publish(src: &Path, outputs: BTreeMap<String, Vec<u8>>) -> io::Result<()> {
-    let mut changes = Vec::new();
-    for (name, bytes) in outputs {
-        let dest = src.join(&name);
-        let exists = match fs::read(&dest) {
-            Ok(current) if current == bytes => continue,
-            Ok(_) => true,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => false,
-            Err(e) => return Err(e),
-        };
-        changes.push((dest, bytes, exists));
-    }
-    if changes.is_empty() {
-        return Ok(());
-    }
-
-    // OUT_DIR 和源码可能不同卷。先在目标卷备齐全部替换件与回滚件，再逐文件原子替换。
-    let pending = src.join(".protocol-publish");
-    fs::create_dir(&pending)?;
-    let staged = |dest: &Path, extension: &str| pending.join(dest.file_name().unwrap()).with_extension(extension);
-    let mut installed = 0;
-    let result = (|| -> io::Result<()> {
-        for (dest, bytes, exists) in &changes {
-            fs::write(staged(dest, "new"), bytes)?;
-            if *exists {
-                fs::copy(dest, staged(dest, "old"))?;
-            }
-        }
-        for (dest, _, _) in &changes {
-            fs::rename(staged(dest, "new"), dest)?;
-            installed += 1;
-        }
-        Ok(())
-    })();
-    if let Err(error) = &result {
-        let mut failures = Vec::new();
-        for (dest, _, exists) in changes[..installed].iter().rev() {
-            let restore = if *exists { fs::rename(staged(dest, "old"), dest) } else { fs::remove_file(dest) };
-            if let Err(e) = restore {
-                failures.push(format!("{}: {e}", dest.display()));
-            }
-        }
-        if !failures.is_empty() {
-            return Err(io::Error::other(format!(
-                "publish failed: {error}; rollback failed for {}; retained {}", failures.join(", "), pending.display()
-            )));
-        }
-    }
-    fs::remove_dir_all(pending)?;
-    result
 }

@@ -21,6 +21,9 @@ impl PlayerSessionDelegate {
                 commit_status: CommitStatus::Confirmed.into(),
                 character_id: req.character_id,
                 profession_id: value.profession.0,
+                profession_skill_authorization: Some(crate::repository::skills::confirmed_authorization(
+                    &self.shared.tables, &value.qualification(),
+                )),
                 slots: value.slots,
                 current_weapon_id: Some(value.weapon.0),
                 ..Default::default()

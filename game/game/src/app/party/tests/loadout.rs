@@ -152,6 +152,8 @@ async fn reselect_after_disconnect_publishes_profession_and_presence_in_one_revi
             player_id: 100,
             character: Some(character),
             inventory: Some(InventoryInfo::default()),
+            prologue: Some(crate::player::character::prologue::PrologueMark::NotApplicable.into()),
+            profession_skill_authorization: Some(Default::default()),
         },
         None,
     );

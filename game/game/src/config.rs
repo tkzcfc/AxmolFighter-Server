@@ -3,8 +3,11 @@ use backend_framework::server_source::validate_instance_id;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
+use crate::tables::PrologueConfig;
+
 /// 游戏服配置
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GameConfig {
     pub server: ServerSection,
     pub gateway: GatewaySection,
@@ -14,6 +17,7 @@ pub struct GameConfig {
 
 /// 服务器自身配置
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ServerSection {
     /// 实例ID（用于向网关注册）
     pub instance_id: u32,
@@ -21,6 +25,7 @@ pub struct ServerSection {
 
 /// 网关连接配置
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GatewaySection {
     /// 网关 internal_listen 地址
     pub addr: String,
@@ -39,6 +44,7 @@ fn default_reconnect_interval() -> u64 {
 
 /// 数据库配置
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DatabaseSection {
     /// PostgreSQL 连接地址
     pub url: String,
@@ -53,9 +59,12 @@ fn default_max_connections() -> u32 {
 
 /// 配置表目录
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TablesSection {
     /// Lua 源表目录；相对路径按配置文件所在目录解析，与启动时的工作目录无关
     pub dir: PathBuf,
+    /// 缺省不开放。显式配置必须完整匹配源表候选，不能以拼写错误代替关闭。
+    pub(crate) prologue: Option<PrologueConfig>,
 }
 
 impl GameConfig {
@@ -84,6 +93,53 @@ impl GameConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checked_in_game_config_does_not_enroll_new_characters() {
+        // 仅解析仓库内的 TOML，不解析环境覆盖，也不访问配置指向的服务或目录。
+        let config = toml::from_str::<GameConfig>(include_str!("../game.toml"))
+            .unwrap_or_else(|_| panic!("invalid checked-in game.toml"));
+        assert!(config.tables.prologue.is_none());
+    }
+
+    #[test]
+    fn prologue_section_requires_the_exact_operator_path_and_fields() {
+        let parse = |section: &str, fields: &str| {
+            toml::from_str::<GameConfig>(&format!(
+                r#"
+[server]
+instance_id = 1
+[gateway]
+addr = "unused"
+[database]
+url = "unused"
+[tables]
+dir = "tables"
+[{section}]
+{fields}
+"#
+            ))
+        };
+        let fields = "enabled = true\nbase_class = 2\npreset_id = 73";
+        let config = parse("tables.prologue", fields).unwrap();
+        assert!(config.tables.prologue.is_some());
+        for section in [
+            "tables.prolog", "table.prologue", "prologue", "server.prologue",
+            "gateway.prologue", "database.prologue",
+        ] {
+            assert!(parse(section, fields).is_err(), "{section}");
+        }
+        for invalid in [
+            fields.replace("enabled", "enabeld"),
+            fields.replace("base_class", "baseClass"),
+            fields.replace("preset_id", "preset"),
+            fields.replace("true", "'true'"),
+            format!("{fields}\nenabeld = false"),
+            "enabled = true".to_owned(),
+        ] {
+            assert!(parse("tables.prologue", &invalid).is_err(), "{invalid}");
+        }
+    }
 
     #[test]
     fn gateway_auth_token_has_no_code_default() {

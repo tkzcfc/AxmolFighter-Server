@@ -553,6 +553,239 @@ pub mod battle_remove_party_member_resp {
         }
     }
 }
+/// 仅引用同角色、同发布版本的前驱关权和释放事实，不包含前局结果。
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PhaseOnePriorRelease {
+    #[prost(uint32, optional, tag = "1")]
+    pub battle_id: ::core::option::Option<u32>,
+    #[prost(uint64, optional, tag = "2")]
+    pub party_dungeon_id: ::core::option::Option<u64>,
+    #[prost(int64, optional, tag = "3")]
+    pub character_id: ::core::option::Option<i64>,
+    #[prost(bytes = "vec", optional, tag = "4")]
+    pub release_fingerprint: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
+    #[prost(uint64, optional, tag = "5")]
+    pub release_version: ::core::option::Option<u64>,
+    #[prost(uint64, optional, tag = "6")]
+    pub occupancy_generation: ::core::option::Option<u64>,
+    #[prost(uint64, optional, tag = "7")]
+    pub close_record: ::core::option::Option<u64>,
+    #[prost(uint64, optional, tag = "8")]
+    pub release_record: ::core::option::Option<u64>,
+}
+/// 一份完整、不可变的准入原件。Battle 来源是原生产实例，不是交接中继；
+/// 发布指纹及实测输入摘要各为 32 字节且不得全零，须独立核对部署、输入与获准目标。
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PhaseOneFrozenRun {
+    #[prost(uint32, optional, tag = "1")]
+    pub battle_id: ::core::option::Option<u32>,
+    #[prost(uint64, optional, tag = "2")]
+    pub party_dungeon_id: ::core::option::Option<u64>,
+    #[prost(uint32, optional, tag = "3")]
+    pub battle_service: ::core::option::Option<u32>,
+    /// 非负，实例 0 必须显式存在。
+    #[prost(int32, optional, tag = "4")]
+    pub battle_instance: ::core::option::Option<i32>,
+    #[prost(int32, optional, tag = "5")]
+    pub copy_id: ::core::option::Option<i32>,
+    #[prost(enumeration = "PhaseOneDifficulty", optional, tag = "6")]
+    pub difficulty: ::core::option::Option<i32>,
+    #[prost(bytes = "vec", optional, tag = "7")]
+    pub release_fingerprint: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
+    #[prost(uint64, optional, tag = "8")]
+    pub release_version: ::core::option::Option<u64>,
+    #[prost(uint64, optional, tag = "9")]
+    pub run_generation: ::core::option::Option<u64>,
+    #[prost(int64, optional, tag = "10")]
+    pub player_id: ::core::option::Option<i64>,
+    #[prost(int64, optional, tag = "11")]
+    pub character_id: ::core::option::Option<i64>,
+    /// 唯一原席，显式 0。
+    #[prost(int32, optional, tag = "12")]
+    pub slot: ::core::option::Option<i32>,
+    #[prost(uint64, optional, tag = "13")]
+    pub occupancy_generation: ::core::option::Option<u64>,
+    #[prost(int32, optional, tag = "14")]
+    pub first_room: ::core::option::Option<i32>,
+    #[prost(uint64, optional, tag = "15")]
+    pub seed: ::core::option::Option<u64>,
+    #[prost(bytes = "vec", optional, tag = "16")]
+    pub inputs_digest: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
+    #[prost(uint64, optional, tag = "17")]
+    pub admission_record: ::core::option::Option<u64>,
+    /// 初始 BattlePlayerSpec 的完整原始 bytes，保留可选字段存在性和所有重复字段顺序。
+    /// 不得用当前角色、运行时槽位或重新排序的列表重建。
+    #[prost(bytes = "vec", optional, tag = "20")]
+    pub player_spec: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
+    #[prost(oneof = "phase_one_frozen_run::History", tags = "18, 19")]
+    pub history: ::core::option::Option<phase_one_frozen_run::History>,
+}
+/// Nested message and enum types in `PhaseOneFrozenRun`.
+pub mod phase_one_frozen_run {
+    #[cfg_attr(
+        feature = "serde-serialize",
+        derive(serde::Serialize, serde::Deserialize)
+    )]
+    #[allow(clippy::derive_partial_eq_without_eq)]
+    #[derive(Clone, PartialEq, ::prost::Oneof)]
+    pub enum History {
+        /// 已确认首次准入的正记录号，不是查不到前驱。
+        #[prost(uint64, tag = "18")]
+        FirstAdmissionRecord(u64),
+        #[prost(message, tag = "19")]
+        PriorRelease(super::PhaseOnePriorRelease),
+    }
+}
+/// 已核准的隔离开局，两个子消息均必填。create 只是同一次建房的业务数据，不分派 60000。
+/// 必须逐项匹配 run、PartyDungeon、唯一原席（含会话、阵营）和原 spec 字节。
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PhaseOneOpening {
+    #[prost(message, optional, tag = "1")]
+    pub run: ::core::option::Option<PhaseOneFrozenRun>,
+    #[prost(message, optional, tag = "2")]
+    pub create: ::core::option::Option<BattleCreateReq>,
+    /// 既有 Create 标量没有 presence，隔离交接须显式确认 false 且与 create.pvp 相符。
+    #[prost(bool, optional, tag = "3")]
+    pub pvp: ::core::option::Option<bool>,
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PhaseOneVictorySeat {
+    #[prost(int64, optional, tag = "1")]
+    pub player_id: ::core::option::Option<i64>,
+    #[prost(int64, optional, tag = "2")]
+    pub character_id: ::core::option::Option<i64>,
+    #[prost(int32, optional, tag = "3")]
+    pub slot: ::core::option::Option<i32>,
+    /// 锁胜帧已确认移除后仍在席，死亡不等于离席。false 也是原件，不得省略。
+    #[prost(bool, optional, tag = "4")]
+    pub present_at_lock: ::core::option::Option<bool>,
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PhaseOneVictory {
+    /// 必须等于正的 decision_frame，不是窗口结束帧。
+    #[prost(uint64, optional, tag = "1")]
+    pub lock_frame: ::core::option::Option<u64>,
+    /// 按原建房顺序完整保留，首期恰好一席；不删除失去资格的原席。
+    #[prost(message, repeated, tag = "2")]
+    pub seats: ::prost::alloc::vec::Vec<PhaseOneVictorySeat>,
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PhaseOneFailure {}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PhaseOneAborted {}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PhaseOneTerminal {
+    /// 首次权威裁决帧；仅中止允许显式 0。
+    #[prost(uint64, optional, tag = "1")]
+    pub decision_frame: ::core::option::Option<u64>,
+    #[prost(oneof = "phase_one_terminal::Outcome", tags = "2, 3, 4")]
+    pub outcome: ::core::option::Option<phase_one_terminal::Outcome>,
+}
+/// Nested message and enum types in `PhaseOneTerminal`.
+pub mod phase_one_terminal {
+    #[cfg_attr(
+        feature = "serde-serialize",
+        derive(serde::Serialize, serde::Deserialize)
+    )]
+    #[allow(clippy::derive_partial_eq_without_eq)]
+    #[derive(Clone, PartialEq, ::prost::Oneof)]
+    pub enum Outcome {
+        #[prost(message, tag = "2")]
+        Victory(super::PhaseOneVictory),
+        #[prost(message, tag = "3")]
+        Failure(super::PhaseOneFailure),
+        #[prost(message, tag = "4")]
+        Aborted(super::PhaseOneAborted),
+    }
+}
+/// 独立 Z 审核覆盖全部可达生成、拾取路径和在途清账，不能根据本地观察或静默补零。
+/// 三组集合均按正 id 严格升序编码，解码先检查再转集合；rooms 含首房，goods 非空且须与
+/// verified_local_goods 完全一致。三项经济读数缺失即未知，只有三项显式为零才能支持封账。
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PhaseOneZeroReadback {
+    #[prost(uint64, optional, tag = "1")]
+    pub frame: ::core::option::Option<u64>,
+    #[prost(int32, repeated, tag = "2")]
+    pub rooms: ::prost::alloc::vec::Vec<i32>,
+    #[prost(int32, repeated, tag = "3")]
+    pub goods: ::prost::alloc::vec::Vec<i32>,
+    #[prost(uint64, optional, tag = "4")]
+    pub generation_audit_record: ::core::option::Option<u64>,
+    #[prost(uint64, optional, tag = "5")]
+    pub pickup_audit_record: ::core::option::Option<u64>,
+    #[prost(uint64, optional, tag = "6")]
+    pub authority_record: ::core::option::Option<u64>,
+    #[prost(uint64, optional, tag = "7")]
+    pub economic_generated: ::core::option::Option<u64>,
+    #[prost(uint64, optional, tag = "8")]
+    pub economic_in_flight: ::core::option::Option<u64>,
+    #[prost(uint64, optional, tag = "9")]
+    pub final_entry: ::core::option::Option<u64>,
+    #[prost(int32, repeated, tag = "10")]
+    pub verified_local_goods: ::prost::alloc::vec::Vec<i32>,
+}
+/// 指向同一 run 的唯一原席及占用代次。首期封账帧等于裁决和审核帧；
+/// 末笔显式为零，authority_record 必须与独立审核原件一致。
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PhaseOneSeatSeal {
+    #[prost(uint64, optional, tag = "1")]
+    pub frame: ::core::option::Option<u64>,
+    #[prost(uint64, optional, tag = "2")]
+    pub final_entry: ::core::option::Option<u64>,
+    #[prost(uint64, optional, tag = "3")]
+    pub authority_record: ::core::option::Option<u64>,
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PhaseOneGroupWrapUp {
+    /// 实际停止帧，不早于封账帧，可同帧。
+    #[prost(uint64, optional, tag = "1")]
+    pub frame: ::core::option::Option<u64>,
+    #[prost(uint64, optional, tag = "2")]
+    pub authority_record: ::core::option::Option<u64>,
+}
+/// 仅隔离留证适配器使用。run 必填且只传一次；其余四项各自可缺，缺失只表示没有该原件。
+/// 压平前须核对 terminal.run、zero.reviewed.terminal、seal 的完整绑定和原席（含占用代次）、
+/// wrap_up 的完整 terminal 和 seal 与本组原件逐项相等。解码时各项只绑定本组同一份原件，
+/// 不得跨组拼接、补造缺项或用当前状态替换。独立读回须核对准入原件、生产者及各自留存记录。
+/// 终局不等待封账或收尾。Game 仅可经正式交接接收完整终局或独立个人封账；
+/// 关权查询及占用释放不得返回本载荷、胜负、帧或资格，也不得将本载荷当作 ACK 或 60002。
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PhaseOneOriginals {
+    #[prost(message, optional, tag = "1")]
+    pub run: ::core::option::Option<PhaseOneFrozenRun>,
+    #[prost(message, optional, tag = "2")]
+    pub terminal: ::core::option::Option<PhaseOneTerminal>,
+    #[prost(message, optional, tag = "3")]
+    pub zero: ::core::option::Option<PhaseOneZeroReadback>,
+    #[prost(message, optional, tag = "4")]
+    pub seal: ::core::option::Option<PhaseOneSeatSeal>,
+    #[prost(message, optional, tag = "5")]
+    pub wrap_up: ::core::option::Option<PhaseOneGroupWrapUp>,
+}
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -609,6 +842,33 @@ impl PveResult {
             "PVE_RESULT_VICTORY" => Some(Self::Victory),
             "PVE_RESULT_FAILURE" => Some(Self::Failure),
             "PVE_RESULT_ABORTED" => Some(Self::Aborted),
+            _ => None,
+        }
+    }
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum PhaseOneDifficulty {
+    Unspecified = 0,
+    Normal = 1,
+}
+impl PhaseOneDifficulty {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            PhaseOneDifficulty::Unspecified => "PHASE_ONE_DIFFICULTY_UNSPECIFIED",
+            PhaseOneDifficulty::Normal => "PHASE_ONE_DIFFICULTY_NORMAL",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "PHASE_ONE_DIFFICULTY_UNSPECIFIED" => Some(Self::Unspecified),
+            "PHASE_ONE_DIFFICULTY_NORMAL" => Some(Self::Normal),
             _ => None,
         }
     }

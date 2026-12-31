@@ -129,6 +129,17 @@ impl BackendDelegate for TownDelegate {
         source: ServerSource,
         msg: MessageType,
     ) -> anyhow::Result<MessageType> {
+        let msg = match msg {
+            MessageType::TownInternalTownNpcPresenceReq(req) => {
+                return Ok(self.shared.npc_presence_rpc(source, req).into());
+            }
+            MessageType::TownInternalTownEnterStandingSceneReq(req) => {
+                #[cfg(test)]
+                self.pause_before_mutation().await;
+                return Ok(self.shared.standing_entry_rpc(source, req).into());
+            }
+            msg => msg,
+        };
         if source.service_id != SERVICE_ID_GAME {
             warn!(
                 "rejected town server request from non-game source={}",
@@ -199,6 +210,8 @@ impl BackendDelegate for TownDelegate {
 
 #[cfg(test)]
 mod tests {
+    mod standing_rpc;
+
     use backend_framework::service_id::SERVICE_ID_TOWN;
     use protocol::town_internal::{
         TownEnterSceneReq, TownLeaveSceneReq, TownScenePlayersReq, TownUpdateAppearanceReq,

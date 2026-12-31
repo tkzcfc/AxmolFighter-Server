@@ -112,8 +112,8 @@ void commandAndRollback(const WorldSetup& config)
     bytes.resetPosition();
     Replay restored;
     std::string error;
-    expect(kWorldSnapshotVersion == 33 && kReplayVersion == 29, "replay v29 uses the snapshot v33 world layout");
-    expect(restored.deserialize(bytes, replay.configSchemaHash, error), "replay v29 roundtrip");
+    expect(kWorldSnapshotVersion == 35 && kReplayVersion == 31, "replay v31 uses the snapshot v35 world layout");
+    expect(restored.deserialize(bytes, replay.configSchemaHash, error), "current replay roundtrip");
     World replayed = worldFor(config);
     for (const auto& frame : restored.frames)
         replayed.tick(frame);
@@ -130,16 +130,16 @@ void commandAndRollback(const WorldSetup& config)
     expect(restoredRemoval.deserialize(removalBytes, removalReplay.configSchemaHash, error) &&
                restoredRemoval.frames.front().systemCommands.size() == 1 &&
                std::holds_alternative<RemoveParticipantCommand>(restoredRemoval.frames.front().systemCommands.front()),
-           "replay v29 preserves the authority-confirmed participant-removal command");
+           "current replay preserves the authority-confirmed participant-removal command");
     restoredRemoval.finalWorldHash = 987;
-    for (const uint32_t rejected : {27u, 28u, kReplayVersion + 1u})
+    for (const uint32_t rejected : {27u, 28u, 29u, 30u, kReplayVersion + 1u})
     {
         removalBytes.resetPosition(4);
         removalBytes.writeUint32(rejected);
         removalBytes.resetPosition();
         expect(!restoredRemoval.deserialize(removalBytes, removalReplay.configSchemaHash, error) &&
                    error == "Unsupported or truncated replay header",
-               "replay v29 rejects older and future headers before reading the payload");
+               "current replay rejects older and future headers before reading the payload");
         expect(restoredRemoval.finalWorldHash == 987 && restoredRemoval.frames.size() == 1 &&
                    encodeFrameInput(restoredRemoval.frames.front()) == encodeFrameInput(removalReplay.frames.front()),
                "rejected replay preserves the loaded hash and removal frame");

@@ -168,6 +168,222 @@ struct BattleRemovePartyMemberRespDefaultTypeInternal {
   };
 };
 PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 BattleRemovePartyMemberRespDefaultTypeInternal _BattleRemovePartyMemberResp_default_instance_;
+PROTOBUF_CONSTEXPR PhaseOnePriorRelease::PhaseOnePriorRelease(
+    ::_pbi::ConstantInitialized): _impl_{
+    /*decltype(_impl_._has_bits_)*/{}
+  , /*decltype(_impl_._cached_size_)*/{}
+  , /*decltype(_impl_.release_fingerprint_)*/{&::_pbi::fixed_address_empty_string, ::_pbi::ConstantInitialized{}}
+  , /*decltype(_impl_.party_dungeon_id_)*/uint64_t{0u}
+  , /*decltype(_impl_.character_id_)*/int64_t{0}
+  , /*decltype(_impl_.release_version_)*/uint64_t{0u}
+  , /*decltype(_impl_.occupancy_generation_)*/uint64_t{0u}
+  , /*decltype(_impl_.close_record_)*/uint64_t{0u}
+  , /*decltype(_impl_.release_record_)*/uint64_t{0u}
+  , /*decltype(_impl_.battle_id_)*/0u} {}
+struct PhaseOnePriorReleaseDefaultTypeInternal {
+  PROTOBUF_CONSTEXPR PhaseOnePriorReleaseDefaultTypeInternal()
+      : _instance(::_pbi::ConstantInitialized{}) {}
+  ~PhaseOnePriorReleaseDefaultTypeInternal() {}
+  union {
+    PhaseOnePriorRelease _instance;
+  };
+};
+PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 PhaseOnePriorReleaseDefaultTypeInternal _PhaseOnePriorRelease_default_instance_;
+PROTOBUF_CONSTEXPR PhaseOneFrozenRun::PhaseOneFrozenRun(
+    ::_pbi::ConstantInitialized): _impl_{
+    /*decltype(_impl_._has_bits_)*/{}
+  , /*decltype(_impl_._cached_size_)*/{}
+  , /*decltype(_impl_.release_fingerprint_)*/{&::_pbi::fixed_address_empty_string, ::_pbi::ConstantInitialized{}}
+  , /*decltype(_impl_.inputs_digest_)*/{&::_pbi::fixed_address_empty_string, ::_pbi::ConstantInitialized{}}
+  , /*decltype(_impl_.player_spec_)*/{&::_pbi::fixed_address_empty_string, ::_pbi::ConstantInitialized{}}
+  , /*decltype(_impl_.party_dungeon_id_)*/uint64_t{0u}
+  , /*decltype(_impl_.battle_id_)*/0u
+  , /*decltype(_impl_.battle_service_)*/0u
+  , /*decltype(_impl_.battle_instance_)*/0
+  , /*decltype(_impl_.copy_id_)*/0
+  , /*decltype(_impl_.release_version_)*/uint64_t{0u}
+  , /*decltype(_impl_.run_generation_)*/uint64_t{0u}
+  , /*decltype(_impl_.difficulty_)*/0
+  , /*decltype(_impl_.slot_)*/0
+  , /*decltype(_impl_.player_id_)*/int64_t{0}
+  , /*decltype(_impl_.character_id_)*/int64_t{0}
+  , /*decltype(_impl_.occupancy_generation_)*/uint64_t{0u}
+  , /*decltype(_impl_.seed_)*/uint64_t{0u}
+  , /*decltype(_impl_.admission_record_)*/uint64_t{0u}
+  , /*decltype(_impl_.first_room_)*/0
+  , /*decltype(_impl_.history_)*/{}
+  , /*decltype(_impl_._oneof_case_)*/{}} {}
+struct PhaseOneFrozenRunDefaultTypeInternal {
+  PROTOBUF_CONSTEXPR PhaseOneFrozenRunDefaultTypeInternal()
+      : _instance(::_pbi::ConstantInitialized{}) {}
+  ~PhaseOneFrozenRunDefaultTypeInternal() {}
+  union {
+    PhaseOneFrozenRun _instance;
+  };
+};
+PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 PhaseOneFrozenRunDefaultTypeInternal _PhaseOneFrozenRun_default_instance_;
+PROTOBUF_CONSTEXPR PhaseOneOpening::PhaseOneOpening(
+    ::_pbi::ConstantInitialized): _impl_{
+    /*decltype(_impl_._has_bits_)*/{}
+  , /*decltype(_impl_._cached_size_)*/{}
+  , /*decltype(_impl_.run_)*/nullptr
+  , /*decltype(_impl_.create_)*/nullptr
+  , /*decltype(_impl_.pvp_)*/false} {}
+struct PhaseOneOpeningDefaultTypeInternal {
+  PROTOBUF_CONSTEXPR PhaseOneOpeningDefaultTypeInternal()
+      : _instance(::_pbi::ConstantInitialized{}) {}
+  ~PhaseOneOpeningDefaultTypeInternal() {}
+  union {
+    PhaseOneOpening _instance;
+  };
+};
+PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 PhaseOneOpeningDefaultTypeInternal _PhaseOneOpening_default_instance_;
+PROTOBUF_CONSTEXPR PhaseOneVictorySeat::PhaseOneVictorySeat(
+    ::_pbi::ConstantInitialized): _impl_{
+    /*decltype(_impl_._has_bits_)*/{}
+  , /*decltype(_impl_._cached_size_)*/{}
+  , /*decltype(_impl_.player_id_)*/int64_t{0}
+  , /*decltype(_impl_.character_id_)*/int64_t{0}
+  , /*decltype(_impl_.slot_)*/0
+  , /*decltype(_impl_.present_at_lock_)*/false} {}
+struct PhaseOneVictorySeatDefaultTypeInternal {
+  PROTOBUF_CONSTEXPR PhaseOneVictorySeatDefaultTypeInternal()
+      : _instance(::_pbi::ConstantInitialized{}) {}
+  ~PhaseOneVictorySeatDefaultTypeInternal() {}
+  union {
+    PhaseOneVictorySeat _instance;
+  };
+};
+PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 PhaseOneVictorySeatDefaultTypeInternal _PhaseOneVictorySeat_default_instance_;
+PROTOBUF_CONSTEXPR PhaseOneVictory::PhaseOneVictory(
+    ::_pbi::ConstantInitialized): _impl_{
+    /*decltype(_impl_._has_bits_)*/{}
+  , /*decltype(_impl_._cached_size_)*/{}
+  , /*decltype(_impl_.seats_)*/{}
+  , /*decltype(_impl_.lock_frame_)*/uint64_t{0u}} {}
+struct PhaseOneVictoryDefaultTypeInternal {
+  PROTOBUF_CONSTEXPR PhaseOneVictoryDefaultTypeInternal()
+      : _instance(::_pbi::ConstantInitialized{}) {}
+  ~PhaseOneVictoryDefaultTypeInternal() {}
+  union {
+    PhaseOneVictory _instance;
+  };
+};
+PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 PhaseOneVictoryDefaultTypeInternal _PhaseOneVictory_default_instance_;
+PROTOBUF_CONSTEXPR PhaseOneFailure::PhaseOneFailure(
+    ::_pbi::ConstantInitialized): _impl_{
+    /*decltype(_impl_._cached_size_)*/{}} {}
+struct PhaseOneFailureDefaultTypeInternal {
+  PROTOBUF_CONSTEXPR PhaseOneFailureDefaultTypeInternal()
+      : _instance(::_pbi::ConstantInitialized{}) {}
+  ~PhaseOneFailureDefaultTypeInternal() {}
+  union {
+    PhaseOneFailure _instance;
+  };
+};
+PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 PhaseOneFailureDefaultTypeInternal _PhaseOneFailure_default_instance_;
+PROTOBUF_CONSTEXPR PhaseOneAborted::PhaseOneAborted(
+    ::_pbi::ConstantInitialized): _impl_{
+    /*decltype(_impl_._cached_size_)*/{}} {}
+struct PhaseOneAbortedDefaultTypeInternal {
+  PROTOBUF_CONSTEXPR PhaseOneAbortedDefaultTypeInternal()
+      : _instance(::_pbi::ConstantInitialized{}) {}
+  ~PhaseOneAbortedDefaultTypeInternal() {}
+  union {
+    PhaseOneAborted _instance;
+  };
+};
+PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 PhaseOneAbortedDefaultTypeInternal _PhaseOneAborted_default_instance_;
+PROTOBUF_CONSTEXPR PhaseOneTerminal::PhaseOneTerminal(
+    ::_pbi::ConstantInitialized): _impl_{
+    /*decltype(_impl_._has_bits_)*/{}
+  , /*decltype(_impl_._cached_size_)*/{}
+  , /*decltype(_impl_.decision_frame_)*/uint64_t{0u}
+  , /*decltype(_impl_.outcome_)*/{}
+  , /*decltype(_impl_._oneof_case_)*/{}} {}
+struct PhaseOneTerminalDefaultTypeInternal {
+  PROTOBUF_CONSTEXPR PhaseOneTerminalDefaultTypeInternal()
+      : _instance(::_pbi::ConstantInitialized{}) {}
+  ~PhaseOneTerminalDefaultTypeInternal() {}
+  union {
+    PhaseOneTerminal _instance;
+  };
+};
+PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 PhaseOneTerminalDefaultTypeInternal _PhaseOneTerminal_default_instance_;
+PROTOBUF_CONSTEXPR PhaseOneZeroReadback::PhaseOneZeroReadback(
+    ::_pbi::ConstantInitialized): _impl_{
+    /*decltype(_impl_._has_bits_)*/{}
+  , /*decltype(_impl_._cached_size_)*/{}
+  , /*decltype(_impl_.rooms_)*/{}
+  , /*decltype(_impl_._rooms_cached_byte_size_)*/{0}
+  , /*decltype(_impl_.goods_)*/{}
+  , /*decltype(_impl_._goods_cached_byte_size_)*/{0}
+  , /*decltype(_impl_.verified_local_goods_)*/{}
+  , /*decltype(_impl_._verified_local_goods_cached_byte_size_)*/{0}
+  , /*decltype(_impl_.frame_)*/uint64_t{0u}
+  , /*decltype(_impl_.generation_audit_record_)*/uint64_t{0u}
+  , /*decltype(_impl_.pickup_audit_record_)*/uint64_t{0u}
+  , /*decltype(_impl_.authority_record_)*/uint64_t{0u}
+  , /*decltype(_impl_.economic_generated_)*/uint64_t{0u}
+  , /*decltype(_impl_.economic_in_flight_)*/uint64_t{0u}
+  , /*decltype(_impl_.final_entry_)*/uint64_t{0u}} {}
+struct PhaseOneZeroReadbackDefaultTypeInternal {
+  PROTOBUF_CONSTEXPR PhaseOneZeroReadbackDefaultTypeInternal()
+      : _instance(::_pbi::ConstantInitialized{}) {}
+  ~PhaseOneZeroReadbackDefaultTypeInternal() {}
+  union {
+    PhaseOneZeroReadback _instance;
+  };
+};
+PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 PhaseOneZeroReadbackDefaultTypeInternal _PhaseOneZeroReadback_default_instance_;
+PROTOBUF_CONSTEXPR PhaseOneSeatSeal::PhaseOneSeatSeal(
+    ::_pbi::ConstantInitialized): _impl_{
+    /*decltype(_impl_._has_bits_)*/{}
+  , /*decltype(_impl_._cached_size_)*/{}
+  , /*decltype(_impl_.frame_)*/uint64_t{0u}
+  , /*decltype(_impl_.final_entry_)*/uint64_t{0u}
+  , /*decltype(_impl_.authority_record_)*/uint64_t{0u}} {}
+struct PhaseOneSeatSealDefaultTypeInternal {
+  PROTOBUF_CONSTEXPR PhaseOneSeatSealDefaultTypeInternal()
+      : _instance(::_pbi::ConstantInitialized{}) {}
+  ~PhaseOneSeatSealDefaultTypeInternal() {}
+  union {
+    PhaseOneSeatSeal _instance;
+  };
+};
+PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 PhaseOneSeatSealDefaultTypeInternal _PhaseOneSeatSeal_default_instance_;
+PROTOBUF_CONSTEXPR PhaseOneGroupWrapUp::PhaseOneGroupWrapUp(
+    ::_pbi::ConstantInitialized): _impl_{
+    /*decltype(_impl_._has_bits_)*/{}
+  , /*decltype(_impl_._cached_size_)*/{}
+  , /*decltype(_impl_.frame_)*/uint64_t{0u}
+  , /*decltype(_impl_.authority_record_)*/uint64_t{0u}} {}
+struct PhaseOneGroupWrapUpDefaultTypeInternal {
+  PROTOBUF_CONSTEXPR PhaseOneGroupWrapUpDefaultTypeInternal()
+      : _instance(::_pbi::ConstantInitialized{}) {}
+  ~PhaseOneGroupWrapUpDefaultTypeInternal() {}
+  union {
+    PhaseOneGroupWrapUp _instance;
+  };
+};
+PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 PhaseOneGroupWrapUpDefaultTypeInternal _PhaseOneGroupWrapUp_default_instance_;
+PROTOBUF_CONSTEXPR PhaseOneOriginals::PhaseOneOriginals(
+    ::_pbi::ConstantInitialized): _impl_{
+    /*decltype(_impl_.run_)*/nullptr
+  , /*decltype(_impl_.terminal_)*/nullptr
+  , /*decltype(_impl_.zero_)*/nullptr
+  , /*decltype(_impl_.seal_)*/nullptr
+  , /*decltype(_impl_.wrap_up_)*/nullptr
+  , /*decltype(_impl_._cached_size_)*/{}} {}
+struct PhaseOneOriginalsDefaultTypeInternal {
+  PROTOBUF_CONSTEXPR PhaseOneOriginalsDefaultTypeInternal()
+      : _instance(::_pbi::ConstantInitialized{}) {}
+  ~PhaseOneOriginalsDefaultTypeInternal() {}
+  union {
+    PhaseOneOriginals _instance;
+  };
+};
+PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 PhaseOneOriginalsDefaultTypeInternal _PhaseOneOriginals_default_instance_;
 }  // namespace BattleInternal
 }  // namespace PB
 namespace PB {
@@ -801,6 +1017,57 @@ bool PveResult_Parse(
       PveResult_entries, 4, name, &int_value);
   if (success) {
     *value = static_cast<PveResult>(int_value);
+  }
+  return success;
+}
+bool PhaseOneDifficulty_IsValid(int value) {
+  switch (value) {
+    case 0:
+    case 1:
+      return true;
+    default:
+      return false;
+  }
+}
+
+static ::PROTOBUF_NAMESPACE_ID::internal::ExplicitlyConstructed<std::string> PhaseOneDifficulty_strings[2] = {};
+
+static const char PhaseOneDifficulty_names[] =
+  "PHASE_ONE_DIFFICULTY_NORMAL"
+  "PHASE_ONE_DIFFICULTY_UNSPECIFIED";
+
+static const ::PROTOBUF_NAMESPACE_ID::internal::EnumEntry PhaseOneDifficulty_entries[] = {
+  { {PhaseOneDifficulty_names + 0, 27}, 1 },
+  { {PhaseOneDifficulty_names + 27, 32}, 0 },
+};
+
+static const int PhaseOneDifficulty_entries_by_number[] = {
+  1, // 0 -> PHASE_ONE_DIFFICULTY_UNSPECIFIED
+  0, // 1 -> PHASE_ONE_DIFFICULTY_NORMAL
+};
+
+const std::string& PhaseOneDifficulty_Name(
+    PhaseOneDifficulty value) {
+  static const bool dummy =
+      ::PROTOBUF_NAMESPACE_ID::internal::InitializeEnumStrings(
+          PhaseOneDifficulty_entries,
+          PhaseOneDifficulty_entries_by_number,
+          2, PhaseOneDifficulty_strings);
+  (void) dummy;
+  int idx = ::PROTOBUF_NAMESPACE_ID::internal::LookUpEnumName(
+      PhaseOneDifficulty_entries,
+      PhaseOneDifficulty_entries_by_number,
+      2, value);
+  return idx == -1 ? ::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString() :
+                     PhaseOneDifficulty_strings[idx].get();
+}
+bool PhaseOneDifficulty_Parse(
+    ::PROTOBUF_NAMESPACE_ID::ConstStringParam name, PhaseOneDifficulty* value) {
+  int int_value;
+  bool success = ::PROTOBUF_NAMESPACE_ID::internal::LookUpEnumValue(
+      PhaseOneDifficulty_entries, 2, name, &int_value);
+  if (success) {
+    *value = static_cast<PhaseOneDifficulty>(int_value);
   }
   return success;
 }
@@ -3338,6 +3605,4216 @@ std::string BattleRemovePartyMemberResp::GetTypeName() const {
 }
 
 
+// ===================================================================
+
+class PhaseOnePriorRelease::_Internal {
+ public:
+  using HasBits = decltype(std::declval<PhaseOnePriorRelease>()._impl_._has_bits_);
+  static void set_has_battle_id(HasBits* has_bits) {
+    (*has_bits)[0] |= 128u;
+  }
+  static void set_has_party_dungeon_id(HasBits* has_bits) {
+    (*has_bits)[0] |= 2u;
+  }
+  static void set_has_character_id(HasBits* has_bits) {
+    (*has_bits)[0] |= 4u;
+  }
+  static void set_has_release_fingerprint(HasBits* has_bits) {
+    (*has_bits)[0] |= 1u;
+  }
+  static void set_has_release_version(HasBits* has_bits) {
+    (*has_bits)[0] |= 8u;
+  }
+  static void set_has_occupancy_generation(HasBits* has_bits) {
+    (*has_bits)[0] |= 16u;
+  }
+  static void set_has_close_record(HasBits* has_bits) {
+    (*has_bits)[0] |= 32u;
+  }
+  static void set_has_release_record(HasBits* has_bits) {
+    (*has_bits)[0] |= 64u;
+  }
+};
+
+PhaseOnePriorRelease::PhaseOnePriorRelease(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                         bool is_message_owned)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite(arena, is_message_owned) {
+  SharedCtor(arena, is_message_owned);
+  // @@protoc_insertion_point(arena_constructor:PB.BattleInternal.PhaseOnePriorRelease)
+}
+PhaseOnePriorRelease::PhaseOnePriorRelease(const PhaseOnePriorRelease& from)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite() {
+  PhaseOnePriorRelease* const _this = this; (void)_this;
+  new (&_impl_) Impl_{
+      decltype(_impl_._has_bits_){from._impl_._has_bits_}
+    , /*decltype(_impl_._cached_size_)*/{}
+    , decltype(_impl_.release_fingerprint_){}
+    , decltype(_impl_.party_dungeon_id_){}
+    , decltype(_impl_.character_id_){}
+    , decltype(_impl_.release_version_){}
+    , decltype(_impl_.occupancy_generation_){}
+    , decltype(_impl_.close_record_){}
+    , decltype(_impl_.release_record_){}
+    , decltype(_impl_.battle_id_){}};
+
+  _internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+  _impl_.release_fingerprint_.InitDefault();
+  #ifdef PROTOBUF_FORCE_COPY_DEFAULT_STRING
+    _impl_.release_fingerprint_.Set("", GetArenaForAllocation());
+  #endif // PROTOBUF_FORCE_COPY_DEFAULT_STRING
+  if (from._internal_has_release_fingerprint()) {
+    _this->_impl_.release_fingerprint_.Set(from._internal_release_fingerprint(), 
+      _this->GetArenaForAllocation());
+  }
+  ::memcpy(&_impl_.party_dungeon_id_, &from._impl_.party_dungeon_id_,
+    static_cast<size_t>(reinterpret_cast<char*>(&_impl_.battle_id_) -
+    reinterpret_cast<char*>(&_impl_.party_dungeon_id_)) + sizeof(_impl_.battle_id_));
+  // @@protoc_insertion_point(copy_constructor:PB.BattleInternal.PhaseOnePriorRelease)
+}
+
+inline void PhaseOnePriorRelease::SharedCtor(
+    ::_pb::Arena* arena, bool is_message_owned) {
+  (void)arena;
+  (void)is_message_owned;
+  new (&_impl_) Impl_{
+      decltype(_impl_._has_bits_){}
+    , /*decltype(_impl_._cached_size_)*/{}
+    , decltype(_impl_.release_fingerprint_){}
+    , decltype(_impl_.party_dungeon_id_){uint64_t{0u}}
+    , decltype(_impl_.character_id_){int64_t{0}}
+    , decltype(_impl_.release_version_){uint64_t{0u}}
+    , decltype(_impl_.occupancy_generation_){uint64_t{0u}}
+    , decltype(_impl_.close_record_){uint64_t{0u}}
+    , decltype(_impl_.release_record_){uint64_t{0u}}
+    , decltype(_impl_.battle_id_){0u}
+  };
+  _impl_.release_fingerprint_.InitDefault();
+  #ifdef PROTOBUF_FORCE_COPY_DEFAULT_STRING
+    _impl_.release_fingerprint_.Set("", GetArenaForAllocation());
+  #endif // PROTOBUF_FORCE_COPY_DEFAULT_STRING
+}
+
+PhaseOnePriorRelease::~PhaseOnePriorRelease() {
+  // @@protoc_insertion_point(destructor:PB.BattleInternal.PhaseOnePriorRelease)
+  if (auto *arena = _internal_metadata_.DeleteReturnArena<std::string>()) {
+  (void)arena;
+    return;
+  }
+  SharedDtor();
+}
+
+inline void PhaseOnePriorRelease::SharedDtor() {
+  GOOGLE_DCHECK(GetArenaForAllocation() == nullptr);
+  _impl_.release_fingerprint_.Destroy();
+}
+
+void PhaseOnePriorRelease::SetCachedSize(int size) const {
+  _impl_._cached_size_.Set(size);
+}
+
+void PhaseOnePriorRelease::Clear() {
+// @@protoc_insertion_point(message_clear_start:PB.BattleInternal.PhaseOnePriorRelease)
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  cached_has_bits = _impl_._has_bits_[0];
+  if (cached_has_bits & 0x00000001u) {
+    _impl_.release_fingerprint_.ClearNonDefaultToEmpty();
+  }
+  if (cached_has_bits & 0x000000feu) {
+    ::memset(&_impl_.party_dungeon_id_, 0, static_cast<size_t>(
+        reinterpret_cast<char*>(&_impl_.battle_id_) -
+        reinterpret_cast<char*>(&_impl_.party_dungeon_id_)) + sizeof(_impl_.battle_id_));
+  }
+  _impl_._has_bits_.Clear();
+  _internal_metadata_.Clear<std::string>();
+}
+
+const char* PhaseOnePriorRelease::_InternalParse(const char* ptr, ::_pbi::ParseContext* ctx) {
+#define CHK_(x) if (PROTOBUF_PREDICT_FALSE(!(x))) goto failure
+  _Internal::HasBits has_bits{};
+  while (!ctx->Done(&ptr)) {
+    uint32_t tag;
+    ptr = ::_pbi::ReadTag(ptr, &tag);
+    switch (tag >> 3) {
+      // optional uint32 battle_id = 1;
+      case 1:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 8)) {
+          _Internal::set_has_battle_id(&has_bits);
+          _impl_.battle_id_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint32(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // optional uint64 party_dungeon_id = 2;
+      case 2:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 16)) {
+          _Internal::set_has_party_dungeon_id(&has_bits);
+          _impl_.party_dungeon_id_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // optional int64 character_id = 3;
+      case 3:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 24)) {
+          _Internal::set_has_character_id(&has_bits);
+          _impl_.character_id_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // optional bytes release_fingerprint = 4;
+      case 4:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 34)) {
+          auto str = _internal_mutable_release_fingerprint();
+          ptr = ::_pbi::InlineGreedyStringParser(str, ptr, ctx);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // optional uint64 release_version = 5;
+      case 5:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 40)) {
+          _Internal::set_has_release_version(&has_bits);
+          _impl_.release_version_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // optional uint64 occupancy_generation = 6;
+      case 6:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 48)) {
+          _Internal::set_has_occupancy_generation(&has_bits);
+          _impl_.occupancy_generation_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // optional uint64 close_record = 7;
+      case 7:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 56)) {
+          _Internal::set_has_close_record(&has_bits);
+          _impl_.close_record_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // optional uint64 release_record = 8;
+      case 8:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 64)) {
+          _Internal::set_has_release_record(&has_bits);
+          _impl_.release_record_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      default:
+        goto handle_unusual;
+    }  // switch
+  handle_unusual:
+    if ((tag == 0) || ((tag & 7) == 4)) {
+      CHK_(ptr);
+      ctx->SetLastTag(tag);
+      goto message_done;
+    }
+    ptr = UnknownFieldParse(
+        tag,
+        _internal_metadata_.mutable_unknown_fields<std::string>(),
+        ptr, ctx);
+    CHK_(ptr != nullptr);
+  }  // while
+message_done:
+  _impl_._has_bits_.Or(has_bits);
+  return ptr;
+failure:
+  ptr = nullptr;
+  goto message_done;
+#undef CHK_
+}
+
+uint8_t* PhaseOnePriorRelease::_InternalSerialize(
+    uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const {
+  // @@protoc_insertion_point(serialize_to_array_start:PB.BattleInternal.PhaseOnePriorRelease)
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  // optional uint32 battle_id = 1;
+  if (_internal_has_battle_id()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt32ToArray(1, this->_internal_battle_id(), target);
+  }
+
+  // optional uint64 party_dungeon_id = 2;
+  if (_internal_has_party_dungeon_id()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt64ToArray(2, this->_internal_party_dungeon_id(), target);
+  }
+
+  // optional int64 character_id = 3;
+  if (_internal_has_character_id()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteInt64ToArray(3, this->_internal_character_id(), target);
+  }
+
+  // optional bytes release_fingerprint = 4;
+  if (_internal_has_release_fingerprint()) {
+    target = stream->WriteBytesMaybeAliased(
+        4, this->_internal_release_fingerprint(), target);
+  }
+
+  // optional uint64 release_version = 5;
+  if (_internal_has_release_version()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt64ToArray(5, this->_internal_release_version(), target);
+  }
+
+  // optional uint64 occupancy_generation = 6;
+  if (_internal_has_occupancy_generation()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt64ToArray(6, this->_internal_occupancy_generation(), target);
+  }
+
+  // optional uint64 close_record = 7;
+  if (_internal_has_close_record()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt64ToArray(7, this->_internal_close_record(), target);
+  }
+
+  // optional uint64 release_record = 8;
+  if (_internal_has_release_record()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt64ToArray(8, this->_internal_release_record(), target);
+  }
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    target = stream->WriteRaw(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).data(),
+        static_cast<int>(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size()), target);
+  }
+  // @@protoc_insertion_point(serialize_to_array_end:PB.BattleInternal.PhaseOnePriorRelease)
+  return target;
+}
+
+size_t PhaseOnePriorRelease::ByteSizeLong() const {
+// @@protoc_insertion_point(message_byte_size_start:PB.BattleInternal.PhaseOnePriorRelease)
+  size_t total_size = 0;
+
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  cached_has_bits = _impl_._has_bits_[0];
+  if (cached_has_bits & 0x000000ffu) {
+    // optional bytes release_fingerprint = 4;
+    if (cached_has_bits & 0x00000001u) {
+      total_size += 1 +
+        ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::BytesSize(
+          this->_internal_release_fingerprint());
+    }
+
+    // optional uint64 party_dungeon_id = 2;
+    if (cached_has_bits & 0x00000002u) {
+      total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_party_dungeon_id());
+    }
+
+    // optional int64 character_id = 3;
+    if (cached_has_bits & 0x00000004u) {
+      total_size += ::_pbi::WireFormatLite::Int64SizePlusOne(this->_internal_character_id());
+    }
+
+    // optional uint64 release_version = 5;
+    if (cached_has_bits & 0x00000008u) {
+      total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_release_version());
+    }
+
+    // optional uint64 occupancy_generation = 6;
+    if (cached_has_bits & 0x00000010u) {
+      total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_occupancy_generation());
+    }
+
+    // optional uint64 close_record = 7;
+    if (cached_has_bits & 0x00000020u) {
+      total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_close_record());
+    }
+
+    // optional uint64 release_record = 8;
+    if (cached_has_bits & 0x00000040u) {
+      total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_release_record());
+    }
+
+    // optional uint32 battle_id = 1;
+    if (cached_has_bits & 0x00000080u) {
+      total_size += ::_pbi::WireFormatLite::UInt32SizePlusOne(this->_internal_battle_id());
+    }
+
+  }
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    total_size += _internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size();
+  }
+  int cached_size = ::_pbi::ToCachedSize(total_size);
+  SetCachedSize(cached_size);
+  return total_size;
+}
+
+void PhaseOnePriorRelease::CheckTypeAndMergeFrom(
+    const ::PROTOBUF_NAMESPACE_ID::MessageLite& from) {
+  MergeFrom(*::_pbi::DownCast<const PhaseOnePriorRelease*>(
+      &from));
+}
+
+void PhaseOnePriorRelease::MergeFrom(const PhaseOnePriorRelease& from) {
+  PhaseOnePriorRelease* const _this = this;
+  // @@protoc_insertion_point(class_specific_merge_from_start:PB.BattleInternal.PhaseOnePriorRelease)
+  GOOGLE_DCHECK_NE(&from, _this);
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  cached_has_bits = from._impl_._has_bits_[0];
+  if (cached_has_bits & 0x000000ffu) {
+    if (cached_has_bits & 0x00000001u) {
+      _this->_internal_set_release_fingerprint(from._internal_release_fingerprint());
+    }
+    if (cached_has_bits & 0x00000002u) {
+      _this->_impl_.party_dungeon_id_ = from._impl_.party_dungeon_id_;
+    }
+    if (cached_has_bits & 0x00000004u) {
+      _this->_impl_.character_id_ = from._impl_.character_id_;
+    }
+    if (cached_has_bits & 0x00000008u) {
+      _this->_impl_.release_version_ = from._impl_.release_version_;
+    }
+    if (cached_has_bits & 0x00000010u) {
+      _this->_impl_.occupancy_generation_ = from._impl_.occupancy_generation_;
+    }
+    if (cached_has_bits & 0x00000020u) {
+      _this->_impl_.close_record_ = from._impl_.close_record_;
+    }
+    if (cached_has_bits & 0x00000040u) {
+      _this->_impl_.release_record_ = from._impl_.release_record_;
+    }
+    if (cached_has_bits & 0x00000080u) {
+      _this->_impl_.battle_id_ = from._impl_.battle_id_;
+    }
+    _this->_impl_._has_bits_[0] |= cached_has_bits;
+  }
+  _this->_internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+}
+
+void PhaseOnePriorRelease::CopyFrom(const PhaseOnePriorRelease& from) {
+// @@protoc_insertion_point(class_specific_copy_from_start:PB.BattleInternal.PhaseOnePriorRelease)
+  if (&from == this) return;
+  Clear();
+  MergeFrom(from);
+}
+
+bool PhaseOnePriorRelease::IsInitialized() const {
+  return true;
+}
+
+void PhaseOnePriorRelease::InternalSwap(PhaseOnePriorRelease* other) {
+  using std::swap;
+  auto* lhs_arena = GetArenaForAllocation();
+  auto* rhs_arena = other->GetArenaForAllocation();
+  _internal_metadata_.InternalSwap(&other->_internal_metadata_);
+  swap(_impl_._has_bits_[0], other->_impl_._has_bits_[0]);
+  ::PROTOBUF_NAMESPACE_ID::internal::ArenaStringPtr::InternalSwap(
+      &_impl_.release_fingerprint_, lhs_arena,
+      &other->_impl_.release_fingerprint_, rhs_arena
+  );
+  ::PROTOBUF_NAMESPACE_ID::internal::memswap<
+      PROTOBUF_FIELD_OFFSET(PhaseOnePriorRelease, _impl_.battle_id_)
+      + sizeof(PhaseOnePriorRelease::_impl_.battle_id_)
+      - PROTOBUF_FIELD_OFFSET(PhaseOnePriorRelease, _impl_.party_dungeon_id_)>(
+          reinterpret_cast<char*>(&_impl_.party_dungeon_id_),
+          reinterpret_cast<char*>(&other->_impl_.party_dungeon_id_));
+}
+
+std::string PhaseOnePriorRelease::GetTypeName() const {
+  return "PB.BattleInternal.PhaseOnePriorRelease";
+}
+
+
+// ===================================================================
+
+class PhaseOneFrozenRun::_Internal {
+ public:
+  using HasBits = decltype(std::declval<PhaseOneFrozenRun>()._impl_._has_bits_);
+  static void set_has_battle_id(HasBits* has_bits) {
+    (*has_bits)[0] |= 16u;
+  }
+  static void set_has_party_dungeon_id(HasBits* has_bits) {
+    (*has_bits)[0] |= 8u;
+  }
+  static void set_has_battle_service(HasBits* has_bits) {
+    (*has_bits)[0] |= 32u;
+  }
+  static void set_has_battle_instance(HasBits* has_bits) {
+    (*has_bits)[0] |= 64u;
+  }
+  static void set_has_copy_id(HasBits* has_bits) {
+    (*has_bits)[0] |= 128u;
+  }
+  static void set_has_difficulty(HasBits* has_bits) {
+    (*has_bits)[0] |= 1024u;
+  }
+  static void set_has_release_fingerprint(HasBits* has_bits) {
+    (*has_bits)[0] |= 1u;
+  }
+  static void set_has_release_version(HasBits* has_bits) {
+    (*has_bits)[0] |= 256u;
+  }
+  static void set_has_run_generation(HasBits* has_bits) {
+    (*has_bits)[0] |= 512u;
+  }
+  static void set_has_player_id(HasBits* has_bits) {
+    (*has_bits)[0] |= 4096u;
+  }
+  static void set_has_character_id(HasBits* has_bits) {
+    (*has_bits)[0] |= 8192u;
+  }
+  static void set_has_slot(HasBits* has_bits) {
+    (*has_bits)[0] |= 2048u;
+  }
+  static void set_has_occupancy_generation(HasBits* has_bits) {
+    (*has_bits)[0] |= 16384u;
+  }
+  static void set_has_first_room(HasBits* has_bits) {
+    (*has_bits)[0] |= 131072u;
+  }
+  static void set_has_seed(HasBits* has_bits) {
+    (*has_bits)[0] |= 32768u;
+  }
+  static void set_has_inputs_digest(HasBits* has_bits) {
+    (*has_bits)[0] |= 2u;
+  }
+  static void set_has_admission_record(HasBits* has_bits) {
+    (*has_bits)[0] |= 65536u;
+  }
+  static const ::PB::BattleInternal::PhaseOnePriorRelease& prior_release(const PhaseOneFrozenRun* msg);
+  static void set_has_player_spec(HasBits* has_bits) {
+    (*has_bits)[0] |= 4u;
+  }
+};
+
+const ::PB::BattleInternal::PhaseOnePriorRelease&
+PhaseOneFrozenRun::_Internal::prior_release(const PhaseOneFrozenRun* msg) {
+  return *msg->_impl_.history_.prior_release_;
+}
+void PhaseOneFrozenRun::set_allocated_prior_release(::PB::BattleInternal::PhaseOnePriorRelease* prior_release) {
+  ::PROTOBUF_NAMESPACE_ID::Arena* message_arena = GetArenaForAllocation();
+  clear_history();
+  if (prior_release) {
+    ::PROTOBUF_NAMESPACE_ID::Arena* submessage_arena =
+      ::PROTOBUF_NAMESPACE_ID::Arena::InternalGetOwningArena(prior_release);
+    if (message_arena != submessage_arena) {
+      prior_release = ::PROTOBUF_NAMESPACE_ID::internal::GetOwnedMessage(
+          message_arena, prior_release, submessage_arena);
+    }
+    set_has_prior_release();
+    _impl_.history_.prior_release_ = prior_release;
+  }
+  // @@protoc_insertion_point(field_set_allocated:PB.BattleInternal.PhaseOneFrozenRun.prior_release)
+}
+PhaseOneFrozenRun::PhaseOneFrozenRun(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                         bool is_message_owned)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite(arena, is_message_owned) {
+  SharedCtor(arena, is_message_owned);
+  // @@protoc_insertion_point(arena_constructor:PB.BattleInternal.PhaseOneFrozenRun)
+}
+PhaseOneFrozenRun::PhaseOneFrozenRun(const PhaseOneFrozenRun& from)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite() {
+  PhaseOneFrozenRun* const _this = this; (void)_this;
+  new (&_impl_) Impl_{
+      decltype(_impl_._has_bits_){from._impl_._has_bits_}
+    , /*decltype(_impl_._cached_size_)*/{}
+    , decltype(_impl_.release_fingerprint_){}
+    , decltype(_impl_.inputs_digest_){}
+    , decltype(_impl_.player_spec_){}
+    , decltype(_impl_.party_dungeon_id_){}
+    , decltype(_impl_.battle_id_){}
+    , decltype(_impl_.battle_service_){}
+    , decltype(_impl_.battle_instance_){}
+    , decltype(_impl_.copy_id_){}
+    , decltype(_impl_.release_version_){}
+    , decltype(_impl_.run_generation_){}
+    , decltype(_impl_.difficulty_){}
+    , decltype(_impl_.slot_){}
+    , decltype(_impl_.player_id_){}
+    , decltype(_impl_.character_id_){}
+    , decltype(_impl_.occupancy_generation_){}
+    , decltype(_impl_.seed_){}
+    , decltype(_impl_.admission_record_){}
+    , decltype(_impl_.first_room_){}
+    , decltype(_impl_.history_){}
+    , /*decltype(_impl_._oneof_case_)*/{}};
+
+  _internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+  _impl_.release_fingerprint_.InitDefault();
+  #ifdef PROTOBUF_FORCE_COPY_DEFAULT_STRING
+    _impl_.release_fingerprint_.Set("", GetArenaForAllocation());
+  #endif // PROTOBUF_FORCE_COPY_DEFAULT_STRING
+  if (from._internal_has_release_fingerprint()) {
+    _this->_impl_.release_fingerprint_.Set(from._internal_release_fingerprint(), 
+      _this->GetArenaForAllocation());
+  }
+  _impl_.inputs_digest_.InitDefault();
+  #ifdef PROTOBUF_FORCE_COPY_DEFAULT_STRING
+    _impl_.inputs_digest_.Set("", GetArenaForAllocation());
+  #endif // PROTOBUF_FORCE_COPY_DEFAULT_STRING
+  if (from._internal_has_inputs_digest()) {
+    _this->_impl_.inputs_digest_.Set(from._internal_inputs_digest(), 
+      _this->GetArenaForAllocation());
+  }
+  _impl_.player_spec_.InitDefault();
+  #ifdef PROTOBUF_FORCE_COPY_DEFAULT_STRING
+    _impl_.player_spec_.Set("", GetArenaForAllocation());
+  #endif // PROTOBUF_FORCE_COPY_DEFAULT_STRING
+  if (from._internal_has_player_spec()) {
+    _this->_impl_.player_spec_.Set(from._internal_player_spec(), 
+      _this->GetArenaForAllocation());
+  }
+  ::memcpy(&_impl_.party_dungeon_id_, &from._impl_.party_dungeon_id_,
+    static_cast<size_t>(reinterpret_cast<char*>(&_impl_.first_room_) -
+    reinterpret_cast<char*>(&_impl_.party_dungeon_id_)) + sizeof(_impl_.first_room_));
+  clear_has_history();
+  switch (from.history_case()) {
+    case kFirstAdmissionRecord: {
+      _this->_internal_set_first_admission_record(from._internal_first_admission_record());
+      break;
+    }
+    case kPriorRelease: {
+      _this->_internal_mutable_prior_release()->::PB::BattleInternal::PhaseOnePriorRelease::MergeFrom(
+          from._internal_prior_release());
+      break;
+    }
+    case HISTORY_NOT_SET: {
+      break;
+    }
+  }
+  // @@protoc_insertion_point(copy_constructor:PB.BattleInternal.PhaseOneFrozenRun)
+}
+
+inline void PhaseOneFrozenRun::SharedCtor(
+    ::_pb::Arena* arena, bool is_message_owned) {
+  (void)arena;
+  (void)is_message_owned;
+  new (&_impl_) Impl_{
+      decltype(_impl_._has_bits_){}
+    , /*decltype(_impl_._cached_size_)*/{}
+    , decltype(_impl_.release_fingerprint_){}
+    , decltype(_impl_.inputs_digest_){}
+    , decltype(_impl_.player_spec_){}
+    , decltype(_impl_.party_dungeon_id_){uint64_t{0u}}
+    , decltype(_impl_.battle_id_){0u}
+    , decltype(_impl_.battle_service_){0u}
+    , decltype(_impl_.battle_instance_){0}
+    , decltype(_impl_.copy_id_){0}
+    , decltype(_impl_.release_version_){uint64_t{0u}}
+    , decltype(_impl_.run_generation_){uint64_t{0u}}
+    , decltype(_impl_.difficulty_){0}
+    , decltype(_impl_.slot_){0}
+    , decltype(_impl_.player_id_){int64_t{0}}
+    , decltype(_impl_.character_id_){int64_t{0}}
+    , decltype(_impl_.occupancy_generation_){uint64_t{0u}}
+    , decltype(_impl_.seed_){uint64_t{0u}}
+    , decltype(_impl_.admission_record_){uint64_t{0u}}
+    , decltype(_impl_.first_room_){0}
+    , decltype(_impl_.history_){}
+    , /*decltype(_impl_._oneof_case_)*/{}
+  };
+  _impl_.release_fingerprint_.InitDefault();
+  #ifdef PROTOBUF_FORCE_COPY_DEFAULT_STRING
+    _impl_.release_fingerprint_.Set("", GetArenaForAllocation());
+  #endif // PROTOBUF_FORCE_COPY_DEFAULT_STRING
+  _impl_.inputs_digest_.InitDefault();
+  #ifdef PROTOBUF_FORCE_COPY_DEFAULT_STRING
+    _impl_.inputs_digest_.Set("", GetArenaForAllocation());
+  #endif // PROTOBUF_FORCE_COPY_DEFAULT_STRING
+  _impl_.player_spec_.InitDefault();
+  #ifdef PROTOBUF_FORCE_COPY_DEFAULT_STRING
+    _impl_.player_spec_.Set("", GetArenaForAllocation());
+  #endif // PROTOBUF_FORCE_COPY_DEFAULT_STRING
+  clear_has_history();
+}
+
+PhaseOneFrozenRun::~PhaseOneFrozenRun() {
+  // @@protoc_insertion_point(destructor:PB.BattleInternal.PhaseOneFrozenRun)
+  if (auto *arena = _internal_metadata_.DeleteReturnArena<std::string>()) {
+  (void)arena;
+    return;
+  }
+  SharedDtor();
+}
+
+inline void PhaseOneFrozenRun::SharedDtor() {
+  GOOGLE_DCHECK(GetArenaForAllocation() == nullptr);
+  _impl_.release_fingerprint_.Destroy();
+  _impl_.inputs_digest_.Destroy();
+  _impl_.player_spec_.Destroy();
+  if (has_history()) {
+    clear_history();
+  }
+}
+
+void PhaseOneFrozenRun::SetCachedSize(int size) const {
+  _impl_._cached_size_.Set(size);
+}
+
+void PhaseOneFrozenRun::clear_history() {
+// @@protoc_insertion_point(one_of_clear_start:PB.BattleInternal.PhaseOneFrozenRun)
+  switch (history_case()) {
+    case kFirstAdmissionRecord: {
+      // No need to clear
+      break;
+    }
+    case kPriorRelease: {
+      if (GetArenaForAllocation() == nullptr) {
+        delete _impl_.history_.prior_release_;
+      }
+      break;
+    }
+    case HISTORY_NOT_SET: {
+      break;
+    }
+  }
+  _impl_._oneof_case_[0] = HISTORY_NOT_SET;
+}
+
+
+void PhaseOneFrozenRun::Clear() {
+// @@protoc_insertion_point(message_clear_start:PB.BattleInternal.PhaseOneFrozenRun)
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  cached_has_bits = _impl_._has_bits_[0];
+  if (cached_has_bits & 0x00000007u) {
+    if (cached_has_bits & 0x00000001u) {
+      _impl_.release_fingerprint_.ClearNonDefaultToEmpty();
+    }
+    if (cached_has_bits & 0x00000002u) {
+      _impl_.inputs_digest_.ClearNonDefaultToEmpty();
+    }
+    if (cached_has_bits & 0x00000004u) {
+      _impl_.player_spec_.ClearNonDefaultToEmpty();
+    }
+  }
+  if (cached_has_bits & 0x000000f8u) {
+    ::memset(&_impl_.party_dungeon_id_, 0, static_cast<size_t>(
+        reinterpret_cast<char*>(&_impl_.copy_id_) -
+        reinterpret_cast<char*>(&_impl_.party_dungeon_id_)) + sizeof(_impl_.copy_id_));
+  }
+  if (cached_has_bits & 0x0000ff00u) {
+    ::memset(&_impl_.release_version_, 0, static_cast<size_t>(
+        reinterpret_cast<char*>(&_impl_.seed_) -
+        reinterpret_cast<char*>(&_impl_.release_version_)) + sizeof(_impl_.seed_));
+  }
+  if (cached_has_bits & 0x00030000u) {
+    ::memset(&_impl_.admission_record_, 0, static_cast<size_t>(
+        reinterpret_cast<char*>(&_impl_.first_room_) -
+        reinterpret_cast<char*>(&_impl_.admission_record_)) + sizeof(_impl_.first_room_));
+  }
+  clear_history();
+  _impl_._has_bits_.Clear();
+  _internal_metadata_.Clear<std::string>();
+}
+
+const char* PhaseOneFrozenRun::_InternalParse(const char* ptr, ::_pbi::ParseContext* ctx) {
+#define CHK_(x) if (PROTOBUF_PREDICT_FALSE(!(x))) goto failure
+  _Internal::HasBits has_bits{};
+  while (!ctx->Done(&ptr)) {
+    uint32_t tag;
+    ptr = ::_pbi::ReadTag(ptr, &tag);
+    switch (tag >> 3) {
+      // optional uint32 battle_id = 1;
+      case 1:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 8)) {
+          _Internal::set_has_battle_id(&has_bits);
+          _impl_.battle_id_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint32(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // optional uint64 party_dungeon_id = 2;
+      case 2:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 16)) {
+          _Internal::set_has_party_dungeon_id(&has_bits);
+          _impl_.party_dungeon_id_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // optional uint32 battle_service = 3;
+      case 3:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 24)) {
+          _Internal::set_has_battle_service(&has_bits);
+          _impl_.battle_service_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint32(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // optional int32 battle_instance = 4;
+      case 4:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 32)) {
+          _Internal::set_has_battle_instance(&has_bits);
+          _impl_.battle_instance_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint32(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // optional int32 copy_id = 5;
+      case 5:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 40)) {
+          _Internal::set_has_copy_id(&has_bits);
+          _impl_.copy_id_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint32(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // optional .PB.BattleInternal.PhaseOneDifficulty difficulty = 6;
+      case 6:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 48)) {
+          uint64_t val = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+          _internal_set_difficulty(static_cast<::PB::BattleInternal::PhaseOneDifficulty>(val));
+        } else
+          goto handle_unusual;
+        continue;
+      // optional bytes release_fingerprint = 7;
+      case 7:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 58)) {
+          auto str = _internal_mutable_release_fingerprint();
+          ptr = ::_pbi::InlineGreedyStringParser(str, ptr, ctx);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // optional uint64 release_version = 8;
+      case 8:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 64)) {
+          _Internal::set_has_release_version(&has_bits);
+          _impl_.release_version_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // optional uint64 run_generation = 9;
+      case 9:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 72)) {
+          _Internal::set_has_run_generation(&has_bits);
+          _impl_.run_generation_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // optional int64 player_id = 10;
+      case 10:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 80)) {
+          _Internal::set_has_player_id(&has_bits);
+          _impl_.player_id_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // optional int64 character_id = 11;
+      case 11:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 88)) {
+          _Internal::set_has_character_id(&has_bits);
+          _impl_.character_id_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // optional int32 slot = 12;
+      case 12:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 96)) {
+          _Internal::set_has_slot(&has_bits);
+          _impl_.slot_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint32(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // optional uint64 occupancy_generation = 13;
+      case 13:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 104)) {
+          _Internal::set_has_occupancy_generation(&has_bits);
+          _impl_.occupancy_generation_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // optional int32 first_room = 14;
+      case 14:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 112)) {
+          _Internal::set_has_first_room(&has_bits);
+          _impl_.first_room_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint32(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // optional uint64 seed = 15;
+      case 15:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 120)) {
+          _Internal::set_has_seed(&has_bits);
+          _impl_.seed_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // optional bytes inputs_digest = 16;
+      case 16:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 130)) {
+          auto str = _internal_mutable_inputs_digest();
+          ptr = ::_pbi::InlineGreedyStringParser(str, ptr, ctx);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // optional uint64 admission_record = 17;
+      case 17:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 136)) {
+          _Internal::set_has_admission_record(&has_bits);
+          _impl_.admission_record_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // uint64 first_admission_record = 18;
+      case 18:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 144)) {
+          _internal_set_first_admission_record(::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr));
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // .PB.BattleInternal.PhaseOnePriorRelease prior_release = 19;
+      case 19:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 154)) {
+          ptr = ctx->ParseMessage(_internal_mutable_prior_release(), ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // optional bytes player_spec = 20;
+      case 20:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 162)) {
+          auto str = _internal_mutable_player_spec();
+          ptr = ::_pbi::InlineGreedyStringParser(str, ptr, ctx);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      default:
+        goto handle_unusual;
+    }  // switch
+  handle_unusual:
+    if ((tag == 0) || ((tag & 7) == 4)) {
+      CHK_(ptr);
+      ctx->SetLastTag(tag);
+      goto message_done;
+    }
+    ptr = UnknownFieldParse(
+        tag,
+        _internal_metadata_.mutable_unknown_fields<std::string>(),
+        ptr, ctx);
+    CHK_(ptr != nullptr);
+  }  // while
+message_done:
+  _impl_._has_bits_.Or(has_bits);
+  return ptr;
+failure:
+  ptr = nullptr;
+  goto message_done;
+#undef CHK_
+}
+
+uint8_t* PhaseOneFrozenRun::_InternalSerialize(
+    uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const {
+  // @@protoc_insertion_point(serialize_to_array_start:PB.BattleInternal.PhaseOneFrozenRun)
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  // optional uint32 battle_id = 1;
+  if (_internal_has_battle_id()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt32ToArray(1, this->_internal_battle_id(), target);
+  }
+
+  // optional uint64 party_dungeon_id = 2;
+  if (_internal_has_party_dungeon_id()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt64ToArray(2, this->_internal_party_dungeon_id(), target);
+  }
+
+  // optional uint32 battle_service = 3;
+  if (_internal_has_battle_service()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt32ToArray(3, this->_internal_battle_service(), target);
+  }
+
+  // optional int32 battle_instance = 4;
+  if (_internal_has_battle_instance()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteInt32ToArray(4, this->_internal_battle_instance(), target);
+  }
+
+  // optional int32 copy_id = 5;
+  if (_internal_has_copy_id()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteInt32ToArray(5, this->_internal_copy_id(), target);
+  }
+
+  // optional .PB.BattleInternal.PhaseOneDifficulty difficulty = 6;
+  if (_internal_has_difficulty()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteEnumToArray(
+      6, this->_internal_difficulty(), target);
+  }
+
+  // optional bytes release_fingerprint = 7;
+  if (_internal_has_release_fingerprint()) {
+    target = stream->WriteBytesMaybeAliased(
+        7, this->_internal_release_fingerprint(), target);
+  }
+
+  // optional uint64 release_version = 8;
+  if (_internal_has_release_version()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt64ToArray(8, this->_internal_release_version(), target);
+  }
+
+  // optional uint64 run_generation = 9;
+  if (_internal_has_run_generation()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt64ToArray(9, this->_internal_run_generation(), target);
+  }
+
+  // optional int64 player_id = 10;
+  if (_internal_has_player_id()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteInt64ToArray(10, this->_internal_player_id(), target);
+  }
+
+  // optional int64 character_id = 11;
+  if (_internal_has_character_id()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteInt64ToArray(11, this->_internal_character_id(), target);
+  }
+
+  // optional int32 slot = 12;
+  if (_internal_has_slot()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteInt32ToArray(12, this->_internal_slot(), target);
+  }
+
+  // optional uint64 occupancy_generation = 13;
+  if (_internal_has_occupancy_generation()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt64ToArray(13, this->_internal_occupancy_generation(), target);
+  }
+
+  // optional int32 first_room = 14;
+  if (_internal_has_first_room()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteInt32ToArray(14, this->_internal_first_room(), target);
+  }
+
+  // optional uint64 seed = 15;
+  if (_internal_has_seed()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt64ToArray(15, this->_internal_seed(), target);
+  }
+
+  // optional bytes inputs_digest = 16;
+  if (_internal_has_inputs_digest()) {
+    target = stream->WriteBytesMaybeAliased(
+        16, this->_internal_inputs_digest(), target);
+  }
+
+  // optional uint64 admission_record = 17;
+  if (_internal_has_admission_record()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt64ToArray(17, this->_internal_admission_record(), target);
+  }
+
+  // uint64 first_admission_record = 18;
+  if (_internal_has_first_admission_record()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt64ToArray(18, this->_internal_first_admission_record(), target);
+  }
+
+  // .PB.BattleInternal.PhaseOnePriorRelease prior_release = 19;
+  if (_internal_has_prior_release()) {
+    target = ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::
+      InternalWriteMessage(19, _Internal::prior_release(this),
+        _Internal::prior_release(this).GetCachedSize(), target, stream);
+  }
+
+  // optional bytes player_spec = 20;
+  if (_internal_has_player_spec()) {
+    target = stream->WriteBytesMaybeAliased(
+        20, this->_internal_player_spec(), target);
+  }
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    target = stream->WriteRaw(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).data(),
+        static_cast<int>(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size()), target);
+  }
+  // @@protoc_insertion_point(serialize_to_array_end:PB.BattleInternal.PhaseOneFrozenRun)
+  return target;
+}
+
+size_t PhaseOneFrozenRun::ByteSizeLong() const {
+// @@protoc_insertion_point(message_byte_size_start:PB.BattleInternal.PhaseOneFrozenRun)
+  size_t total_size = 0;
+
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  cached_has_bits = _impl_._has_bits_[0];
+  if (cached_has_bits & 0x000000ffu) {
+    // optional bytes release_fingerprint = 7;
+    if (cached_has_bits & 0x00000001u) {
+      total_size += 1 +
+        ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::BytesSize(
+          this->_internal_release_fingerprint());
+    }
+
+    // optional bytes inputs_digest = 16;
+    if (cached_has_bits & 0x00000002u) {
+      total_size += 2 +
+        ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::BytesSize(
+          this->_internal_inputs_digest());
+    }
+
+    // optional bytes player_spec = 20;
+    if (cached_has_bits & 0x00000004u) {
+      total_size += 2 +
+        ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::BytesSize(
+          this->_internal_player_spec());
+    }
+
+    // optional uint64 party_dungeon_id = 2;
+    if (cached_has_bits & 0x00000008u) {
+      total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_party_dungeon_id());
+    }
+
+    // optional uint32 battle_id = 1;
+    if (cached_has_bits & 0x00000010u) {
+      total_size += ::_pbi::WireFormatLite::UInt32SizePlusOne(this->_internal_battle_id());
+    }
+
+    // optional uint32 battle_service = 3;
+    if (cached_has_bits & 0x00000020u) {
+      total_size += ::_pbi::WireFormatLite::UInt32SizePlusOne(this->_internal_battle_service());
+    }
+
+    // optional int32 battle_instance = 4;
+    if (cached_has_bits & 0x00000040u) {
+      total_size += ::_pbi::WireFormatLite::Int32SizePlusOne(this->_internal_battle_instance());
+    }
+
+    // optional int32 copy_id = 5;
+    if (cached_has_bits & 0x00000080u) {
+      total_size += ::_pbi::WireFormatLite::Int32SizePlusOne(this->_internal_copy_id());
+    }
+
+  }
+  if (cached_has_bits & 0x0000ff00u) {
+    // optional uint64 release_version = 8;
+    if (cached_has_bits & 0x00000100u) {
+      total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_release_version());
+    }
+
+    // optional uint64 run_generation = 9;
+    if (cached_has_bits & 0x00000200u) {
+      total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_run_generation());
+    }
+
+    // optional .PB.BattleInternal.PhaseOneDifficulty difficulty = 6;
+    if (cached_has_bits & 0x00000400u) {
+      total_size += 1 +
+        ::_pbi::WireFormatLite::EnumSize(this->_internal_difficulty());
+    }
+
+    // optional int32 slot = 12;
+    if (cached_has_bits & 0x00000800u) {
+      total_size += ::_pbi::WireFormatLite::Int32SizePlusOne(this->_internal_slot());
+    }
+
+    // optional int64 player_id = 10;
+    if (cached_has_bits & 0x00001000u) {
+      total_size += ::_pbi::WireFormatLite::Int64SizePlusOne(this->_internal_player_id());
+    }
+
+    // optional int64 character_id = 11;
+    if (cached_has_bits & 0x00002000u) {
+      total_size += ::_pbi::WireFormatLite::Int64SizePlusOne(this->_internal_character_id());
+    }
+
+    // optional uint64 occupancy_generation = 13;
+    if (cached_has_bits & 0x00004000u) {
+      total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_occupancy_generation());
+    }
+
+    // optional uint64 seed = 15;
+    if (cached_has_bits & 0x00008000u) {
+      total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_seed());
+    }
+
+  }
+  if (cached_has_bits & 0x00030000u) {
+    // optional uint64 admission_record = 17;
+    if (cached_has_bits & 0x00010000u) {
+      total_size += 2 +
+        ::_pbi::WireFormatLite::UInt64Size(
+          this->_internal_admission_record());
+    }
+
+    // optional int32 first_room = 14;
+    if (cached_has_bits & 0x00020000u) {
+      total_size += ::_pbi::WireFormatLite::Int32SizePlusOne(this->_internal_first_room());
+    }
+
+  }
+  switch (history_case()) {
+    // uint64 first_admission_record = 18;
+    case kFirstAdmissionRecord: {
+      total_size += 2 +
+        ::_pbi::WireFormatLite::UInt64Size(
+          this->_internal_first_admission_record());
+      break;
+    }
+    // .PB.BattleInternal.PhaseOnePriorRelease prior_release = 19;
+    case kPriorRelease: {
+      total_size += 2 +
+        ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::MessageSize(
+          *_impl_.history_.prior_release_);
+      break;
+    }
+    case HISTORY_NOT_SET: {
+      break;
+    }
+  }
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    total_size += _internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size();
+  }
+  int cached_size = ::_pbi::ToCachedSize(total_size);
+  SetCachedSize(cached_size);
+  return total_size;
+}
+
+void PhaseOneFrozenRun::CheckTypeAndMergeFrom(
+    const ::PROTOBUF_NAMESPACE_ID::MessageLite& from) {
+  MergeFrom(*::_pbi::DownCast<const PhaseOneFrozenRun*>(
+      &from));
+}
+
+void PhaseOneFrozenRun::MergeFrom(const PhaseOneFrozenRun& from) {
+  PhaseOneFrozenRun* const _this = this;
+  // @@protoc_insertion_point(class_specific_merge_from_start:PB.BattleInternal.PhaseOneFrozenRun)
+  GOOGLE_DCHECK_NE(&from, _this);
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  cached_has_bits = from._impl_._has_bits_[0];
+  if (cached_has_bits & 0x000000ffu) {
+    if (cached_has_bits & 0x00000001u) {
+      _this->_internal_set_release_fingerprint(from._internal_release_fingerprint());
+    }
+    if (cached_has_bits & 0x00000002u) {
+      _this->_internal_set_inputs_digest(from._internal_inputs_digest());
+    }
+    if (cached_has_bits & 0x00000004u) {
+      _this->_internal_set_player_spec(from._internal_player_spec());
+    }
+    if (cached_has_bits & 0x00000008u) {
+      _this->_impl_.party_dungeon_id_ = from._impl_.party_dungeon_id_;
+    }
+    if (cached_has_bits & 0x00000010u) {
+      _this->_impl_.battle_id_ = from._impl_.battle_id_;
+    }
+    if (cached_has_bits & 0x00000020u) {
+      _this->_impl_.battle_service_ = from._impl_.battle_service_;
+    }
+    if (cached_has_bits & 0x00000040u) {
+      _this->_impl_.battle_instance_ = from._impl_.battle_instance_;
+    }
+    if (cached_has_bits & 0x00000080u) {
+      _this->_impl_.copy_id_ = from._impl_.copy_id_;
+    }
+    _this->_impl_._has_bits_[0] |= cached_has_bits;
+  }
+  if (cached_has_bits & 0x0000ff00u) {
+    if (cached_has_bits & 0x00000100u) {
+      _this->_impl_.release_version_ = from._impl_.release_version_;
+    }
+    if (cached_has_bits & 0x00000200u) {
+      _this->_impl_.run_generation_ = from._impl_.run_generation_;
+    }
+    if (cached_has_bits & 0x00000400u) {
+      _this->_impl_.difficulty_ = from._impl_.difficulty_;
+    }
+    if (cached_has_bits & 0x00000800u) {
+      _this->_impl_.slot_ = from._impl_.slot_;
+    }
+    if (cached_has_bits & 0x00001000u) {
+      _this->_impl_.player_id_ = from._impl_.player_id_;
+    }
+    if (cached_has_bits & 0x00002000u) {
+      _this->_impl_.character_id_ = from._impl_.character_id_;
+    }
+    if (cached_has_bits & 0x00004000u) {
+      _this->_impl_.occupancy_generation_ = from._impl_.occupancy_generation_;
+    }
+    if (cached_has_bits & 0x00008000u) {
+      _this->_impl_.seed_ = from._impl_.seed_;
+    }
+    _this->_impl_._has_bits_[0] |= cached_has_bits;
+  }
+  if (cached_has_bits & 0x00030000u) {
+    if (cached_has_bits & 0x00010000u) {
+      _this->_impl_.admission_record_ = from._impl_.admission_record_;
+    }
+    if (cached_has_bits & 0x00020000u) {
+      _this->_impl_.first_room_ = from._impl_.first_room_;
+    }
+    _this->_impl_._has_bits_[0] |= cached_has_bits;
+  }
+  switch (from.history_case()) {
+    case kFirstAdmissionRecord: {
+      _this->_internal_set_first_admission_record(from._internal_first_admission_record());
+      break;
+    }
+    case kPriorRelease: {
+      _this->_internal_mutable_prior_release()->::PB::BattleInternal::PhaseOnePriorRelease::MergeFrom(
+          from._internal_prior_release());
+      break;
+    }
+    case HISTORY_NOT_SET: {
+      break;
+    }
+  }
+  _this->_internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+}
+
+void PhaseOneFrozenRun::CopyFrom(const PhaseOneFrozenRun& from) {
+// @@protoc_insertion_point(class_specific_copy_from_start:PB.BattleInternal.PhaseOneFrozenRun)
+  if (&from == this) return;
+  Clear();
+  MergeFrom(from);
+}
+
+bool PhaseOneFrozenRun::IsInitialized() const {
+  return true;
+}
+
+void PhaseOneFrozenRun::InternalSwap(PhaseOneFrozenRun* other) {
+  using std::swap;
+  auto* lhs_arena = GetArenaForAllocation();
+  auto* rhs_arena = other->GetArenaForAllocation();
+  _internal_metadata_.InternalSwap(&other->_internal_metadata_);
+  swap(_impl_._has_bits_[0], other->_impl_._has_bits_[0]);
+  ::PROTOBUF_NAMESPACE_ID::internal::ArenaStringPtr::InternalSwap(
+      &_impl_.release_fingerprint_, lhs_arena,
+      &other->_impl_.release_fingerprint_, rhs_arena
+  );
+  ::PROTOBUF_NAMESPACE_ID::internal::ArenaStringPtr::InternalSwap(
+      &_impl_.inputs_digest_, lhs_arena,
+      &other->_impl_.inputs_digest_, rhs_arena
+  );
+  ::PROTOBUF_NAMESPACE_ID::internal::ArenaStringPtr::InternalSwap(
+      &_impl_.player_spec_, lhs_arena,
+      &other->_impl_.player_spec_, rhs_arena
+  );
+  ::PROTOBUF_NAMESPACE_ID::internal::memswap<
+      PROTOBUF_FIELD_OFFSET(PhaseOneFrozenRun, _impl_.first_room_)
+      + sizeof(PhaseOneFrozenRun::_impl_.first_room_)
+      - PROTOBUF_FIELD_OFFSET(PhaseOneFrozenRun, _impl_.party_dungeon_id_)>(
+          reinterpret_cast<char*>(&_impl_.party_dungeon_id_),
+          reinterpret_cast<char*>(&other->_impl_.party_dungeon_id_));
+  swap(_impl_.history_, other->_impl_.history_);
+  swap(_impl_._oneof_case_[0], other->_impl_._oneof_case_[0]);
+}
+
+std::string PhaseOneFrozenRun::GetTypeName() const {
+  return "PB.BattleInternal.PhaseOneFrozenRun";
+}
+
+
+// ===================================================================
+
+class PhaseOneOpening::_Internal {
+ public:
+  using HasBits = decltype(std::declval<PhaseOneOpening>()._impl_._has_bits_);
+  static const ::PB::BattleInternal::PhaseOneFrozenRun& run(const PhaseOneOpening* msg);
+  static const ::PB::BattleInternal::BattleCreateReq& create(const PhaseOneOpening* msg);
+  static void set_has_pvp(HasBits* has_bits) {
+    (*has_bits)[0] |= 1u;
+  }
+};
+
+const ::PB::BattleInternal::PhaseOneFrozenRun&
+PhaseOneOpening::_Internal::run(const PhaseOneOpening* msg) {
+  return *msg->_impl_.run_;
+}
+const ::PB::BattleInternal::BattleCreateReq&
+PhaseOneOpening::_Internal::create(const PhaseOneOpening* msg) {
+  return *msg->_impl_.create_;
+}
+PhaseOneOpening::PhaseOneOpening(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                         bool is_message_owned)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite(arena, is_message_owned) {
+  SharedCtor(arena, is_message_owned);
+  // @@protoc_insertion_point(arena_constructor:PB.BattleInternal.PhaseOneOpening)
+}
+PhaseOneOpening::PhaseOneOpening(const PhaseOneOpening& from)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite() {
+  PhaseOneOpening* const _this = this; (void)_this;
+  new (&_impl_) Impl_{
+      decltype(_impl_._has_bits_){from._impl_._has_bits_}
+    , /*decltype(_impl_._cached_size_)*/{}
+    , decltype(_impl_.run_){nullptr}
+    , decltype(_impl_.create_){nullptr}
+    , decltype(_impl_.pvp_){}};
+
+  _internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+  if (from._internal_has_run()) {
+    _this->_impl_.run_ = new ::PB::BattleInternal::PhaseOneFrozenRun(*from._impl_.run_);
+  }
+  if (from._internal_has_create()) {
+    _this->_impl_.create_ = new ::PB::BattleInternal::BattleCreateReq(*from._impl_.create_);
+  }
+  _this->_impl_.pvp_ = from._impl_.pvp_;
+  // @@protoc_insertion_point(copy_constructor:PB.BattleInternal.PhaseOneOpening)
+}
+
+inline void PhaseOneOpening::SharedCtor(
+    ::_pb::Arena* arena, bool is_message_owned) {
+  (void)arena;
+  (void)is_message_owned;
+  new (&_impl_) Impl_{
+      decltype(_impl_._has_bits_){}
+    , /*decltype(_impl_._cached_size_)*/{}
+    , decltype(_impl_.run_){nullptr}
+    , decltype(_impl_.create_){nullptr}
+    , decltype(_impl_.pvp_){false}
+  };
+}
+
+PhaseOneOpening::~PhaseOneOpening() {
+  // @@protoc_insertion_point(destructor:PB.BattleInternal.PhaseOneOpening)
+  if (auto *arena = _internal_metadata_.DeleteReturnArena<std::string>()) {
+  (void)arena;
+    return;
+  }
+  SharedDtor();
+}
+
+inline void PhaseOneOpening::SharedDtor() {
+  GOOGLE_DCHECK(GetArenaForAllocation() == nullptr);
+  if (this != internal_default_instance()) delete _impl_.run_;
+  if (this != internal_default_instance()) delete _impl_.create_;
+}
+
+void PhaseOneOpening::SetCachedSize(int size) const {
+  _impl_._cached_size_.Set(size);
+}
+
+void PhaseOneOpening::Clear() {
+// @@protoc_insertion_point(message_clear_start:PB.BattleInternal.PhaseOneOpening)
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  if (GetArenaForAllocation() == nullptr && _impl_.run_ != nullptr) {
+    delete _impl_.run_;
+  }
+  _impl_.run_ = nullptr;
+  if (GetArenaForAllocation() == nullptr && _impl_.create_ != nullptr) {
+    delete _impl_.create_;
+  }
+  _impl_.create_ = nullptr;
+  _impl_.pvp_ = false;
+  _impl_._has_bits_.Clear();
+  _internal_metadata_.Clear<std::string>();
+}
+
+const char* PhaseOneOpening::_InternalParse(const char* ptr, ::_pbi::ParseContext* ctx) {
+#define CHK_(x) if (PROTOBUF_PREDICT_FALSE(!(x))) goto failure
+  _Internal::HasBits has_bits{};
+  while (!ctx->Done(&ptr)) {
+    uint32_t tag;
+    ptr = ::_pbi::ReadTag(ptr, &tag);
+    switch (tag >> 3) {
+      // .PB.BattleInternal.PhaseOneFrozenRun run = 1;
+      case 1:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 10)) {
+          ptr = ctx->ParseMessage(_internal_mutable_run(), ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // .PB.BattleInternal.BattleCreateReq create = 2;
+      case 2:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 18)) {
+          ptr = ctx->ParseMessage(_internal_mutable_create(), ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // optional bool pvp = 3;
+      case 3:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 24)) {
+          _Internal::set_has_pvp(&has_bits);
+          _impl_.pvp_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      default:
+        goto handle_unusual;
+    }  // switch
+  handle_unusual:
+    if ((tag == 0) || ((tag & 7) == 4)) {
+      CHK_(ptr);
+      ctx->SetLastTag(tag);
+      goto message_done;
+    }
+    ptr = UnknownFieldParse(
+        tag,
+        _internal_metadata_.mutable_unknown_fields<std::string>(),
+        ptr, ctx);
+    CHK_(ptr != nullptr);
+  }  // while
+message_done:
+  _impl_._has_bits_.Or(has_bits);
+  return ptr;
+failure:
+  ptr = nullptr;
+  goto message_done;
+#undef CHK_
+}
+
+uint8_t* PhaseOneOpening::_InternalSerialize(
+    uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const {
+  // @@protoc_insertion_point(serialize_to_array_start:PB.BattleInternal.PhaseOneOpening)
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  // .PB.BattleInternal.PhaseOneFrozenRun run = 1;
+  if (this->_internal_has_run()) {
+    target = ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::
+      InternalWriteMessage(1, _Internal::run(this),
+        _Internal::run(this).GetCachedSize(), target, stream);
+  }
+
+  // .PB.BattleInternal.BattleCreateReq create = 2;
+  if (this->_internal_has_create()) {
+    target = ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::
+      InternalWriteMessage(2, _Internal::create(this),
+        _Internal::create(this).GetCachedSize(), target, stream);
+  }
+
+  // optional bool pvp = 3;
+  if (_internal_has_pvp()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteBoolToArray(3, this->_internal_pvp(), target);
+  }
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    target = stream->WriteRaw(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).data(),
+        static_cast<int>(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size()), target);
+  }
+  // @@protoc_insertion_point(serialize_to_array_end:PB.BattleInternal.PhaseOneOpening)
+  return target;
+}
+
+size_t PhaseOneOpening::ByteSizeLong() const {
+// @@protoc_insertion_point(message_byte_size_start:PB.BattleInternal.PhaseOneOpening)
+  size_t total_size = 0;
+
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  // .PB.BattleInternal.PhaseOneFrozenRun run = 1;
+  if (this->_internal_has_run()) {
+    total_size += 1 +
+      ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::MessageSize(
+        *_impl_.run_);
+  }
+
+  // .PB.BattleInternal.BattleCreateReq create = 2;
+  if (this->_internal_has_create()) {
+    total_size += 1 +
+      ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::MessageSize(
+        *_impl_.create_);
+  }
+
+  // optional bool pvp = 3;
+  cached_has_bits = _impl_._has_bits_[0];
+  if (cached_has_bits & 0x00000001u) {
+    total_size += 1 + 1;
+  }
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    total_size += _internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size();
+  }
+  int cached_size = ::_pbi::ToCachedSize(total_size);
+  SetCachedSize(cached_size);
+  return total_size;
+}
+
+void PhaseOneOpening::CheckTypeAndMergeFrom(
+    const ::PROTOBUF_NAMESPACE_ID::MessageLite& from) {
+  MergeFrom(*::_pbi::DownCast<const PhaseOneOpening*>(
+      &from));
+}
+
+void PhaseOneOpening::MergeFrom(const PhaseOneOpening& from) {
+  PhaseOneOpening* const _this = this;
+  // @@protoc_insertion_point(class_specific_merge_from_start:PB.BattleInternal.PhaseOneOpening)
+  GOOGLE_DCHECK_NE(&from, _this);
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  if (from._internal_has_run()) {
+    _this->_internal_mutable_run()->::PB::BattleInternal::PhaseOneFrozenRun::MergeFrom(
+        from._internal_run());
+  }
+  if (from._internal_has_create()) {
+    _this->_internal_mutable_create()->::PB::BattleInternal::BattleCreateReq::MergeFrom(
+        from._internal_create());
+  }
+  if (from._internal_has_pvp()) {
+    _this->_internal_set_pvp(from._internal_pvp());
+  }
+  _this->_internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+}
+
+void PhaseOneOpening::CopyFrom(const PhaseOneOpening& from) {
+// @@protoc_insertion_point(class_specific_copy_from_start:PB.BattleInternal.PhaseOneOpening)
+  if (&from == this) return;
+  Clear();
+  MergeFrom(from);
+}
+
+bool PhaseOneOpening::IsInitialized() const {
+  return true;
+}
+
+void PhaseOneOpening::InternalSwap(PhaseOneOpening* other) {
+  using std::swap;
+  _internal_metadata_.InternalSwap(&other->_internal_metadata_);
+  swap(_impl_._has_bits_[0], other->_impl_._has_bits_[0]);
+  ::PROTOBUF_NAMESPACE_ID::internal::memswap<
+      PROTOBUF_FIELD_OFFSET(PhaseOneOpening, _impl_.pvp_)
+      + sizeof(PhaseOneOpening::_impl_.pvp_)
+      - PROTOBUF_FIELD_OFFSET(PhaseOneOpening, _impl_.run_)>(
+          reinterpret_cast<char*>(&_impl_.run_),
+          reinterpret_cast<char*>(&other->_impl_.run_));
+}
+
+std::string PhaseOneOpening::GetTypeName() const {
+  return "PB.BattleInternal.PhaseOneOpening";
+}
+
+
+// ===================================================================
+
+class PhaseOneVictorySeat::_Internal {
+ public:
+  using HasBits = decltype(std::declval<PhaseOneVictorySeat>()._impl_._has_bits_);
+  static void set_has_player_id(HasBits* has_bits) {
+    (*has_bits)[0] |= 1u;
+  }
+  static void set_has_character_id(HasBits* has_bits) {
+    (*has_bits)[0] |= 2u;
+  }
+  static void set_has_slot(HasBits* has_bits) {
+    (*has_bits)[0] |= 4u;
+  }
+  static void set_has_present_at_lock(HasBits* has_bits) {
+    (*has_bits)[0] |= 8u;
+  }
+};
+
+PhaseOneVictorySeat::PhaseOneVictorySeat(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                         bool is_message_owned)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite(arena, is_message_owned) {
+  SharedCtor(arena, is_message_owned);
+  // @@protoc_insertion_point(arena_constructor:PB.BattleInternal.PhaseOneVictorySeat)
+}
+PhaseOneVictorySeat::PhaseOneVictorySeat(const PhaseOneVictorySeat& from)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite() {
+  PhaseOneVictorySeat* const _this = this; (void)_this;
+  new (&_impl_) Impl_{
+      decltype(_impl_._has_bits_){from._impl_._has_bits_}
+    , /*decltype(_impl_._cached_size_)*/{}
+    , decltype(_impl_.player_id_){}
+    , decltype(_impl_.character_id_){}
+    , decltype(_impl_.slot_){}
+    , decltype(_impl_.present_at_lock_){}};
+
+  _internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+  ::memcpy(&_impl_.player_id_, &from._impl_.player_id_,
+    static_cast<size_t>(reinterpret_cast<char*>(&_impl_.present_at_lock_) -
+    reinterpret_cast<char*>(&_impl_.player_id_)) + sizeof(_impl_.present_at_lock_));
+  // @@protoc_insertion_point(copy_constructor:PB.BattleInternal.PhaseOneVictorySeat)
+}
+
+inline void PhaseOneVictorySeat::SharedCtor(
+    ::_pb::Arena* arena, bool is_message_owned) {
+  (void)arena;
+  (void)is_message_owned;
+  new (&_impl_) Impl_{
+      decltype(_impl_._has_bits_){}
+    , /*decltype(_impl_._cached_size_)*/{}
+    , decltype(_impl_.player_id_){int64_t{0}}
+    , decltype(_impl_.character_id_){int64_t{0}}
+    , decltype(_impl_.slot_){0}
+    , decltype(_impl_.present_at_lock_){false}
+  };
+}
+
+PhaseOneVictorySeat::~PhaseOneVictorySeat() {
+  // @@protoc_insertion_point(destructor:PB.BattleInternal.PhaseOneVictorySeat)
+  if (auto *arena = _internal_metadata_.DeleteReturnArena<std::string>()) {
+  (void)arena;
+    return;
+  }
+  SharedDtor();
+}
+
+inline void PhaseOneVictorySeat::SharedDtor() {
+  GOOGLE_DCHECK(GetArenaForAllocation() == nullptr);
+}
+
+void PhaseOneVictorySeat::SetCachedSize(int size) const {
+  _impl_._cached_size_.Set(size);
+}
+
+void PhaseOneVictorySeat::Clear() {
+// @@protoc_insertion_point(message_clear_start:PB.BattleInternal.PhaseOneVictorySeat)
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  cached_has_bits = _impl_._has_bits_[0];
+  if (cached_has_bits & 0x0000000fu) {
+    ::memset(&_impl_.player_id_, 0, static_cast<size_t>(
+        reinterpret_cast<char*>(&_impl_.present_at_lock_) -
+        reinterpret_cast<char*>(&_impl_.player_id_)) + sizeof(_impl_.present_at_lock_));
+  }
+  _impl_._has_bits_.Clear();
+  _internal_metadata_.Clear<std::string>();
+}
+
+const char* PhaseOneVictorySeat::_InternalParse(const char* ptr, ::_pbi::ParseContext* ctx) {
+#define CHK_(x) if (PROTOBUF_PREDICT_FALSE(!(x))) goto failure
+  _Internal::HasBits has_bits{};
+  while (!ctx->Done(&ptr)) {
+    uint32_t tag;
+    ptr = ::_pbi::ReadTag(ptr, &tag);
+    switch (tag >> 3) {
+      // optional int64 player_id = 1;
+      case 1:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 8)) {
+          _Internal::set_has_player_id(&has_bits);
+          _impl_.player_id_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // optional int64 character_id = 2;
+      case 2:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 16)) {
+          _Internal::set_has_character_id(&has_bits);
+          _impl_.character_id_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // optional int32 slot = 3;
+      case 3:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 24)) {
+          _Internal::set_has_slot(&has_bits);
+          _impl_.slot_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint32(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // optional bool present_at_lock = 4;
+      case 4:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 32)) {
+          _Internal::set_has_present_at_lock(&has_bits);
+          _impl_.present_at_lock_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      default:
+        goto handle_unusual;
+    }  // switch
+  handle_unusual:
+    if ((tag == 0) || ((tag & 7) == 4)) {
+      CHK_(ptr);
+      ctx->SetLastTag(tag);
+      goto message_done;
+    }
+    ptr = UnknownFieldParse(
+        tag,
+        _internal_metadata_.mutable_unknown_fields<std::string>(),
+        ptr, ctx);
+    CHK_(ptr != nullptr);
+  }  // while
+message_done:
+  _impl_._has_bits_.Or(has_bits);
+  return ptr;
+failure:
+  ptr = nullptr;
+  goto message_done;
+#undef CHK_
+}
+
+uint8_t* PhaseOneVictorySeat::_InternalSerialize(
+    uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const {
+  // @@protoc_insertion_point(serialize_to_array_start:PB.BattleInternal.PhaseOneVictorySeat)
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  // optional int64 player_id = 1;
+  if (_internal_has_player_id()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteInt64ToArray(1, this->_internal_player_id(), target);
+  }
+
+  // optional int64 character_id = 2;
+  if (_internal_has_character_id()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteInt64ToArray(2, this->_internal_character_id(), target);
+  }
+
+  // optional int32 slot = 3;
+  if (_internal_has_slot()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteInt32ToArray(3, this->_internal_slot(), target);
+  }
+
+  // optional bool present_at_lock = 4;
+  if (_internal_has_present_at_lock()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteBoolToArray(4, this->_internal_present_at_lock(), target);
+  }
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    target = stream->WriteRaw(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).data(),
+        static_cast<int>(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size()), target);
+  }
+  // @@protoc_insertion_point(serialize_to_array_end:PB.BattleInternal.PhaseOneVictorySeat)
+  return target;
+}
+
+size_t PhaseOneVictorySeat::ByteSizeLong() const {
+// @@protoc_insertion_point(message_byte_size_start:PB.BattleInternal.PhaseOneVictorySeat)
+  size_t total_size = 0;
+
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  cached_has_bits = _impl_._has_bits_[0];
+  if (cached_has_bits & 0x0000000fu) {
+    // optional int64 player_id = 1;
+    if (cached_has_bits & 0x00000001u) {
+      total_size += ::_pbi::WireFormatLite::Int64SizePlusOne(this->_internal_player_id());
+    }
+
+    // optional int64 character_id = 2;
+    if (cached_has_bits & 0x00000002u) {
+      total_size += ::_pbi::WireFormatLite::Int64SizePlusOne(this->_internal_character_id());
+    }
+
+    // optional int32 slot = 3;
+    if (cached_has_bits & 0x00000004u) {
+      total_size += ::_pbi::WireFormatLite::Int32SizePlusOne(this->_internal_slot());
+    }
+
+    // optional bool present_at_lock = 4;
+    if (cached_has_bits & 0x00000008u) {
+      total_size += 1 + 1;
+    }
+
+  }
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    total_size += _internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size();
+  }
+  int cached_size = ::_pbi::ToCachedSize(total_size);
+  SetCachedSize(cached_size);
+  return total_size;
+}
+
+void PhaseOneVictorySeat::CheckTypeAndMergeFrom(
+    const ::PROTOBUF_NAMESPACE_ID::MessageLite& from) {
+  MergeFrom(*::_pbi::DownCast<const PhaseOneVictorySeat*>(
+      &from));
+}
+
+void PhaseOneVictorySeat::MergeFrom(const PhaseOneVictorySeat& from) {
+  PhaseOneVictorySeat* const _this = this;
+  // @@protoc_insertion_point(class_specific_merge_from_start:PB.BattleInternal.PhaseOneVictorySeat)
+  GOOGLE_DCHECK_NE(&from, _this);
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  cached_has_bits = from._impl_._has_bits_[0];
+  if (cached_has_bits & 0x0000000fu) {
+    if (cached_has_bits & 0x00000001u) {
+      _this->_impl_.player_id_ = from._impl_.player_id_;
+    }
+    if (cached_has_bits & 0x00000002u) {
+      _this->_impl_.character_id_ = from._impl_.character_id_;
+    }
+    if (cached_has_bits & 0x00000004u) {
+      _this->_impl_.slot_ = from._impl_.slot_;
+    }
+    if (cached_has_bits & 0x00000008u) {
+      _this->_impl_.present_at_lock_ = from._impl_.present_at_lock_;
+    }
+    _this->_impl_._has_bits_[0] |= cached_has_bits;
+  }
+  _this->_internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+}
+
+void PhaseOneVictorySeat::CopyFrom(const PhaseOneVictorySeat& from) {
+// @@protoc_insertion_point(class_specific_copy_from_start:PB.BattleInternal.PhaseOneVictorySeat)
+  if (&from == this) return;
+  Clear();
+  MergeFrom(from);
+}
+
+bool PhaseOneVictorySeat::IsInitialized() const {
+  return true;
+}
+
+void PhaseOneVictorySeat::InternalSwap(PhaseOneVictorySeat* other) {
+  using std::swap;
+  _internal_metadata_.InternalSwap(&other->_internal_metadata_);
+  swap(_impl_._has_bits_[0], other->_impl_._has_bits_[0]);
+  ::PROTOBUF_NAMESPACE_ID::internal::memswap<
+      PROTOBUF_FIELD_OFFSET(PhaseOneVictorySeat, _impl_.present_at_lock_)
+      + sizeof(PhaseOneVictorySeat::_impl_.present_at_lock_)
+      - PROTOBUF_FIELD_OFFSET(PhaseOneVictorySeat, _impl_.player_id_)>(
+          reinterpret_cast<char*>(&_impl_.player_id_),
+          reinterpret_cast<char*>(&other->_impl_.player_id_));
+}
+
+std::string PhaseOneVictorySeat::GetTypeName() const {
+  return "PB.BattleInternal.PhaseOneVictorySeat";
+}
+
+
+// ===================================================================
+
+class PhaseOneVictory::_Internal {
+ public:
+  using HasBits = decltype(std::declval<PhaseOneVictory>()._impl_._has_bits_);
+  static void set_has_lock_frame(HasBits* has_bits) {
+    (*has_bits)[0] |= 1u;
+  }
+};
+
+PhaseOneVictory::PhaseOneVictory(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                         bool is_message_owned)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite(arena, is_message_owned) {
+  SharedCtor(arena, is_message_owned);
+  // @@protoc_insertion_point(arena_constructor:PB.BattleInternal.PhaseOneVictory)
+}
+PhaseOneVictory::PhaseOneVictory(const PhaseOneVictory& from)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite() {
+  PhaseOneVictory* const _this = this; (void)_this;
+  new (&_impl_) Impl_{
+      decltype(_impl_._has_bits_){from._impl_._has_bits_}
+    , /*decltype(_impl_._cached_size_)*/{}
+    , decltype(_impl_.seats_){from._impl_.seats_}
+    , decltype(_impl_.lock_frame_){}};
+
+  _internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+  _this->_impl_.lock_frame_ = from._impl_.lock_frame_;
+  // @@protoc_insertion_point(copy_constructor:PB.BattleInternal.PhaseOneVictory)
+}
+
+inline void PhaseOneVictory::SharedCtor(
+    ::_pb::Arena* arena, bool is_message_owned) {
+  (void)arena;
+  (void)is_message_owned;
+  new (&_impl_) Impl_{
+      decltype(_impl_._has_bits_){}
+    , /*decltype(_impl_._cached_size_)*/{}
+    , decltype(_impl_.seats_){arena}
+    , decltype(_impl_.lock_frame_){uint64_t{0u}}
+  };
+}
+
+PhaseOneVictory::~PhaseOneVictory() {
+  // @@protoc_insertion_point(destructor:PB.BattleInternal.PhaseOneVictory)
+  if (auto *arena = _internal_metadata_.DeleteReturnArena<std::string>()) {
+  (void)arena;
+    return;
+  }
+  SharedDtor();
+}
+
+inline void PhaseOneVictory::SharedDtor() {
+  GOOGLE_DCHECK(GetArenaForAllocation() == nullptr);
+  _impl_.seats_.~RepeatedPtrField();
+}
+
+void PhaseOneVictory::SetCachedSize(int size) const {
+  _impl_._cached_size_.Set(size);
+}
+
+void PhaseOneVictory::Clear() {
+// @@protoc_insertion_point(message_clear_start:PB.BattleInternal.PhaseOneVictory)
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  _impl_.seats_.Clear();
+  _impl_.lock_frame_ = uint64_t{0u};
+  _impl_._has_bits_.Clear();
+  _internal_metadata_.Clear<std::string>();
+}
+
+const char* PhaseOneVictory::_InternalParse(const char* ptr, ::_pbi::ParseContext* ctx) {
+#define CHK_(x) if (PROTOBUF_PREDICT_FALSE(!(x))) goto failure
+  _Internal::HasBits has_bits{};
+  while (!ctx->Done(&ptr)) {
+    uint32_t tag;
+    ptr = ::_pbi::ReadTag(ptr, &tag);
+    switch (tag >> 3) {
+      // optional uint64 lock_frame = 1;
+      case 1:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 8)) {
+          _Internal::set_has_lock_frame(&has_bits);
+          _impl_.lock_frame_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // repeated .PB.BattleInternal.PhaseOneVictorySeat seats = 2;
+      case 2:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 18)) {
+          ptr -= 1;
+          do {
+            ptr += 1;
+            ptr = ctx->ParseMessage(_internal_add_seats(), ptr);
+            CHK_(ptr);
+            if (!ctx->DataAvailable(ptr)) break;
+          } while (::PROTOBUF_NAMESPACE_ID::internal::ExpectTag<18>(ptr));
+        } else
+          goto handle_unusual;
+        continue;
+      default:
+        goto handle_unusual;
+    }  // switch
+  handle_unusual:
+    if ((tag == 0) || ((tag & 7) == 4)) {
+      CHK_(ptr);
+      ctx->SetLastTag(tag);
+      goto message_done;
+    }
+    ptr = UnknownFieldParse(
+        tag,
+        _internal_metadata_.mutable_unknown_fields<std::string>(),
+        ptr, ctx);
+    CHK_(ptr != nullptr);
+  }  // while
+message_done:
+  _impl_._has_bits_.Or(has_bits);
+  return ptr;
+failure:
+  ptr = nullptr;
+  goto message_done;
+#undef CHK_
+}
+
+uint8_t* PhaseOneVictory::_InternalSerialize(
+    uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const {
+  // @@protoc_insertion_point(serialize_to_array_start:PB.BattleInternal.PhaseOneVictory)
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  // optional uint64 lock_frame = 1;
+  if (_internal_has_lock_frame()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt64ToArray(1, this->_internal_lock_frame(), target);
+  }
+
+  // repeated .PB.BattleInternal.PhaseOneVictorySeat seats = 2;
+  for (unsigned i = 0,
+      n = static_cast<unsigned>(this->_internal_seats_size()); i < n; i++) {
+    const auto& repfield = this->_internal_seats(i);
+    target = ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::
+        InternalWriteMessage(2, repfield, repfield.GetCachedSize(), target, stream);
+  }
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    target = stream->WriteRaw(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).data(),
+        static_cast<int>(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size()), target);
+  }
+  // @@protoc_insertion_point(serialize_to_array_end:PB.BattleInternal.PhaseOneVictory)
+  return target;
+}
+
+size_t PhaseOneVictory::ByteSizeLong() const {
+// @@protoc_insertion_point(message_byte_size_start:PB.BattleInternal.PhaseOneVictory)
+  size_t total_size = 0;
+
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  // repeated .PB.BattleInternal.PhaseOneVictorySeat seats = 2;
+  total_size += 1UL * this->_internal_seats_size();
+  for (const auto& msg : this->_impl_.seats_) {
+    total_size +=
+      ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::MessageSize(msg);
+  }
+
+  // optional uint64 lock_frame = 1;
+  cached_has_bits = _impl_._has_bits_[0];
+  if (cached_has_bits & 0x00000001u) {
+    total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_lock_frame());
+  }
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    total_size += _internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size();
+  }
+  int cached_size = ::_pbi::ToCachedSize(total_size);
+  SetCachedSize(cached_size);
+  return total_size;
+}
+
+void PhaseOneVictory::CheckTypeAndMergeFrom(
+    const ::PROTOBUF_NAMESPACE_ID::MessageLite& from) {
+  MergeFrom(*::_pbi::DownCast<const PhaseOneVictory*>(
+      &from));
+}
+
+void PhaseOneVictory::MergeFrom(const PhaseOneVictory& from) {
+  PhaseOneVictory* const _this = this;
+  // @@protoc_insertion_point(class_specific_merge_from_start:PB.BattleInternal.PhaseOneVictory)
+  GOOGLE_DCHECK_NE(&from, _this);
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  _this->_impl_.seats_.MergeFrom(from._impl_.seats_);
+  if (from._internal_has_lock_frame()) {
+    _this->_internal_set_lock_frame(from._internal_lock_frame());
+  }
+  _this->_internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+}
+
+void PhaseOneVictory::CopyFrom(const PhaseOneVictory& from) {
+// @@protoc_insertion_point(class_specific_copy_from_start:PB.BattleInternal.PhaseOneVictory)
+  if (&from == this) return;
+  Clear();
+  MergeFrom(from);
+}
+
+bool PhaseOneVictory::IsInitialized() const {
+  return true;
+}
+
+void PhaseOneVictory::InternalSwap(PhaseOneVictory* other) {
+  using std::swap;
+  _internal_metadata_.InternalSwap(&other->_internal_metadata_);
+  swap(_impl_._has_bits_[0], other->_impl_._has_bits_[0]);
+  _impl_.seats_.InternalSwap(&other->_impl_.seats_);
+  swap(_impl_.lock_frame_, other->_impl_.lock_frame_);
+}
+
+std::string PhaseOneVictory::GetTypeName() const {
+  return "PB.BattleInternal.PhaseOneVictory";
+}
+
+
+// ===================================================================
+
+class PhaseOneFailure::_Internal {
+ public:
+};
+
+PhaseOneFailure::PhaseOneFailure(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                         bool is_message_owned)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite(arena, is_message_owned) {
+  SharedCtor(arena, is_message_owned);
+  // @@protoc_insertion_point(arena_constructor:PB.BattleInternal.PhaseOneFailure)
+}
+PhaseOneFailure::PhaseOneFailure(const PhaseOneFailure& from)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite() {
+  PhaseOneFailure* const _this = this; (void)_this;
+  new (&_impl_) Impl_{
+      /*decltype(_impl_._cached_size_)*/{}};
+
+  _internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+  // @@protoc_insertion_point(copy_constructor:PB.BattleInternal.PhaseOneFailure)
+}
+
+inline void PhaseOneFailure::SharedCtor(
+    ::_pb::Arena* arena, bool is_message_owned) {
+  (void)arena;
+  (void)is_message_owned;
+  new (&_impl_) Impl_{
+      /*decltype(_impl_._cached_size_)*/{}
+  };
+}
+
+PhaseOneFailure::~PhaseOneFailure() {
+  // @@protoc_insertion_point(destructor:PB.BattleInternal.PhaseOneFailure)
+  if (auto *arena = _internal_metadata_.DeleteReturnArena<std::string>()) {
+  (void)arena;
+    return;
+  }
+  SharedDtor();
+}
+
+inline void PhaseOneFailure::SharedDtor() {
+  GOOGLE_DCHECK(GetArenaForAllocation() == nullptr);
+}
+
+void PhaseOneFailure::SetCachedSize(int size) const {
+  _impl_._cached_size_.Set(size);
+}
+
+void PhaseOneFailure::Clear() {
+// @@protoc_insertion_point(message_clear_start:PB.BattleInternal.PhaseOneFailure)
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  _internal_metadata_.Clear<std::string>();
+}
+
+const char* PhaseOneFailure::_InternalParse(const char* ptr, ::_pbi::ParseContext* ctx) {
+#define CHK_(x) if (PROTOBUF_PREDICT_FALSE(!(x))) goto failure
+  while (!ctx->Done(&ptr)) {
+    uint32_t tag;
+    ptr = ::_pbi::ReadTag(ptr, &tag);
+    if ((tag == 0) || ((tag & 7) == 4)) {
+      CHK_(ptr);
+      ctx->SetLastTag(tag);
+      goto message_done;
+    }
+    ptr = UnknownFieldParse(
+        tag,
+        _internal_metadata_.mutable_unknown_fields<std::string>(),
+        ptr, ctx);
+    CHK_(ptr != nullptr);
+  }  // while
+message_done:
+  return ptr;
+failure:
+  ptr = nullptr;
+  goto message_done;
+#undef CHK_
+}
+
+uint8_t* PhaseOneFailure::_InternalSerialize(
+    uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const {
+  // @@protoc_insertion_point(serialize_to_array_start:PB.BattleInternal.PhaseOneFailure)
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    target = stream->WriteRaw(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).data(),
+        static_cast<int>(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size()), target);
+  }
+  // @@protoc_insertion_point(serialize_to_array_end:PB.BattleInternal.PhaseOneFailure)
+  return target;
+}
+
+size_t PhaseOneFailure::ByteSizeLong() const {
+// @@protoc_insertion_point(message_byte_size_start:PB.BattleInternal.PhaseOneFailure)
+  size_t total_size = 0;
+
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    total_size += _internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size();
+  }
+  int cached_size = ::_pbi::ToCachedSize(total_size);
+  SetCachedSize(cached_size);
+  return total_size;
+}
+
+void PhaseOneFailure::CheckTypeAndMergeFrom(
+    const ::PROTOBUF_NAMESPACE_ID::MessageLite& from) {
+  MergeFrom(*::_pbi::DownCast<const PhaseOneFailure*>(
+      &from));
+}
+
+void PhaseOneFailure::MergeFrom(const PhaseOneFailure& from) {
+  PhaseOneFailure* const _this = this;
+  // @@protoc_insertion_point(class_specific_merge_from_start:PB.BattleInternal.PhaseOneFailure)
+  GOOGLE_DCHECK_NE(&from, _this);
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  _this->_internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+}
+
+void PhaseOneFailure::CopyFrom(const PhaseOneFailure& from) {
+// @@protoc_insertion_point(class_specific_copy_from_start:PB.BattleInternal.PhaseOneFailure)
+  if (&from == this) return;
+  Clear();
+  MergeFrom(from);
+}
+
+bool PhaseOneFailure::IsInitialized() const {
+  return true;
+}
+
+void PhaseOneFailure::InternalSwap(PhaseOneFailure* other) {
+  using std::swap;
+  _internal_metadata_.InternalSwap(&other->_internal_metadata_);
+}
+
+std::string PhaseOneFailure::GetTypeName() const {
+  return "PB.BattleInternal.PhaseOneFailure";
+}
+
+
+// ===================================================================
+
+class PhaseOneAborted::_Internal {
+ public:
+};
+
+PhaseOneAborted::PhaseOneAborted(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                         bool is_message_owned)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite(arena, is_message_owned) {
+  SharedCtor(arena, is_message_owned);
+  // @@protoc_insertion_point(arena_constructor:PB.BattleInternal.PhaseOneAborted)
+}
+PhaseOneAborted::PhaseOneAborted(const PhaseOneAborted& from)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite() {
+  PhaseOneAborted* const _this = this; (void)_this;
+  new (&_impl_) Impl_{
+      /*decltype(_impl_._cached_size_)*/{}};
+
+  _internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+  // @@protoc_insertion_point(copy_constructor:PB.BattleInternal.PhaseOneAborted)
+}
+
+inline void PhaseOneAborted::SharedCtor(
+    ::_pb::Arena* arena, bool is_message_owned) {
+  (void)arena;
+  (void)is_message_owned;
+  new (&_impl_) Impl_{
+      /*decltype(_impl_._cached_size_)*/{}
+  };
+}
+
+PhaseOneAborted::~PhaseOneAborted() {
+  // @@protoc_insertion_point(destructor:PB.BattleInternal.PhaseOneAborted)
+  if (auto *arena = _internal_metadata_.DeleteReturnArena<std::string>()) {
+  (void)arena;
+    return;
+  }
+  SharedDtor();
+}
+
+inline void PhaseOneAborted::SharedDtor() {
+  GOOGLE_DCHECK(GetArenaForAllocation() == nullptr);
+}
+
+void PhaseOneAborted::SetCachedSize(int size) const {
+  _impl_._cached_size_.Set(size);
+}
+
+void PhaseOneAborted::Clear() {
+// @@protoc_insertion_point(message_clear_start:PB.BattleInternal.PhaseOneAborted)
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  _internal_metadata_.Clear<std::string>();
+}
+
+const char* PhaseOneAborted::_InternalParse(const char* ptr, ::_pbi::ParseContext* ctx) {
+#define CHK_(x) if (PROTOBUF_PREDICT_FALSE(!(x))) goto failure
+  while (!ctx->Done(&ptr)) {
+    uint32_t tag;
+    ptr = ::_pbi::ReadTag(ptr, &tag);
+    if ((tag == 0) || ((tag & 7) == 4)) {
+      CHK_(ptr);
+      ctx->SetLastTag(tag);
+      goto message_done;
+    }
+    ptr = UnknownFieldParse(
+        tag,
+        _internal_metadata_.mutable_unknown_fields<std::string>(),
+        ptr, ctx);
+    CHK_(ptr != nullptr);
+  }  // while
+message_done:
+  return ptr;
+failure:
+  ptr = nullptr;
+  goto message_done;
+#undef CHK_
+}
+
+uint8_t* PhaseOneAborted::_InternalSerialize(
+    uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const {
+  // @@protoc_insertion_point(serialize_to_array_start:PB.BattleInternal.PhaseOneAborted)
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    target = stream->WriteRaw(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).data(),
+        static_cast<int>(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size()), target);
+  }
+  // @@protoc_insertion_point(serialize_to_array_end:PB.BattleInternal.PhaseOneAborted)
+  return target;
+}
+
+size_t PhaseOneAborted::ByteSizeLong() const {
+// @@protoc_insertion_point(message_byte_size_start:PB.BattleInternal.PhaseOneAborted)
+  size_t total_size = 0;
+
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    total_size += _internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size();
+  }
+  int cached_size = ::_pbi::ToCachedSize(total_size);
+  SetCachedSize(cached_size);
+  return total_size;
+}
+
+void PhaseOneAborted::CheckTypeAndMergeFrom(
+    const ::PROTOBUF_NAMESPACE_ID::MessageLite& from) {
+  MergeFrom(*::_pbi::DownCast<const PhaseOneAborted*>(
+      &from));
+}
+
+void PhaseOneAborted::MergeFrom(const PhaseOneAborted& from) {
+  PhaseOneAborted* const _this = this;
+  // @@protoc_insertion_point(class_specific_merge_from_start:PB.BattleInternal.PhaseOneAborted)
+  GOOGLE_DCHECK_NE(&from, _this);
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  _this->_internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+}
+
+void PhaseOneAborted::CopyFrom(const PhaseOneAborted& from) {
+// @@protoc_insertion_point(class_specific_copy_from_start:PB.BattleInternal.PhaseOneAborted)
+  if (&from == this) return;
+  Clear();
+  MergeFrom(from);
+}
+
+bool PhaseOneAborted::IsInitialized() const {
+  return true;
+}
+
+void PhaseOneAborted::InternalSwap(PhaseOneAborted* other) {
+  using std::swap;
+  _internal_metadata_.InternalSwap(&other->_internal_metadata_);
+}
+
+std::string PhaseOneAborted::GetTypeName() const {
+  return "PB.BattleInternal.PhaseOneAborted";
+}
+
+
+// ===================================================================
+
+class PhaseOneTerminal::_Internal {
+ public:
+  using HasBits = decltype(std::declval<PhaseOneTerminal>()._impl_._has_bits_);
+  static void set_has_decision_frame(HasBits* has_bits) {
+    (*has_bits)[0] |= 1u;
+  }
+  static const ::PB::BattleInternal::PhaseOneVictory& victory(const PhaseOneTerminal* msg);
+  static const ::PB::BattleInternal::PhaseOneFailure& failure(const PhaseOneTerminal* msg);
+  static const ::PB::BattleInternal::PhaseOneAborted& aborted(const PhaseOneTerminal* msg);
+};
+
+const ::PB::BattleInternal::PhaseOneVictory&
+PhaseOneTerminal::_Internal::victory(const PhaseOneTerminal* msg) {
+  return *msg->_impl_.outcome_.victory_;
+}
+const ::PB::BattleInternal::PhaseOneFailure&
+PhaseOneTerminal::_Internal::failure(const PhaseOneTerminal* msg) {
+  return *msg->_impl_.outcome_.failure_;
+}
+const ::PB::BattleInternal::PhaseOneAborted&
+PhaseOneTerminal::_Internal::aborted(const PhaseOneTerminal* msg) {
+  return *msg->_impl_.outcome_.aborted_;
+}
+void PhaseOneTerminal::set_allocated_victory(::PB::BattleInternal::PhaseOneVictory* victory) {
+  ::PROTOBUF_NAMESPACE_ID::Arena* message_arena = GetArenaForAllocation();
+  clear_outcome();
+  if (victory) {
+    ::PROTOBUF_NAMESPACE_ID::Arena* submessage_arena =
+      ::PROTOBUF_NAMESPACE_ID::Arena::InternalGetOwningArena(victory);
+    if (message_arena != submessage_arena) {
+      victory = ::PROTOBUF_NAMESPACE_ID::internal::GetOwnedMessage(
+          message_arena, victory, submessage_arena);
+    }
+    set_has_victory();
+    _impl_.outcome_.victory_ = victory;
+  }
+  // @@protoc_insertion_point(field_set_allocated:PB.BattleInternal.PhaseOneTerminal.victory)
+}
+void PhaseOneTerminal::set_allocated_failure(::PB::BattleInternal::PhaseOneFailure* failure) {
+  ::PROTOBUF_NAMESPACE_ID::Arena* message_arena = GetArenaForAllocation();
+  clear_outcome();
+  if (failure) {
+    ::PROTOBUF_NAMESPACE_ID::Arena* submessage_arena =
+      ::PROTOBUF_NAMESPACE_ID::Arena::InternalGetOwningArena(failure);
+    if (message_arena != submessage_arena) {
+      failure = ::PROTOBUF_NAMESPACE_ID::internal::GetOwnedMessage(
+          message_arena, failure, submessage_arena);
+    }
+    set_has_failure();
+    _impl_.outcome_.failure_ = failure;
+  }
+  // @@protoc_insertion_point(field_set_allocated:PB.BattleInternal.PhaseOneTerminal.failure)
+}
+void PhaseOneTerminal::set_allocated_aborted(::PB::BattleInternal::PhaseOneAborted* aborted) {
+  ::PROTOBUF_NAMESPACE_ID::Arena* message_arena = GetArenaForAllocation();
+  clear_outcome();
+  if (aborted) {
+    ::PROTOBUF_NAMESPACE_ID::Arena* submessage_arena =
+      ::PROTOBUF_NAMESPACE_ID::Arena::InternalGetOwningArena(aborted);
+    if (message_arena != submessage_arena) {
+      aborted = ::PROTOBUF_NAMESPACE_ID::internal::GetOwnedMessage(
+          message_arena, aborted, submessage_arena);
+    }
+    set_has_aborted();
+    _impl_.outcome_.aborted_ = aborted;
+  }
+  // @@protoc_insertion_point(field_set_allocated:PB.BattleInternal.PhaseOneTerminal.aborted)
+}
+PhaseOneTerminal::PhaseOneTerminal(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                         bool is_message_owned)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite(arena, is_message_owned) {
+  SharedCtor(arena, is_message_owned);
+  // @@protoc_insertion_point(arena_constructor:PB.BattleInternal.PhaseOneTerminal)
+}
+PhaseOneTerminal::PhaseOneTerminal(const PhaseOneTerminal& from)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite() {
+  PhaseOneTerminal* const _this = this; (void)_this;
+  new (&_impl_) Impl_{
+      decltype(_impl_._has_bits_){from._impl_._has_bits_}
+    , /*decltype(_impl_._cached_size_)*/{}
+    , decltype(_impl_.decision_frame_){}
+    , decltype(_impl_.outcome_){}
+    , /*decltype(_impl_._oneof_case_)*/{}};
+
+  _internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+  _this->_impl_.decision_frame_ = from._impl_.decision_frame_;
+  clear_has_outcome();
+  switch (from.outcome_case()) {
+    case kVictory: {
+      _this->_internal_mutable_victory()->::PB::BattleInternal::PhaseOneVictory::MergeFrom(
+          from._internal_victory());
+      break;
+    }
+    case kFailure: {
+      _this->_internal_mutable_failure()->::PB::BattleInternal::PhaseOneFailure::MergeFrom(
+          from._internal_failure());
+      break;
+    }
+    case kAborted: {
+      _this->_internal_mutable_aborted()->::PB::BattleInternal::PhaseOneAborted::MergeFrom(
+          from._internal_aborted());
+      break;
+    }
+    case OUTCOME_NOT_SET: {
+      break;
+    }
+  }
+  // @@protoc_insertion_point(copy_constructor:PB.BattleInternal.PhaseOneTerminal)
+}
+
+inline void PhaseOneTerminal::SharedCtor(
+    ::_pb::Arena* arena, bool is_message_owned) {
+  (void)arena;
+  (void)is_message_owned;
+  new (&_impl_) Impl_{
+      decltype(_impl_._has_bits_){}
+    , /*decltype(_impl_._cached_size_)*/{}
+    , decltype(_impl_.decision_frame_){uint64_t{0u}}
+    , decltype(_impl_.outcome_){}
+    , /*decltype(_impl_._oneof_case_)*/{}
+  };
+  clear_has_outcome();
+}
+
+PhaseOneTerminal::~PhaseOneTerminal() {
+  // @@protoc_insertion_point(destructor:PB.BattleInternal.PhaseOneTerminal)
+  if (auto *arena = _internal_metadata_.DeleteReturnArena<std::string>()) {
+  (void)arena;
+    return;
+  }
+  SharedDtor();
+}
+
+inline void PhaseOneTerminal::SharedDtor() {
+  GOOGLE_DCHECK(GetArenaForAllocation() == nullptr);
+  if (has_outcome()) {
+    clear_outcome();
+  }
+}
+
+void PhaseOneTerminal::SetCachedSize(int size) const {
+  _impl_._cached_size_.Set(size);
+}
+
+void PhaseOneTerminal::clear_outcome() {
+// @@protoc_insertion_point(one_of_clear_start:PB.BattleInternal.PhaseOneTerminal)
+  switch (outcome_case()) {
+    case kVictory: {
+      if (GetArenaForAllocation() == nullptr) {
+        delete _impl_.outcome_.victory_;
+      }
+      break;
+    }
+    case kFailure: {
+      if (GetArenaForAllocation() == nullptr) {
+        delete _impl_.outcome_.failure_;
+      }
+      break;
+    }
+    case kAborted: {
+      if (GetArenaForAllocation() == nullptr) {
+        delete _impl_.outcome_.aborted_;
+      }
+      break;
+    }
+    case OUTCOME_NOT_SET: {
+      break;
+    }
+  }
+  _impl_._oneof_case_[0] = OUTCOME_NOT_SET;
+}
+
+
+void PhaseOneTerminal::Clear() {
+// @@protoc_insertion_point(message_clear_start:PB.BattleInternal.PhaseOneTerminal)
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  _impl_.decision_frame_ = uint64_t{0u};
+  clear_outcome();
+  _impl_._has_bits_.Clear();
+  _internal_metadata_.Clear<std::string>();
+}
+
+const char* PhaseOneTerminal::_InternalParse(const char* ptr, ::_pbi::ParseContext* ctx) {
+#define CHK_(x) if (PROTOBUF_PREDICT_FALSE(!(x))) goto failure
+  _Internal::HasBits has_bits{};
+  while (!ctx->Done(&ptr)) {
+    uint32_t tag;
+    ptr = ::_pbi::ReadTag(ptr, &tag);
+    switch (tag >> 3) {
+      // optional uint64 decision_frame = 1;
+      case 1:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 8)) {
+          _Internal::set_has_decision_frame(&has_bits);
+          _impl_.decision_frame_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // .PB.BattleInternal.PhaseOneVictory victory = 2;
+      case 2:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 18)) {
+          ptr = ctx->ParseMessage(_internal_mutable_victory(), ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // .PB.BattleInternal.PhaseOneFailure failure = 3;
+      case 3:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 26)) {
+          ptr = ctx->ParseMessage(_internal_mutable_failure(), ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // .PB.BattleInternal.PhaseOneAborted aborted = 4;
+      case 4:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 34)) {
+          ptr = ctx->ParseMessage(_internal_mutable_aborted(), ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      default:
+        goto handle_unusual;
+    }  // switch
+  handle_unusual:
+    if ((tag == 0) || ((tag & 7) == 4)) {
+      CHK_(ptr);
+      ctx->SetLastTag(tag);
+      goto message_done;
+    }
+    ptr = UnknownFieldParse(
+        tag,
+        _internal_metadata_.mutable_unknown_fields<std::string>(),
+        ptr, ctx);
+    CHK_(ptr != nullptr);
+  }  // while
+message_done:
+  _impl_._has_bits_.Or(has_bits);
+  return ptr;
+failure:
+  ptr = nullptr;
+  goto message_done;
+#undef CHK_
+}
+
+uint8_t* PhaseOneTerminal::_InternalSerialize(
+    uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const {
+  // @@protoc_insertion_point(serialize_to_array_start:PB.BattleInternal.PhaseOneTerminal)
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  // optional uint64 decision_frame = 1;
+  if (_internal_has_decision_frame()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt64ToArray(1, this->_internal_decision_frame(), target);
+  }
+
+  // .PB.BattleInternal.PhaseOneVictory victory = 2;
+  if (_internal_has_victory()) {
+    target = ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::
+      InternalWriteMessage(2, _Internal::victory(this),
+        _Internal::victory(this).GetCachedSize(), target, stream);
+  }
+
+  // .PB.BattleInternal.PhaseOneFailure failure = 3;
+  if (_internal_has_failure()) {
+    target = ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::
+      InternalWriteMessage(3, _Internal::failure(this),
+        _Internal::failure(this).GetCachedSize(), target, stream);
+  }
+
+  // .PB.BattleInternal.PhaseOneAborted aborted = 4;
+  if (_internal_has_aborted()) {
+    target = ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::
+      InternalWriteMessage(4, _Internal::aborted(this),
+        _Internal::aborted(this).GetCachedSize(), target, stream);
+  }
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    target = stream->WriteRaw(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).data(),
+        static_cast<int>(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size()), target);
+  }
+  // @@protoc_insertion_point(serialize_to_array_end:PB.BattleInternal.PhaseOneTerminal)
+  return target;
+}
+
+size_t PhaseOneTerminal::ByteSizeLong() const {
+// @@protoc_insertion_point(message_byte_size_start:PB.BattleInternal.PhaseOneTerminal)
+  size_t total_size = 0;
+
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  // optional uint64 decision_frame = 1;
+  cached_has_bits = _impl_._has_bits_[0];
+  if (cached_has_bits & 0x00000001u) {
+    total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_decision_frame());
+  }
+
+  switch (outcome_case()) {
+    // .PB.BattleInternal.PhaseOneVictory victory = 2;
+    case kVictory: {
+      total_size += 1 +
+        ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::MessageSize(
+          *_impl_.outcome_.victory_);
+      break;
+    }
+    // .PB.BattleInternal.PhaseOneFailure failure = 3;
+    case kFailure: {
+      total_size += 1 +
+        ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::MessageSize(
+          *_impl_.outcome_.failure_);
+      break;
+    }
+    // .PB.BattleInternal.PhaseOneAborted aborted = 4;
+    case kAborted: {
+      total_size += 1 +
+        ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::MessageSize(
+          *_impl_.outcome_.aborted_);
+      break;
+    }
+    case OUTCOME_NOT_SET: {
+      break;
+    }
+  }
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    total_size += _internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size();
+  }
+  int cached_size = ::_pbi::ToCachedSize(total_size);
+  SetCachedSize(cached_size);
+  return total_size;
+}
+
+void PhaseOneTerminal::CheckTypeAndMergeFrom(
+    const ::PROTOBUF_NAMESPACE_ID::MessageLite& from) {
+  MergeFrom(*::_pbi::DownCast<const PhaseOneTerminal*>(
+      &from));
+}
+
+void PhaseOneTerminal::MergeFrom(const PhaseOneTerminal& from) {
+  PhaseOneTerminal* const _this = this;
+  // @@protoc_insertion_point(class_specific_merge_from_start:PB.BattleInternal.PhaseOneTerminal)
+  GOOGLE_DCHECK_NE(&from, _this);
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  if (from._internal_has_decision_frame()) {
+    _this->_internal_set_decision_frame(from._internal_decision_frame());
+  }
+  switch (from.outcome_case()) {
+    case kVictory: {
+      _this->_internal_mutable_victory()->::PB::BattleInternal::PhaseOneVictory::MergeFrom(
+          from._internal_victory());
+      break;
+    }
+    case kFailure: {
+      _this->_internal_mutable_failure()->::PB::BattleInternal::PhaseOneFailure::MergeFrom(
+          from._internal_failure());
+      break;
+    }
+    case kAborted: {
+      _this->_internal_mutable_aborted()->::PB::BattleInternal::PhaseOneAborted::MergeFrom(
+          from._internal_aborted());
+      break;
+    }
+    case OUTCOME_NOT_SET: {
+      break;
+    }
+  }
+  _this->_internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+}
+
+void PhaseOneTerminal::CopyFrom(const PhaseOneTerminal& from) {
+// @@protoc_insertion_point(class_specific_copy_from_start:PB.BattleInternal.PhaseOneTerminal)
+  if (&from == this) return;
+  Clear();
+  MergeFrom(from);
+}
+
+bool PhaseOneTerminal::IsInitialized() const {
+  return true;
+}
+
+void PhaseOneTerminal::InternalSwap(PhaseOneTerminal* other) {
+  using std::swap;
+  _internal_metadata_.InternalSwap(&other->_internal_metadata_);
+  swap(_impl_._has_bits_[0], other->_impl_._has_bits_[0]);
+  swap(_impl_.decision_frame_, other->_impl_.decision_frame_);
+  swap(_impl_.outcome_, other->_impl_.outcome_);
+  swap(_impl_._oneof_case_[0], other->_impl_._oneof_case_[0]);
+}
+
+std::string PhaseOneTerminal::GetTypeName() const {
+  return "PB.BattleInternal.PhaseOneTerminal";
+}
+
+
+// ===================================================================
+
+class PhaseOneZeroReadback::_Internal {
+ public:
+  using HasBits = decltype(std::declval<PhaseOneZeroReadback>()._impl_._has_bits_);
+  static void set_has_frame(HasBits* has_bits) {
+    (*has_bits)[0] |= 1u;
+  }
+  static void set_has_generation_audit_record(HasBits* has_bits) {
+    (*has_bits)[0] |= 2u;
+  }
+  static void set_has_pickup_audit_record(HasBits* has_bits) {
+    (*has_bits)[0] |= 4u;
+  }
+  static void set_has_authority_record(HasBits* has_bits) {
+    (*has_bits)[0] |= 8u;
+  }
+  static void set_has_economic_generated(HasBits* has_bits) {
+    (*has_bits)[0] |= 16u;
+  }
+  static void set_has_economic_in_flight(HasBits* has_bits) {
+    (*has_bits)[0] |= 32u;
+  }
+  static void set_has_final_entry(HasBits* has_bits) {
+    (*has_bits)[0] |= 64u;
+  }
+};
+
+PhaseOneZeroReadback::PhaseOneZeroReadback(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                         bool is_message_owned)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite(arena, is_message_owned) {
+  SharedCtor(arena, is_message_owned);
+  // @@protoc_insertion_point(arena_constructor:PB.BattleInternal.PhaseOneZeroReadback)
+}
+PhaseOneZeroReadback::PhaseOneZeroReadback(const PhaseOneZeroReadback& from)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite() {
+  PhaseOneZeroReadback* const _this = this; (void)_this;
+  new (&_impl_) Impl_{
+      decltype(_impl_._has_bits_){from._impl_._has_bits_}
+    , /*decltype(_impl_._cached_size_)*/{}
+    , decltype(_impl_.rooms_){from._impl_.rooms_}
+    , /*decltype(_impl_._rooms_cached_byte_size_)*/{0}
+    , decltype(_impl_.goods_){from._impl_.goods_}
+    , /*decltype(_impl_._goods_cached_byte_size_)*/{0}
+    , decltype(_impl_.verified_local_goods_){from._impl_.verified_local_goods_}
+    , /*decltype(_impl_._verified_local_goods_cached_byte_size_)*/{0}
+    , decltype(_impl_.frame_){}
+    , decltype(_impl_.generation_audit_record_){}
+    , decltype(_impl_.pickup_audit_record_){}
+    , decltype(_impl_.authority_record_){}
+    , decltype(_impl_.economic_generated_){}
+    , decltype(_impl_.economic_in_flight_){}
+    , decltype(_impl_.final_entry_){}};
+
+  _internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+  ::memcpy(&_impl_.frame_, &from._impl_.frame_,
+    static_cast<size_t>(reinterpret_cast<char*>(&_impl_.final_entry_) -
+    reinterpret_cast<char*>(&_impl_.frame_)) + sizeof(_impl_.final_entry_));
+  // @@protoc_insertion_point(copy_constructor:PB.BattleInternal.PhaseOneZeroReadback)
+}
+
+inline void PhaseOneZeroReadback::SharedCtor(
+    ::_pb::Arena* arena, bool is_message_owned) {
+  (void)arena;
+  (void)is_message_owned;
+  new (&_impl_) Impl_{
+      decltype(_impl_._has_bits_){}
+    , /*decltype(_impl_._cached_size_)*/{}
+    , decltype(_impl_.rooms_){arena}
+    , /*decltype(_impl_._rooms_cached_byte_size_)*/{0}
+    , decltype(_impl_.goods_){arena}
+    , /*decltype(_impl_._goods_cached_byte_size_)*/{0}
+    , decltype(_impl_.verified_local_goods_){arena}
+    , /*decltype(_impl_._verified_local_goods_cached_byte_size_)*/{0}
+    , decltype(_impl_.frame_){uint64_t{0u}}
+    , decltype(_impl_.generation_audit_record_){uint64_t{0u}}
+    , decltype(_impl_.pickup_audit_record_){uint64_t{0u}}
+    , decltype(_impl_.authority_record_){uint64_t{0u}}
+    , decltype(_impl_.economic_generated_){uint64_t{0u}}
+    , decltype(_impl_.economic_in_flight_){uint64_t{0u}}
+    , decltype(_impl_.final_entry_){uint64_t{0u}}
+  };
+}
+
+PhaseOneZeroReadback::~PhaseOneZeroReadback() {
+  // @@protoc_insertion_point(destructor:PB.BattleInternal.PhaseOneZeroReadback)
+  if (auto *arena = _internal_metadata_.DeleteReturnArena<std::string>()) {
+  (void)arena;
+    return;
+  }
+  SharedDtor();
+}
+
+inline void PhaseOneZeroReadback::SharedDtor() {
+  GOOGLE_DCHECK(GetArenaForAllocation() == nullptr);
+  _impl_.rooms_.~RepeatedField();
+  _impl_.goods_.~RepeatedField();
+  _impl_.verified_local_goods_.~RepeatedField();
+}
+
+void PhaseOneZeroReadback::SetCachedSize(int size) const {
+  _impl_._cached_size_.Set(size);
+}
+
+void PhaseOneZeroReadback::Clear() {
+// @@protoc_insertion_point(message_clear_start:PB.BattleInternal.PhaseOneZeroReadback)
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  _impl_.rooms_.Clear();
+  _impl_.goods_.Clear();
+  _impl_.verified_local_goods_.Clear();
+  cached_has_bits = _impl_._has_bits_[0];
+  if (cached_has_bits & 0x0000007fu) {
+    ::memset(&_impl_.frame_, 0, static_cast<size_t>(
+        reinterpret_cast<char*>(&_impl_.final_entry_) -
+        reinterpret_cast<char*>(&_impl_.frame_)) + sizeof(_impl_.final_entry_));
+  }
+  _impl_._has_bits_.Clear();
+  _internal_metadata_.Clear<std::string>();
+}
+
+const char* PhaseOneZeroReadback::_InternalParse(const char* ptr, ::_pbi::ParseContext* ctx) {
+#define CHK_(x) if (PROTOBUF_PREDICT_FALSE(!(x))) goto failure
+  _Internal::HasBits has_bits{};
+  while (!ctx->Done(&ptr)) {
+    uint32_t tag;
+    ptr = ::_pbi::ReadTag(ptr, &tag);
+    switch (tag >> 3) {
+      // optional uint64 frame = 1;
+      case 1:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 8)) {
+          _Internal::set_has_frame(&has_bits);
+          _impl_.frame_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // repeated int32 rooms = 2;
+      case 2:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 18)) {
+          ptr = ::PROTOBUF_NAMESPACE_ID::internal::PackedInt32Parser(_internal_mutable_rooms(), ptr, ctx);
+          CHK_(ptr);
+        } else if (static_cast<uint8_t>(tag) == 16) {
+          _internal_add_rooms(::PROTOBUF_NAMESPACE_ID::internal::ReadVarint32(&ptr));
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // repeated int32 goods = 3;
+      case 3:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 26)) {
+          ptr = ::PROTOBUF_NAMESPACE_ID::internal::PackedInt32Parser(_internal_mutable_goods(), ptr, ctx);
+          CHK_(ptr);
+        } else if (static_cast<uint8_t>(tag) == 24) {
+          _internal_add_goods(::PROTOBUF_NAMESPACE_ID::internal::ReadVarint32(&ptr));
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // optional uint64 generation_audit_record = 4;
+      case 4:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 32)) {
+          _Internal::set_has_generation_audit_record(&has_bits);
+          _impl_.generation_audit_record_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // optional uint64 pickup_audit_record = 5;
+      case 5:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 40)) {
+          _Internal::set_has_pickup_audit_record(&has_bits);
+          _impl_.pickup_audit_record_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // optional uint64 authority_record = 6;
+      case 6:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 48)) {
+          _Internal::set_has_authority_record(&has_bits);
+          _impl_.authority_record_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // optional uint64 economic_generated = 7;
+      case 7:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 56)) {
+          _Internal::set_has_economic_generated(&has_bits);
+          _impl_.economic_generated_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // optional uint64 economic_in_flight = 8;
+      case 8:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 64)) {
+          _Internal::set_has_economic_in_flight(&has_bits);
+          _impl_.economic_in_flight_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // optional uint64 final_entry = 9;
+      case 9:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 72)) {
+          _Internal::set_has_final_entry(&has_bits);
+          _impl_.final_entry_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // repeated int32 verified_local_goods = 10;
+      case 10:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 82)) {
+          ptr = ::PROTOBUF_NAMESPACE_ID::internal::PackedInt32Parser(_internal_mutable_verified_local_goods(), ptr, ctx);
+          CHK_(ptr);
+        } else if (static_cast<uint8_t>(tag) == 80) {
+          _internal_add_verified_local_goods(::PROTOBUF_NAMESPACE_ID::internal::ReadVarint32(&ptr));
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      default:
+        goto handle_unusual;
+    }  // switch
+  handle_unusual:
+    if ((tag == 0) || ((tag & 7) == 4)) {
+      CHK_(ptr);
+      ctx->SetLastTag(tag);
+      goto message_done;
+    }
+    ptr = UnknownFieldParse(
+        tag,
+        _internal_metadata_.mutable_unknown_fields<std::string>(),
+        ptr, ctx);
+    CHK_(ptr != nullptr);
+  }  // while
+message_done:
+  _impl_._has_bits_.Or(has_bits);
+  return ptr;
+failure:
+  ptr = nullptr;
+  goto message_done;
+#undef CHK_
+}
+
+uint8_t* PhaseOneZeroReadback::_InternalSerialize(
+    uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const {
+  // @@protoc_insertion_point(serialize_to_array_start:PB.BattleInternal.PhaseOneZeroReadback)
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  // optional uint64 frame = 1;
+  if (_internal_has_frame()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt64ToArray(1, this->_internal_frame(), target);
+  }
+
+  // repeated int32 rooms = 2;
+  {
+    int byte_size = _impl_._rooms_cached_byte_size_.load(std::memory_order_relaxed);
+    if (byte_size > 0) {
+      target = stream->WriteInt32Packed(
+          2, _internal_rooms(), byte_size, target);
+    }
+  }
+
+  // repeated int32 goods = 3;
+  {
+    int byte_size = _impl_._goods_cached_byte_size_.load(std::memory_order_relaxed);
+    if (byte_size > 0) {
+      target = stream->WriteInt32Packed(
+          3, _internal_goods(), byte_size, target);
+    }
+  }
+
+  // optional uint64 generation_audit_record = 4;
+  if (_internal_has_generation_audit_record()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt64ToArray(4, this->_internal_generation_audit_record(), target);
+  }
+
+  // optional uint64 pickup_audit_record = 5;
+  if (_internal_has_pickup_audit_record()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt64ToArray(5, this->_internal_pickup_audit_record(), target);
+  }
+
+  // optional uint64 authority_record = 6;
+  if (_internal_has_authority_record()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt64ToArray(6, this->_internal_authority_record(), target);
+  }
+
+  // optional uint64 economic_generated = 7;
+  if (_internal_has_economic_generated()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt64ToArray(7, this->_internal_economic_generated(), target);
+  }
+
+  // optional uint64 economic_in_flight = 8;
+  if (_internal_has_economic_in_flight()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt64ToArray(8, this->_internal_economic_in_flight(), target);
+  }
+
+  // optional uint64 final_entry = 9;
+  if (_internal_has_final_entry()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt64ToArray(9, this->_internal_final_entry(), target);
+  }
+
+  // repeated int32 verified_local_goods = 10;
+  {
+    int byte_size = _impl_._verified_local_goods_cached_byte_size_.load(std::memory_order_relaxed);
+    if (byte_size > 0) {
+      target = stream->WriteInt32Packed(
+          10, _internal_verified_local_goods(), byte_size, target);
+    }
+  }
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    target = stream->WriteRaw(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).data(),
+        static_cast<int>(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size()), target);
+  }
+  // @@protoc_insertion_point(serialize_to_array_end:PB.BattleInternal.PhaseOneZeroReadback)
+  return target;
+}
+
+size_t PhaseOneZeroReadback::ByteSizeLong() const {
+// @@protoc_insertion_point(message_byte_size_start:PB.BattleInternal.PhaseOneZeroReadback)
+  size_t total_size = 0;
+
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  // repeated int32 rooms = 2;
+  {
+    size_t data_size = ::_pbi::WireFormatLite::
+      Int32Size(this->_impl_.rooms_);
+    if (data_size > 0) {
+      total_size += 1 +
+        ::_pbi::WireFormatLite::Int32Size(static_cast<int32_t>(data_size));
+    }
+    int cached_size = ::_pbi::ToCachedSize(data_size);
+    _impl_._rooms_cached_byte_size_.store(cached_size,
+                                    std::memory_order_relaxed);
+    total_size += data_size;
+  }
+
+  // repeated int32 goods = 3;
+  {
+    size_t data_size = ::_pbi::WireFormatLite::
+      Int32Size(this->_impl_.goods_);
+    if (data_size > 0) {
+      total_size += 1 +
+        ::_pbi::WireFormatLite::Int32Size(static_cast<int32_t>(data_size));
+    }
+    int cached_size = ::_pbi::ToCachedSize(data_size);
+    _impl_._goods_cached_byte_size_.store(cached_size,
+                                    std::memory_order_relaxed);
+    total_size += data_size;
+  }
+
+  // repeated int32 verified_local_goods = 10;
+  {
+    size_t data_size = ::_pbi::WireFormatLite::
+      Int32Size(this->_impl_.verified_local_goods_);
+    if (data_size > 0) {
+      total_size += 1 +
+        ::_pbi::WireFormatLite::Int32Size(static_cast<int32_t>(data_size));
+    }
+    int cached_size = ::_pbi::ToCachedSize(data_size);
+    _impl_._verified_local_goods_cached_byte_size_.store(cached_size,
+                                    std::memory_order_relaxed);
+    total_size += data_size;
+  }
+
+  cached_has_bits = _impl_._has_bits_[0];
+  if (cached_has_bits & 0x0000007fu) {
+    // optional uint64 frame = 1;
+    if (cached_has_bits & 0x00000001u) {
+      total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_frame());
+    }
+
+    // optional uint64 generation_audit_record = 4;
+    if (cached_has_bits & 0x00000002u) {
+      total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_generation_audit_record());
+    }
+
+    // optional uint64 pickup_audit_record = 5;
+    if (cached_has_bits & 0x00000004u) {
+      total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_pickup_audit_record());
+    }
+
+    // optional uint64 authority_record = 6;
+    if (cached_has_bits & 0x00000008u) {
+      total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_authority_record());
+    }
+
+    // optional uint64 economic_generated = 7;
+    if (cached_has_bits & 0x00000010u) {
+      total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_economic_generated());
+    }
+
+    // optional uint64 economic_in_flight = 8;
+    if (cached_has_bits & 0x00000020u) {
+      total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_economic_in_flight());
+    }
+
+    // optional uint64 final_entry = 9;
+    if (cached_has_bits & 0x00000040u) {
+      total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_final_entry());
+    }
+
+  }
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    total_size += _internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size();
+  }
+  int cached_size = ::_pbi::ToCachedSize(total_size);
+  SetCachedSize(cached_size);
+  return total_size;
+}
+
+void PhaseOneZeroReadback::CheckTypeAndMergeFrom(
+    const ::PROTOBUF_NAMESPACE_ID::MessageLite& from) {
+  MergeFrom(*::_pbi::DownCast<const PhaseOneZeroReadback*>(
+      &from));
+}
+
+void PhaseOneZeroReadback::MergeFrom(const PhaseOneZeroReadback& from) {
+  PhaseOneZeroReadback* const _this = this;
+  // @@protoc_insertion_point(class_specific_merge_from_start:PB.BattleInternal.PhaseOneZeroReadback)
+  GOOGLE_DCHECK_NE(&from, _this);
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  _this->_impl_.rooms_.MergeFrom(from._impl_.rooms_);
+  _this->_impl_.goods_.MergeFrom(from._impl_.goods_);
+  _this->_impl_.verified_local_goods_.MergeFrom(from._impl_.verified_local_goods_);
+  cached_has_bits = from._impl_._has_bits_[0];
+  if (cached_has_bits & 0x0000007fu) {
+    if (cached_has_bits & 0x00000001u) {
+      _this->_impl_.frame_ = from._impl_.frame_;
+    }
+    if (cached_has_bits & 0x00000002u) {
+      _this->_impl_.generation_audit_record_ = from._impl_.generation_audit_record_;
+    }
+    if (cached_has_bits & 0x00000004u) {
+      _this->_impl_.pickup_audit_record_ = from._impl_.pickup_audit_record_;
+    }
+    if (cached_has_bits & 0x00000008u) {
+      _this->_impl_.authority_record_ = from._impl_.authority_record_;
+    }
+    if (cached_has_bits & 0x00000010u) {
+      _this->_impl_.economic_generated_ = from._impl_.economic_generated_;
+    }
+    if (cached_has_bits & 0x00000020u) {
+      _this->_impl_.economic_in_flight_ = from._impl_.economic_in_flight_;
+    }
+    if (cached_has_bits & 0x00000040u) {
+      _this->_impl_.final_entry_ = from._impl_.final_entry_;
+    }
+    _this->_impl_._has_bits_[0] |= cached_has_bits;
+  }
+  _this->_internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+}
+
+void PhaseOneZeroReadback::CopyFrom(const PhaseOneZeroReadback& from) {
+// @@protoc_insertion_point(class_specific_copy_from_start:PB.BattleInternal.PhaseOneZeroReadback)
+  if (&from == this) return;
+  Clear();
+  MergeFrom(from);
+}
+
+bool PhaseOneZeroReadback::IsInitialized() const {
+  return true;
+}
+
+void PhaseOneZeroReadback::InternalSwap(PhaseOneZeroReadback* other) {
+  using std::swap;
+  _internal_metadata_.InternalSwap(&other->_internal_metadata_);
+  swap(_impl_._has_bits_[0], other->_impl_._has_bits_[0]);
+  _impl_.rooms_.InternalSwap(&other->_impl_.rooms_);
+  _impl_.goods_.InternalSwap(&other->_impl_.goods_);
+  _impl_.verified_local_goods_.InternalSwap(&other->_impl_.verified_local_goods_);
+  ::PROTOBUF_NAMESPACE_ID::internal::memswap<
+      PROTOBUF_FIELD_OFFSET(PhaseOneZeroReadback, _impl_.final_entry_)
+      + sizeof(PhaseOneZeroReadback::_impl_.final_entry_)
+      - PROTOBUF_FIELD_OFFSET(PhaseOneZeroReadback, _impl_.frame_)>(
+          reinterpret_cast<char*>(&_impl_.frame_),
+          reinterpret_cast<char*>(&other->_impl_.frame_));
+}
+
+std::string PhaseOneZeroReadback::GetTypeName() const {
+  return "PB.BattleInternal.PhaseOneZeroReadback";
+}
+
+
+// ===================================================================
+
+class PhaseOneSeatSeal::_Internal {
+ public:
+  using HasBits = decltype(std::declval<PhaseOneSeatSeal>()._impl_._has_bits_);
+  static void set_has_frame(HasBits* has_bits) {
+    (*has_bits)[0] |= 1u;
+  }
+  static void set_has_final_entry(HasBits* has_bits) {
+    (*has_bits)[0] |= 2u;
+  }
+  static void set_has_authority_record(HasBits* has_bits) {
+    (*has_bits)[0] |= 4u;
+  }
+};
+
+PhaseOneSeatSeal::PhaseOneSeatSeal(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                         bool is_message_owned)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite(arena, is_message_owned) {
+  SharedCtor(arena, is_message_owned);
+  // @@protoc_insertion_point(arena_constructor:PB.BattleInternal.PhaseOneSeatSeal)
+}
+PhaseOneSeatSeal::PhaseOneSeatSeal(const PhaseOneSeatSeal& from)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite() {
+  PhaseOneSeatSeal* const _this = this; (void)_this;
+  new (&_impl_) Impl_{
+      decltype(_impl_._has_bits_){from._impl_._has_bits_}
+    , /*decltype(_impl_._cached_size_)*/{}
+    , decltype(_impl_.frame_){}
+    , decltype(_impl_.final_entry_){}
+    , decltype(_impl_.authority_record_){}};
+
+  _internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+  ::memcpy(&_impl_.frame_, &from._impl_.frame_,
+    static_cast<size_t>(reinterpret_cast<char*>(&_impl_.authority_record_) -
+    reinterpret_cast<char*>(&_impl_.frame_)) + sizeof(_impl_.authority_record_));
+  // @@protoc_insertion_point(copy_constructor:PB.BattleInternal.PhaseOneSeatSeal)
+}
+
+inline void PhaseOneSeatSeal::SharedCtor(
+    ::_pb::Arena* arena, bool is_message_owned) {
+  (void)arena;
+  (void)is_message_owned;
+  new (&_impl_) Impl_{
+      decltype(_impl_._has_bits_){}
+    , /*decltype(_impl_._cached_size_)*/{}
+    , decltype(_impl_.frame_){uint64_t{0u}}
+    , decltype(_impl_.final_entry_){uint64_t{0u}}
+    , decltype(_impl_.authority_record_){uint64_t{0u}}
+  };
+}
+
+PhaseOneSeatSeal::~PhaseOneSeatSeal() {
+  // @@protoc_insertion_point(destructor:PB.BattleInternal.PhaseOneSeatSeal)
+  if (auto *arena = _internal_metadata_.DeleteReturnArena<std::string>()) {
+  (void)arena;
+    return;
+  }
+  SharedDtor();
+}
+
+inline void PhaseOneSeatSeal::SharedDtor() {
+  GOOGLE_DCHECK(GetArenaForAllocation() == nullptr);
+}
+
+void PhaseOneSeatSeal::SetCachedSize(int size) const {
+  _impl_._cached_size_.Set(size);
+}
+
+void PhaseOneSeatSeal::Clear() {
+// @@protoc_insertion_point(message_clear_start:PB.BattleInternal.PhaseOneSeatSeal)
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  cached_has_bits = _impl_._has_bits_[0];
+  if (cached_has_bits & 0x00000007u) {
+    ::memset(&_impl_.frame_, 0, static_cast<size_t>(
+        reinterpret_cast<char*>(&_impl_.authority_record_) -
+        reinterpret_cast<char*>(&_impl_.frame_)) + sizeof(_impl_.authority_record_));
+  }
+  _impl_._has_bits_.Clear();
+  _internal_metadata_.Clear<std::string>();
+}
+
+const char* PhaseOneSeatSeal::_InternalParse(const char* ptr, ::_pbi::ParseContext* ctx) {
+#define CHK_(x) if (PROTOBUF_PREDICT_FALSE(!(x))) goto failure
+  _Internal::HasBits has_bits{};
+  while (!ctx->Done(&ptr)) {
+    uint32_t tag;
+    ptr = ::_pbi::ReadTag(ptr, &tag);
+    switch (tag >> 3) {
+      // optional uint64 frame = 1;
+      case 1:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 8)) {
+          _Internal::set_has_frame(&has_bits);
+          _impl_.frame_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // optional uint64 final_entry = 2;
+      case 2:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 16)) {
+          _Internal::set_has_final_entry(&has_bits);
+          _impl_.final_entry_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // optional uint64 authority_record = 3;
+      case 3:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 24)) {
+          _Internal::set_has_authority_record(&has_bits);
+          _impl_.authority_record_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      default:
+        goto handle_unusual;
+    }  // switch
+  handle_unusual:
+    if ((tag == 0) || ((tag & 7) == 4)) {
+      CHK_(ptr);
+      ctx->SetLastTag(tag);
+      goto message_done;
+    }
+    ptr = UnknownFieldParse(
+        tag,
+        _internal_metadata_.mutable_unknown_fields<std::string>(),
+        ptr, ctx);
+    CHK_(ptr != nullptr);
+  }  // while
+message_done:
+  _impl_._has_bits_.Or(has_bits);
+  return ptr;
+failure:
+  ptr = nullptr;
+  goto message_done;
+#undef CHK_
+}
+
+uint8_t* PhaseOneSeatSeal::_InternalSerialize(
+    uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const {
+  // @@protoc_insertion_point(serialize_to_array_start:PB.BattleInternal.PhaseOneSeatSeal)
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  // optional uint64 frame = 1;
+  if (_internal_has_frame()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt64ToArray(1, this->_internal_frame(), target);
+  }
+
+  // optional uint64 final_entry = 2;
+  if (_internal_has_final_entry()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt64ToArray(2, this->_internal_final_entry(), target);
+  }
+
+  // optional uint64 authority_record = 3;
+  if (_internal_has_authority_record()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt64ToArray(3, this->_internal_authority_record(), target);
+  }
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    target = stream->WriteRaw(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).data(),
+        static_cast<int>(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size()), target);
+  }
+  // @@protoc_insertion_point(serialize_to_array_end:PB.BattleInternal.PhaseOneSeatSeal)
+  return target;
+}
+
+size_t PhaseOneSeatSeal::ByteSizeLong() const {
+// @@protoc_insertion_point(message_byte_size_start:PB.BattleInternal.PhaseOneSeatSeal)
+  size_t total_size = 0;
+
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  cached_has_bits = _impl_._has_bits_[0];
+  if (cached_has_bits & 0x00000007u) {
+    // optional uint64 frame = 1;
+    if (cached_has_bits & 0x00000001u) {
+      total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_frame());
+    }
+
+    // optional uint64 final_entry = 2;
+    if (cached_has_bits & 0x00000002u) {
+      total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_final_entry());
+    }
+
+    // optional uint64 authority_record = 3;
+    if (cached_has_bits & 0x00000004u) {
+      total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_authority_record());
+    }
+
+  }
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    total_size += _internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size();
+  }
+  int cached_size = ::_pbi::ToCachedSize(total_size);
+  SetCachedSize(cached_size);
+  return total_size;
+}
+
+void PhaseOneSeatSeal::CheckTypeAndMergeFrom(
+    const ::PROTOBUF_NAMESPACE_ID::MessageLite& from) {
+  MergeFrom(*::_pbi::DownCast<const PhaseOneSeatSeal*>(
+      &from));
+}
+
+void PhaseOneSeatSeal::MergeFrom(const PhaseOneSeatSeal& from) {
+  PhaseOneSeatSeal* const _this = this;
+  // @@protoc_insertion_point(class_specific_merge_from_start:PB.BattleInternal.PhaseOneSeatSeal)
+  GOOGLE_DCHECK_NE(&from, _this);
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  cached_has_bits = from._impl_._has_bits_[0];
+  if (cached_has_bits & 0x00000007u) {
+    if (cached_has_bits & 0x00000001u) {
+      _this->_impl_.frame_ = from._impl_.frame_;
+    }
+    if (cached_has_bits & 0x00000002u) {
+      _this->_impl_.final_entry_ = from._impl_.final_entry_;
+    }
+    if (cached_has_bits & 0x00000004u) {
+      _this->_impl_.authority_record_ = from._impl_.authority_record_;
+    }
+    _this->_impl_._has_bits_[0] |= cached_has_bits;
+  }
+  _this->_internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+}
+
+void PhaseOneSeatSeal::CopyFrom(const PhaseOneSeatSeal& from) {
+// @@protoc_insertion_point(class_specific_copy_from_start:PB.BattleInternal.PhaseOneSeatSeal)
+  if (&from == this) return;
+  Clear();
+  MergeFrom(from);
+}
+
+bool PhaseOneSeatSeal::IsInitialized() const {
+  return true;
+}
+
+void PhaseOneSeatSeal::InternalSwap(PhaseOneSeatSeal* other) {
+  using std::swap;
+  _internal_metadata_.InternalSwap(&other->_internal_metadata_);
+  swap(_impl_._has_bits_[0], other->_impl_._has_bits_[0]);
+  ::PROTOBUF_NAMESPACE_ID::internal::memswap<
+      PROTOBUF_FIELD_OFFSET(PhaseOneSeatSeal, _impl_.authority_record_)
+      + sizeof(PhaseOneSeatSeal::_impl_.authority_record_)
+      - PROTOBUF_FIELD_OFFSET(PhaseOneSeatSeal, _impl_.frame_)>(
+          reinterpret_cast<char*>(&_impl_.frame_),
+          reinterpret_cast<char*>(&other->_impl_.frame_));
+}
+
+std::string PhaseOneSeatSeal::GetTypeName() const {
+  return "PB.BattleInternal.PhaseOneSeatSeal";
+}
+
+
+// ===================================================================
+
+class PhaseOneGroupWrapUp::_Internal {
+ public:
+  using HasBits = decltype(std::declval<PhaseOneGroupWrapUp>()._impl_._has_bits_);
+  static void set_has_frame(HasBits* has_bits) {
+    (*has_bits)[0] |= 1u;
+  }
+  static void set_has_authority_record(HasBits* has_bits) {
+    (*has_bits)[0] |= 2u;
+  }
+};
+
+PhaseOneGroupWrapUp::PhaseOneGroupWrapUp(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                         bool is_message_owned)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite(arena, is_message_owned) {
+  SharedCtor(arena, is_message_owned);
+  // @@protoc_insertion_point(arena_constructor:PB.BattleInternal.PhaseOneGroupWrapUp)
+}
+PhaseOneGroupWrapUp::PhaseOneGroupWrapUp(const PhaseOneGroupWrapUp& from)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite() {
+  PhaseOneGroupWrapUp* const _this = this; (void)_this;
+  new (&_impl_) Impl_{
+      decltype(_impl_._has_bits_){from._impl_._has_bits_}
+    , /*decltype(_impl_._cached_size_)*/{}
+    , decltype(_impl_.frame_){}
+    , decltype(_impl_.authority_record_){}};
+
+  _internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+  ::memcpy(&_impl_.frame_, &from._impl_.frame_,
+    static_cast<size_t>(reinterpret_cast<char*>(&_impl_.authority_record_) -
+    reinterpret_cast<char*>(&_impl_.frame_)) + sizeof(_impl_.authority_record_));
+  // @@protoc_insertion_point(copy_constructor:PB.BattleInternal.PhaseOneGroupWrapUp)
+}
+
+inline void PhaseOneGroupWrapUp::SharedCtor(
+    ::_pb::Arena* arena, bool is_message_owned) {
+  (void)arena;
+  (void)is_message_owned;
+  new (&_impl_) Impl_{
+      decltype(_impl_._has_bits_){}
+    , /*decltype(_impl_._cached_size_)*/{}
+    , decltype(_impl_.frame_){uint64_t{0u}}
+    , decltype(_impl_.authority_record_){uint64_t{0u}}
+  };
+}
+
+PhaseOneGroupWrapUp::~PhaseOneGroupWrapUp() {
+  // @@protoc_insertion_point(destructor:PB.BattleInternal.PhaseOneGroupWrapUp)
+  if (auto *arena = _internal_metadata_.DeleteReturnArena<std::string>()) {
+  (void)arena;
+    return;
+  }
+  SharedDtor();
+}
+
+inline void PhaseOneGroupWrapUp::SharedDtor() {
+  GOOGLE_DCHECK(GetArenaForAllocation() == nullptr);
+}
+
+void PhaseOneGroupWrapUp::SetCachedSize(int size) const {
+  _impl_._cached_size_.Set(size);
+}
+
+void PhaseOneGroupWrapUp::Clear() {
+// @@protoc_insertion_point(message_clear_start:PB.BattleInternal.PhaseOneGroupWrapUp)
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  cached_has_bits = _impl_._has_bits_[0];
+  if (cached_has_bits & 0x00000003u) {
+    ::memset(&_impl_.frame_, 0, static_cast<size_t>(
+        reinterpret_cast<char*>(&_impl_.authority_record_) -
+        reinterpret_cast<char*>(&_impl_.frame_)) + sizeof(_impl_.authority_record_));
+  }
+  _impl_._has_bits_.Clear();
+  _internal_metadata_.Clear<std::string>();
+}
+
+const char* PhaseOneGroupWrapUp::_InternalParse(const char* ptr, ::_pbi::ParseContext* ctx) {
+#define CHK_(x) if (PROTOBUF_PREDICT_FALSE(!(x))) goto failure
+  _Internal::HasBits has_bits{};
+  while (!ctx->Done(&ptr)) {
+    uint32_t tag;
+    ptr = ::_pbi::ReadTag(ptr, &tag);
+    switch (tag >> 3) {
+      // optional uint64 frame = 1;
+      case 1:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 8)) {
+          _Internal::set_has_frame(&has_bits);
+          _impl_.frame_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // optional uint64 authority_record = 2;
+      case 2:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 16)) {
+          _Internal::set_has_authority_record(&has_bits);
+          _impl_.authority_record_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      default:
+        goto handle_unusual;
+    }  // switch
+  handle_unusual:
+    if ((tag == 0) || ((tag & 7) == 4)) {
+      CHK_(ptr);
+      ctx->SetLastTag(tag);
+      goto message_done;
+    }
+    ptr = UnknownFieldParse(
+        tag,
+        _internal_metadata_.mutable_unknown_fields<std::string>(),
+        ptr, ctx);
+    CHK_(ptr != nullptr);
+  }  // while
+message_done:
+  _impl_._has_bits_.Or(has_bits);
+  return ptr;
+failure:
+  ptr = nullptr;
+  goto message_done;
+#undef CHK_
+}
+
+uint8_t* PhaseOneGroupWrapUp::_InternalSerialize(
+    uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const {
+  // @@protoc_insertion_point(serialize_to_array_start:PB.BattleInternal.PhaseOneGroupWrapUp)
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  // optional uint64 frame = 1;
+  if (_internal_has_frame()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt64ToArray(1, this->_internal_frame(), target);
+  }
+
+  // optional uint64 authority_record = 2;
+  if (_internal_has_authority_record()) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt64ToArray(2, this->_internal_authority_record(), target);
+  }
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    target = stream->WriteRaw(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).data(),
+        static_cast<int>(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size()), target);
+  }
+  // @@protoc_insertion_point(serialize_to_array_end:PB.BattleInternal.PhaseOneGroupWrapUp)
+  return target;
+}
+
+size_t PhaseOneGroupWrapUp::ByteSizeLong() const {
+// @@protoc_insertion_point(message_byte_size_start:PB.BattleInternal.PhaseOneGroupWrapUp)
+  size_t total_size = 0;
+
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  cached_has_bits = _impl_._has_bits_[0];
+  if (cached_has_bits & 0x00000003u) {
+    // optional uint64 frame = 1;
+    if (cached_has_bits & 0x00000001u) {
+      total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_frame());
+    }
+
+    // optional uint64 authority_record = 2;
+    if (cached_has_bits & 0x00000002u) {
+      total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_authority_record());
+    }
+
+  }
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    total_size += _internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size();
+  }
+  int cached_size = ::_pbi::ToCachedSize(total_size);
+  SetCachedSize(cached_size);
+  return total_size;
+}
+
+void PhaseOneGroupWrapUp::CheckTypeAndMergeFrom(
+    const ::PROTOBUF_NAMESPACE_ID::MessageLite& from) {
+  MergeFrom(*::_pbi::DownCast<const PhaseOneGroupWrapUp*>(
+      &from));
+}
+
+void PhaseOneGroupWrapUp::MergeFrom(const PhaseOneGroupWrapUp& from) {
+  PhaseOneGroupWrapUp* const _this = this;
+  // @@protoc_insertion_point(class_specific_merge_from_start:PB.BattleInternal.PhaseOneGroupWrapUp)
+  GOOGLE_DCHECK_NE(&from, _this);
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  cached_has_bits = from._impl_._has_bits_[0];
+  if (cached_has_bits & 0x00000003u) {
+    if (cached_has_bits & 0x00000001u) {
+      _this->_impl_.frame_ = from._impl_.frame_;
+    }
+    if (cached_has_bits & 0x00000002u) {
+      _this->_impl_.authority_record_ = from._impl_.authority_record_;
+    }
+    _this->_impl_._has_bits_[0] |= cached_has_bits;
+  }
+  _this->_internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+}
+
+void PhaseOneGroupWrapUp::CopyFrom(const PhaseOneGroupWrapUp& from) {
+// @@protoc_insertion_point(class_specific_copy_from_start:PB.BattleInternal.PhaseOneGroupWrapUp)
+  if (&from == this) return;
+  Clear();
+  MergeFrom(from);
+}
+
+bool PhaseOneGroupWrapUp::IsInitialized() const {
+  return true;
+}
+
+void PhaseOneGroupWrapUp::InternalSwap(PhaseOneGroupWrapUp* other) {
+  using std::swap;
+  _internal_metadata_.InternalSwap(&other->_internal_metadata_);
+  swap(_impl_._has_bits_[0], other->_impl_._has_bits_[0]);
+  ::PROTOBUF_NAMESPACE_ID::internal::memswap<
+      PROTOBUF_FIELD_OFFSET(PhaseOneGroupWrapUp, _impl_.authority_record_)
+      + sizeof(PhaseOneGroupWrapUp::_impl_.authority_record_)
+      - PROTOBUF_FIELD_OFFSET(PhaseOneGroupWrapUp, _impl_.frame_)>(
+          reinterpret_cast<char*>(&_impl_.frame_),
+          reinterpret_cast<char*>(&other->_impl_.frame_));
+}
+
+std::string PhaseOneGroupWrapUp::GetTypeName() const {
+  return "PB.BattleInternal.PhaseOneGroupWrapUp";
+}
+
+
+// ===================================================================
+
+class PhaseOneOriginals::_Internal {
+ public:
+  static const ::PB::BattleInternal::PhaseOneFrozenRun& run(const PhaseOneOriginals* msg);
+  static const ::PB::BattleInternal::PhaseOneTerminal& terminal(const PhaseOneOriginals* msg);
+  static const ::PB::BattleInternal::PhaseOneZeroReadback& zero(const PhaseOneOriginals* msg);
+  static const ::PB::BattleInternal::PhaseOneSeatSeal& seal(const PhaseOneOriginals* msg);
+  static const ::PB::BattleInternal::PhaseOneGroupWrapUp& wrap_up(const PhaseOneOriginals* msg);
+};
+
+const ::PB::BattleInternal::PhaseOneFrozenRun&
+PhaseOneOriginals::_Internal::run(const PhaseOneOriginals* msg) {
+  return *msg->_impl_.run_;
+}
+const ::PB::BattleInternal::PhaseOneTerminal&
+PhaseOneOriginals::_Internal::terminal(const PhaseOneOriginals* msg) {
+  return *msg->_impl_.terminal_;
+}
+const ::PB::BattleInternal::PhaseOneZeroReadback&
+PhaseOneOriginals::_Internal::zero(const PhaseOneOriginals* msg) {
+  return *msg->_impl_.zero_;
+}
+const ::PB::BattleInternal::PhaseOneSeatSeal&
+PhaseOneOriginals::_Internal::seal(const PhaseOneOriginals* msg) {
+  return *msg->_impl_.seal_;
+}
+const ::PB::BattleInternal::PhaseOneGroupWrapUp&
+PhaseOneOriginals::_Internal::wrap_up(const PhaseOneOriginals* msg) {
+  return *msg->_impl_.wrap_up_;
+}
+PhaseOneOriginals::PhaseOneOriginals(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                         bool is_message_owned)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite(arena, is_message_owned) {
+  SharedCtor(arena, is_message_owned);
+  // @@protoc_insertion_point(arena_constructor:PB.BattleInternal.PhaseOneOriginals)
+}
+PhaseOneOriginals::PhaseOneOriginals(const PhaseOneOriginals& from)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite() {
+  PhaseOneOriginals* const _this = this; (void)_this;
+  new (&_impl_) Impl_{
+      decltype(_impl_.run_){nullptr}
+    , decltype(_impl_.terminal_){nullptr}
+    , decltype(_impl_.zero_){nullptr}
+    , decltype(_impl_.seal_){nullptr}
+    , decltype(_impl_.wrap_up_){nullptr}
+    , /*decltype(_impl_._cached_size_)*/{}};
+
+  _internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+  if (from._internal_has_run()) {
+    _this->_impl_.run_ = new ::PB::BattleInternal::PhaseOneFrozenRun(*from._impl_.run_);
+  }
+  if (from._internal_has_terminal()) {
+    _this->_impl_.terminal_ = new ::PB::BattleInternal::PhaseOneTerminal(*from._impl_.terminal_);
+  }
+  if (from._internal_has_zero()) {
+    _this->_impl_.zero_ = new ::PB::BattleInternal::PhaseOneZeroReadback(*from._impl_.zero_);
+  }
+  if (from._internal_has_seal()) {
+    _this->_impl_.seal_ = new ::PB::BattleInternal::PhaseOneSeatSeal(*from._impl_.seal_);
+  }
+  if (from._internal_has_wrap_up()) {
+    _this->_impl_.wrap_up_ = new ::PB::BattleInternal::PhaseOneGroupWrapUp(*from._impl_.wrap_up_);
+  }
+  // @@protoc_insertion_point(copy_constructor:PB.BattleInternal.PhaseOneOriginals)
+}
+
+inline void PhaseOneOriginals::SharedCtor(
+    ::_pb::Arena* arena, bool is_message_owned) {
+  (void)arena;
+  (void)is_message_owned;
+  new (&_impl_) Impl_{
+      decltype(_impl_.run_){nullptr}
+    , decltype(_impl_.terminal_){nullptr}
+    , decltype(_impl_.zero_){nullptr}
+    , decltype(_impl_.seal_){nullptr}
+    , decltype(_impl_.wrap_up_){nullptr}
+    , /*decltype(_impl_._cached_size_)*/{}
+  };
+}
+
+PhaseOneOriginals::~PhaseOneOriginals() {
+  // @@protoc_insertion_point(destructor:PB.BattleInternal.PhaseOneOriginals)
+  if (auto *arena = _internal_metadata_.DeleteReturnArena<std::string>()) {
+  (void)arena;
+    return;
+  }
+  SharedDtor();
+}
+
+inline void PhaseOneOriginals::SharedDtor() {
+  GOOGLE_DCHECK(GetArenaForAllocation() == nullptr);
+  if (this != internal_default_instance()) delete _impl_.run_;
+  if (this != internal_default_instance()) delete _impl_.terminal_;
+  if (this != internal_default_instance()) delete _impl_.zero_;
+  if (this != internal_default_instance()) delete _impl_.seal_;
+  if (this != internal_default_instance()) delete _impl_.wrap_up_;
+}
+
+void PhaseOneOriginals::SetCachedSize(int size) const {
+  _impl_._cached_size_.Set(size);
+}
+
+void PhaseOneOriginals::Clear() {
+// @@protoc_insertion_point(message_clear_start:PB.BattleInternal.PhaseOneOriginals)
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  if (GetArenaForAllocation() == nullptr && _impl_.run_ != nullptr) {
+    delete _impl_.run_;
+  }
+  _impl_.run_ = nullptr;
+  if (GetArenaForAllocation() == nullptr && _impl_.terminal_ != nullptr) {
+    delete _impl_.terminal_;
+  }
+  _impl_.terminal_ = nullptr;
+  if (GetArenaForAllocation() == nullptr && _impl_.zero_ != nullptr) {
+    delete _impl_.zero_;
+  }
+  _impl_.zero_ = nullptr;
+  if (GetArenaForAllocation() == nullptr && _impl_.seal_ != nullptr) {
+    delete _impl_.seal_;
+  }
+  _impl_.seal_ = nullptr;
+  if (GetArenaForAllocation() == nullptr && _impl_.wrap_up_ != nullptr) {
+    delete _impl_.wrap_up_;
+  }
+  _impl_.wrap_up_ = nullptr;
+  _internal_metadata_.Clear<std::string>();
+}
+
+const char* PhaseOneOriginals::_InternalParse(const char* ptr, ::_pbi::ParseContext* ctx) {
+#define CHK_(x) if (PROTOBUF_PREDICT_FALSE(!(x))) goto failure
+  while (!ctx->Done(&ptr)) {
+    uint32_t tag;
+    ptr = ::_pbi::ReadTag(ptr, &tag);
+    switch (tag >> 3) {
+      // .PB.BattleInternal.PhaseOneFrozenRun run = 1;
+      case 1:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 10)) {
+          ptr = ctx->ParseMessage(_internal_mutable_run(), ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // .PB.BattleInternal.PhaseOneTerminal terminal = 2;
+      case 2:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 18)) {
+          ptr = ctx->ParseMessage(_internal_mutable_terminal(), ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // .PB.BattleInternal.PhaseOneZeroReadback zero = 3;
+      case 3:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 26)) {
+          ptr = ctx->ParseMessage(_internal_mutable_zero(), ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // .PB.BattleInternal.PhaseOneSeatSeal seal = 4;
+      case 4:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 34)) {
+          ptr = ctx->ParseMessage(_internal_mutable_seal(), ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // .PB.BattleInternal.PhaseOneGroupWrapUp wrap_up = 5;
+      case 5:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 42)) {
+          ptr = ctx->ParseMessage(_internal_mutable_wrap_up(), ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      default:
+        goto handle_unusual;
+    }  // switch
+  handle_unusual:
+    if ((tag == 0) || ((tag & 7) == 4)) {
+      CHK_(ptr);
+      ctx->SetLastTag(tag);
+      goto message_done;
+    }
+    ptr = UnknownFieldParse(
+        tag,
+        _internal_metadata_.mutable_unknown_fields<std::string>(),
+        ptr, ctx);
+    CHK_(ptr != nullptr);
+  }  // while
+message_done:
+  return ptr;
+failure:
+  ptr = nullptr;
+  goto message_done;
+#undef CHK_
+}
+
+uint8_t* PhaseOneOriginals::_InternalSerialize(
+    uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const {
+  // @@protoc_insertion_point(serialize_to_array_start:PB.BattleInternal.PhaseOneOriginals)
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  // .PB.BattleInternal.PhaseOneFrozenRun run = 1;
+  if (this->_internal_has_run()) {
+    target = ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::
+      InternalWriteMessage(1, _Internal::run(this),
+        _Internal::run(this).GetCachedSize(), target, stream);
+  }
+
+  // .PB.BattleInternal.PhaseOneTerminal terminal = 2;
+  if (this->_internal_has_terminal()) {
+    target = ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::
+      InternalWriteMessage(2, _Internal::terminal(this),
+        _Internal::terminal(this).GetCachedSize(), target, stream);
+  }
+
+  // .PB.BattleInternal.PhaseOneZeroReadback zero = 3;
+  if (this->_internal_has_zero()) {
+    target = ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::
+      InternalWriteMessage(3, _Internal::zero(this),
+        _Internal::zero(this).GetCachedSize(), target, stream);
+  }
+
+  // .PB.BattleInternal.PhaseOneSeatSeal seal = 4;
+  if (this->_internal_has_seal()) {
+    target = ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::
+      InternalWriteMessage(4, _Internal::seal(this),
+        _Internal::seal(this).GetCachedSize(), target, stream);
+  }
+
+  // .PB.BattleInternal.PhaseOneGroupWrapUp wrap_up = 5;
+  if (this->_internal_has_wrap_up()) {
+    target = ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::
+      InternalWriteMessage(5, _Internal::wrap_up(this),
+        _Internal::wrap_up(this).GetCachedSize(), target, stream);
+  }
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    target = stream->WriteRaw(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).data(),
+        static_cast<int>(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size()), target);
+  }
+  // @@protoc_insertion_point(serialize_to_array_end:PB.BattleInternal.PhaseOneOriginals)
+  return target;
+}
+
+size_t PhaseOneOriginals::ByteSizeLong() const {
+// @@protoc_insertion_point(message_byte_size_start:PB.BattleInternal.PhaseOneOriginals)
+  size_t total_size = 0;
+
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  // .PB.BattleInternal.PhaseOneFrozenRun run = 1;
+  if (this->_internal_has_run()) {
+    total_size += 1 +
+      ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::MessageSize(
+        *_impl_.run_);
+  }
+
+  // .PB.BattleInternal.PhaseOneTerminal terminal = 2;
+  if (this->_internal_has_terminal()) {
+    total_size += 1 +
+      ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::MessageSize(
+        *_impl_.terminal_);
+  }
+
+  // .PB.BattleInternal.PhaseOneZeroReadback zero = 3;
+  if (this->_internal_has_zero()) {
+    total_size += 1 +
+      ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::MessageSize(
+        *_impl_.zero_);
+  }
+
+  // .PB.BattleInternal.PhaseOneSeatSeal seal = 4;
+  if (this->_internal_has_seal()) {
+    total_size += 1 +
+      ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::MessageSize(
+        *_impl_.seal_);
+  }
+
+  // .PB.BattleInternal.PhaseOneGroupWrapUp wrap_up = 5;
+  if (this->_internal_has_wrap_up()) {
+    total_size += 1 +
+      ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::MessageSize(
+        *_impl_.wrap_up_);
+  }
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    total_size += _internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size();
+  }
+  int cached_size = ::_pbi::ToCachedSize(total_size);
+  SetCachedSize(cached_size);
+  return total_size;
+}
+
+void PhaseOneOriginals::CheckTypeAndMergeFrom(
+    const ::PROTOBUF_NAMESPACE_ID::MessageLite& from) {
+  MergeFrom(*::_pbi::DownCast<const PhaseOneOriginals*>(
+      &from));
+}
+
+void PhaseOneOriginals::MergeFrom(const PhaseOneOriginals& from) {
+  PhaseOneOriginals* const _this = this;
+  // @@protoc_insertion_point(class_specific_merge_from_start:PB.BattleInternal.PhaseOneOriginals)
+  GOOGLE_DCHECK_NE(&from, _this);
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  if (from._internal_has_run()) {
+    _this->_internal_mutable_run()->::PB::BattleInternal::PhaseOneFrozenRun::MergeFrom(
+        from._internal_run());
+  }
+  if (from._internal_has_terminal()) {
+    _this->_internal_mutable_terminal()->::PB::BattleInternal::PhaseOneTerminal::MergeFrom(
+        from._internal_terminal());
+  }
+  if (from._internal_has_zero()) {
+    _this->_internal_mutable_zero()->::PB::BattleInternal::PhaseOneZeroReadback::MergeFrom(
+        from._internal_zero());
+  }
+  if (from._internal_has_seal()) {
+    _this->_internal_mutable_seal()->::PB::BattleInternal::PhaseOneSeatSeal::MergeFrom(
+        from._internal_seal());
+  }
+  if (from._internal_has_wrap_up()) {
+    _this->_internal_mutable_wrap_up()->::PB::BattleInternal::PhaseOneGroupWrapUp::MergeFrom(
+        from._internal_wrap_up());
+  }
+  _this->_internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+}
+
+void PhaseOneOriginals::CopyFrom(const PhaseOneOriginals& from) {
+// @@protoc_insertion_point(class_specific_copy_from_start:PB.BattleInternal.PhaseOneOriginals)
+  if (&from == this) return;
+  Clear();
+  MergeFrom(from);
+}
+
+bool PhaseOneOriginals::IsInitialized() const {
+  return true;
+}
+
+void PhaseOneOriginals::InternalSwap(PhaseOneOriginals* other) {
+  using std::swap;
+  _internal_metadata_.InternalSwap(&other->_internal_metadata_);
+  ::PROTOBUF_NAMESPACE_ID::internal::memswap<
+      PROTOBUF_FIELD_OFFSET(PhaseOneOriginals, _impl_.wrap_up_)
+      + sizeof(PhaseOneOriginals::_impl_.wrap_up_)
+      - PROTOBUF_FIELD_OFFSET(PhaseOneOriginals, _impl_.run_)>(
+          reinterpret_cast<char*>(&_impl_.run_),
+          reinterpret_cast<char*>(&other->_impl_.run_));
+}
+
+std::string PhaseOneOriginals::GetTypeName() const {
+  return "PB.BattleInternal.PhaseOneOriginals";
+}
+
+
 // @@protoc_insertion_point(namespace_scope)
 }  // namespace BattleInternal
 }  // namespace PB
@@ -3377,6 +7854,54 @@ Arena::CreateMaybeMessage< ::PB::BattleInternal::BattleRemovePartyMemberReq >(Ar
 template<> PROTOBUF_NOINLINE ::PB::BattleInternal::BattleRemovePartyMemberResp*
 Arena::CreateMaybeMessage< ::PB::BattleInternal::BattleRemovePartyMemberResp >(Arena* arena) {
   return Arena::CreateMessageInternal< ::PB::BattleInternal::BattleRemovePartyMemberResp >(arena);
+}
+template<> PROTOBUF_NOINLINE ::PB::BattleInternal::PhaseOnePriorRelease*
+Arena::CreateMaybeMessage< ::PB::BattleInternal::PhaseOnePriorRelease >(Arena* arena) {
+  return Arena::CreateMessageInternal< ::PB::BattleInternal::PhaseOnePriorRelease >(arena);
+}
+template<> PROTOBUF_NOINLINE ::PB::BattleInternal::PhaseOneFrozenRun*
+Arena::CreateMaybeMessage< ::PB::BattleInternal::PhaseOneFrozenRun >(Arena* arena) {
+  return Arena::CreateMessageInternal< ::PB::BattleInternal::PhaseOneFrozenRun >(arena);
+}
+template<> PROTOBUF_NOINLINE ::PB::BattleInternal::PhaseOneOpening*
+Arena::CreateMaybeMessage< ::PB::BattleInternal::PhaseOneOpening >(Arena* arena) {
+  return Arena::CreateMessageInternal< ::PB::BattleInternal::PhaseOneOpening >(arena);
+}
+template<> PROTOBUF_NOINLINE ::PB::BattleInternal::PhaseOneVictorySeat*
+Arena::CreateMaybeMessage< ::PB::BattleInternal::PhaseOneVictorySeat >(Arena* arena) {
+  return Arena::CreateMessageInternal< ::PB::BattleInternal::PhaseOneVictorySeat >(arena);
+}
+template<> PROTOBUF_NOINLINE ::PB::BattleInternal::PhaseOneVictory*
+Arena::CreateMaybeMessage< ::PB::BattleInternal::PhaseOneVictory >(Arena* arena) {
+  return Arena::CreateMessageInternal< ::PB::BattleInternal::PhaseOneVictory >(arena);
+}
+template<> PROTOBUF_NOINLINE ::PB::BattleInternal::PhaseOneFailure*
+Arena::CreateMaybeMessage< ::PB::BattleInternal::PhaseOneFailure >(Arena* arena) {
+  return Arena::CreateMessageInternal< ::PB::BattleInternal::PhaseOneFailure >(arena);
+}
+template<> PROTOBUF_NOINLINE ::PB::BattleInternal::PhaseOneAborted*
+Arena::CreateMaybeMessage< ::PB::BattleInternal::PhaseOneAborted >(Arena* arena) {
+  return Arena::CreateMessageInternal< ::PB::BattleInternal::PhaseOneAborted >(arena);
+}
+template<> PROTOBUF_NOINLINE ::PB::BattleInternal::PhaseOneTerminal*
+Arena::CreateMaybeMessage< ::PB::BattleInternal::PhaseOneTerminal >(Arena* arena) {
+  return Arena::CreateMessageInternal< ::PB::BattleInternal::PhaseOneTerminal >(arena);
+}
+template<> PROTOBUF_NOINLINE ::PB::BattleInternal::PhaseOneZeroReadback*
+Arena::CreateMaybeMessage< ::PB::BattleInternal::PhaseOneZeroReadback >(Arena* arena) {
+  return Arena::CreateMessageInternal< ::PB::BattleInternal::PhaseOneZeroReadback >(arena);
+}
+template<> PROTOBUF_NOINLINE ::PB::BattleInternal::PhaseOneSeatSeal*
+Arena::CreateMaybeMessage< ::PB::BattleInternal::PhaseOneSeatSeal >(Arena* arena) {
+  return Arena::CreateMessageInternal< ::PB::BattleInternal::PhaseOneSeatSeal >(arena);
+}
+template<> PROTOBUF_NOINLINE ::PB::BattleInternal::PhaseOneGroupWrapUp*
+Arena::CreateMaybeMessage< ::PB::BattleInternal::PhaseOneGroupWrapUp >(Arena* arena) {
+  return Arena::CreateMessageInternal< ::PB::BattleInternal::PhaseOneGroupWrapUp >(arena);
+}
+template<> PROTOBUF_NOINLINE ::PB::BattleInternal::PhaseOneOriginals*
+Arena::CreateMaybeMessage< ::PB::BattleInternal::PhaseOneOriginals >(Arena* arena) {
+  return Arena::CreateMessageInternal< ::PB::BattleInternal::PhaseOneOriginals >(arena);
 }
 PROTOBUF_NAMESPACE_CLOSE
 

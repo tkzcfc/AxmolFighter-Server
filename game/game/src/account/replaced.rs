@@ -25,6 +25,14 @@ pub(crate) fn replaced_401(msg: &MessageType) -> MessageType {
             snapshot: None,
         }
         .into(),
+        MessageType::GameFinishPrologueReq(req) => FinishPrologueResp {
+            code: 401,
+            message: MESSAGE.to_string(),
+            character_id: req.character_id,
+            terminal_reason: None,
+            commit_status: protocol::types::CommitStatus::Rejected.into(),
+        }
+        .into(),
         MessageType::GameSelectCharacterReq(_) => SelectCharacterResp {
             result: protocol::types::SelectionResult::ResyncRequired as i32,
             code: 401,
@@ -160,6 +168,23 @@ pub(crate) fn replaced_401(msg: &MessageType) -> MessageType {
             ..Default::default()
         }
         .into(),
+        MessageType::GameMainlineQueryReq(req) => MainlineQueryResp {
+            code: 401,
+            message: MESSAGE.into(),
+            character_id: req.character_id,
+            operation_id: req.operation_id,
+            rule_version: req.rule_version.unwrap_or(0),
+            ..Default::default()
+        }.into(),
+        MessageType::GameMainlineWriteReq(req) => MainlineWriteResp {
+            code: 401,
+            message: MESSAGE.into(),
+            character_id: req.character_id,
+            operation_id: req.operation_id,
+            rule_version: req.rule_version,
+            commit_status: protocol::types::CommitStatus::Rejected as i32,
+            ..Default::default()
+        }.into(),
         MessageType::GameWeaponSelectReq(_) => WeaponSelectResp {
             code: 401,
             commit_status: protocol::types::CommitStatus::Rejected as i32,
@@ -237,6 +262,16 @@ mod tests {
             GameStoryCompleteResp,
             StoryCompleteResp,
             story_id = 10_001_010_101
+        );
+        check!(
+            FinishPrologueReq {
+                character_id: 11,
+                reason: protocol::types::PrologueFinishReason::Completed.into(),
+            },
+            GameFinishPrologueResp,
+            FinishPrologueResp,
+            character_id = 11,
+            terminal_reason = None
         );
     }
 }

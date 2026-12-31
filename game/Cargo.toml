@@ -2,6 +2,7 @@
 
 members = [
     "protocol",
+    "result_store",
     "base",
     "backend-framework",
     "game",

@@ -192,11 +192,46 @@ message CharacterInfo {
 	optional int32 current_weapon_id = 20;
 }
 
+// 新手序章是独立标记，不表示正式通关或发奖。
+enum PrologueStatus {
+	PROLOGUE_STATUS_UNSPECIFIED = 0;
+	PROLOGUE_STATUS_NOT_APPLICABLE = 1;
+	PROLOGUE_STATUS_PENDING = 2;
+	PROLOGUE_STATUS_FINISHED = 3;
+}
+
+enum PrologueFinishReason {
+	PROLOGUE_FINISH_REASON_UNSPECIFIED = 0;
+	PROLOGUE_FINISH_REASON_COMPLETED = 1;
+	PROLOGUE_FINISH_REASON_SKIPPED = 2;
+}
+
+message PrologueState {
+	// 缺失、0 或未知状态均无效，不能当作 NotApplicable。
+	PrologueStatus status = 1;
+	// Pending 必填服务端冻结的正数 preset id，其余状态省略。
+	optional int32 preset_id = 2;
+	// Finished 必填持久化的真实终态原因（非 PvE 结果），其余状态省略；0 或未知值无效。
+	optional PrologueFinishReason finish_reason = 3;
+}
+
+// 仅由 Game 根据该角色已交付的独立转职事实确认，不接受客户端写请求提供的授权。
+message ProfessionSkillAuthorization {
+	// profession_skill_access.lua 显式规则 id，严格为正、去重并升序排列。
+	// 空列表明确表示无授予；未列出或配置不识别的 id 均不得授权。
+	// 使用授权时还须按同一份角色数据核对等级和职业；职业字段本身不是授予凭据。
+	repeated int32 confirmed_rule_ids = 1;
+}
+
 // 角色与持有物来自同一次读取，空背包也必须有 inventory。
 message CharacterSnapshot {
 	int64 player_id = 1;
 	CharacterInfo character = 2;
 	InventoryInfo inventory = 3;
+	// 成功选角及重读都必须显式返回。
+	PrologueState prologue = 4;
+	// 成功发布快照必须携带，缺失不等于已确认的空列表。
+	ProfessionSkillAuthorization profession_skill_authorization = 5;
 }
 
 // 只有普通进入和获准决斗重入可以发布选中角色。
@@ -354,6 +389,8 @@ message FrozenDuelSeat {
 	// 建房装配按 HotbarSlotId 补齐全部 16 槽，空槽 leaf_id 为 0。
 	repeated SkillSlotInfo skill_slots = 7;
 	TownAppearance appearance = 8;
+	// 必须保留建房时的授权，按原局 profession_id 和 appearance.level 核对，不使用新快照重建。
+	ProfessionSkillAuthorization profession_skill_authorization = 9;
 }
 
 // 创建战斗时传给 battle 服的玩家描述。
@@ -385,6 +422,8 @@ message BattlePlayerSpec {
 	int32 click_run_mode = 12;
 	// 建房冻结的武器选择，必须与外观一致；显式 0 为默认，缺失无效。
 	optional int32 current_weapon_id = 13;
+	// Game 建房时必填，和本席 level、profession_id 一并冻结。
+	ProfessionSkillAuthorization profession_skill_authorization = 14;
 }
 
 // 单场战斗结束时单个玩家的结果。

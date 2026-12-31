@@ -127,4 +127,83 @@ message TownScenePlayersResp {
     repeated uint64 enter_ids = 6;
     // Current accepted entry id for each player, or 0 when absent from Town.
     repeated uint64 accepted_enter_ids = 7;
+    // 仅查询本人在场时返回，同锁读取的非零运行时场景号；不是 map_id，不转发给客户端。
+    optional uint64 scene_id = 8;
+    // 仅本人当前站位来自可信锚时返回本人已接受的入场号，不是最近消耗的尝试号。
+    optional uint64 standing_enter_id = 9;
+}
+
+// [受信 NPC 资格与站位入场] 61014-61017。客户端不能调用。
+
+message TownNpcPresenceReq {
+    enum MsgId { None = 0; Id = 61014; }
+
+    // 只接受当前、具体 Game 实例；Town 用会话、玩家及来源查实际场景实例，不按 map_id 查人。
+    uint32 session_id = 1;
+    int64 player_id = 2;
+    // 当前已接受的入场号，不是最近消耗的尝试号。
+    uint64 accepted_enter_id = 3;
+    uint32 map_id = 4;
+    int32 slot = 5;
+    int32 npc_id = 6;
+    // Game 已校验的规则半宽，正数像素，含边界；不来自客户端。Town 独立解析点位并核当前可信站位。
+    uint32 half_x_px = 7;
+    uint32 half_z_px = 8;
+}
+
+enum TownNpcPresenceResult {
+    TOWN_NPC_PRESENCE_RESULT_UNSPECIFIED = 0;
+    TOWN_NPC_PRESENCE_RESULT_ELIGIBLE = 1;
+    TOWN_NPC_PRESENCE_RESULT_UNAUTHORIZED_GAME = 2;
+    TOWN_NPC_PRESENCE_RESULT_STALE_GAME_SOURCE = 3;
+    TOWN_NPC_PRESENCE_RESULT_NOT_IN_TOWN = 4;
+    TOWN_NPC_PRESENCE_RESULT_SESSION_PLAYER_MISMATCH = 5;
+    TOWN_NPC_PRESENCE_RESULT_WRONG_GAME_INSTANCE = 6;
+    TOWN_NPC_PRESENCE_RESULT_STALE_ENTRY = 7;
+    TOWN_NPC_PRESENCE_RESULT_WRONG_SCENE = 8;
+    TOWN_NPC_PRESENCE_RESULT_NPC_PLACEMENT_MISMATCH = 9;
+    TOWN_NPC_PRESENCE_RESULT_UNVERIFIED_POSITION = 10;
+    TOWN_NPC_PRESENCE_RESULT_OUT_OF_RANGE = 11;
+    TOWN_NPC_PRESENCE_RESULT_INVALID_REQUEST = 12;
+}
+
+message TownNpcPresenceResp {
+    enum MsgId { None = 0; Id = 61015; }
+
+    // 0、未知值、缺失 scene_id 或标识不匹配均不能证明资格。
+    TownNpcPresenceResult result = 1;
+    // 仅 Eligible 和已核实的 OutOfRange 返回非零值：与判定在同一锁内从当前已接受的入场查得，不是 map_id。
+    optional uint64 scene_id = 2;
+    // 回显原查询的入场号，包括拒绝。Game 还须匹配 RPC 来源及原绑定，拒绝迟到结果。
+    uint64 accepted_enter_id = 3;
+}
+
+message TownStandingMapSpawn {}
+
+message TownEnterStandingSceneReq {
+    enum MsgId { None = 0; Id = 61016; }
+
+    uint32 session_id = 1;
+    int64 player_id = 2;
+    // 新入场尝试号，同一会话必须严格递增。
+    uint64 enter_id = 3;
+    uint32 map_id = 4;
+    // Game 从已确认的角色数据构造，不接客户端位置、朝向或速度。
+    PB.Types.TownAppearance appearance = 5;
+    oneof anchor {
+        // 采用 Town 校验后的本地图配置出生锚。
+        TownStandingMapSpawn map_spawn = 6;
+        // 精确匹配已离场的原已接受入场号、会话、玩家、Game 实例和地图的可信锚；不回退到出生锚。
+        uint64 departed_enter_id = 7;
+    }
+}
+
+message TownEnterStandingSceneResp {
+    enum MsgId { None = 0; Id = 61017; }
+
+    // 必填。沿用入场结果载荷与 enter_id 回显；外层消息号为 61017，不以 61001 发送。
+    TownEnterSceneResp entry = 1;
+    // 仅成功必填：与入场在同一锁内取得的实际内部场景 id，作用域是响应的 Town 实例。
+    // Game 用它及 entry.enter_id 建立绑定，后续 NPC 核验必须匹配两者；不转发给客户端。
+    optional uint64 scene_id = 2;
 }

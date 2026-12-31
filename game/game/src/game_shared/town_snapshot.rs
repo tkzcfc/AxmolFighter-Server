@@ -1,5 +1,6 @@
 use protocol::town_internal::TownScenePlayersResp;
-use protocol::types::{SceneInfo, TownMovement};
+use protocol::types::{SceneEnterType, SceneInfo, TownMovement};
+use std::num::NonZeroU64;
 
 #[cfg(test)]
 mod tests;
@@ -43,10 +44,36 @@ pub(super) fn unique_entry(snapshot: &TownScenePlayersResp, player_id: i64) -> O
 pub(super) fn is_absent(snapshot: &TownScenePlayersResp, player_id: i64) -> bool {
     snapshot.code == 0
         && snapshot.scene.is_none()
+        && snapshot.scene_id.is_none()
+        && snapshot.standing_enter_id.is_none()
         && snapshot.players.is_empty()
         && snapshot.player_ids == [player_id]
         && snapshot.enter_ids.len() == 1
         && snapshot.accepted_enter_ids == [0]
+}
+
+/// 仅查询本人有可信入场列。必须同时核对已接受编号与运行时场景；高水位只约束耗号。
+pub(super) fn standing_scene_id(
+    snapshot: &TownScenePlayersResp,
+    player_id: i64,
+    accepted_enter_id: NonZeroU64,
+    map_id: u32,
+) -> Option<NonZeroU64> {
+    let scene = accepted_town_scene(snapshot, player_id).ok()??;
+    if scene.r#type != SceneEnterType::Map as i32
+        || scene.owner_uid != 0
+        || scene.map_id != map_id
+        || unique_entry(snapshot, player_id)?.accepted != accepted_enter_id.get()
+        || snapshot.standing_enter_id != Some(accepted_enter_id.get())
+    {
+        return None;
+    }
+    let own = snapshot.players.iter().find(|p| p.player_id == player_id)?;
+    let movement = own.movement.as_ref()?;
+    if own.motion_seq == 0 || movement.pos.is_none() || movement.vel.is_none() {
+        return None;
+    }
+    NonZeroU64::new(snapshot.scene_id?)
 }
 
 pub(crate) fn accepted_town_scene(

@@ -1,3 +1,4 @@
+#[cfg(test)]
 use crate::account::SelectedCharacter;
 use protocol::battle_internal::{BattleCreateReq, BattleCreateResp, BattleMode, BattleRejoinReq};
 use protocol::game::*;
@@ -11,11 +12,11 @@ use crate::domain::battle::ActivePlayerBattle;
 use crate::domain::duel::PendingDuel;
 use crate::domain::rejoin::{RejoinOutcome, freeze_duel_seats};
 use crate::game_shared::DuelRejoinDecision;
-use crate::player::PlayerSessionDelegate;
+use crate::player::{PlayerSessionDelegate, SelectionPin};
 use backend_framework::server_source::ServerSource;
 use backend_framework::service_id::SERVICE_ID_BATTLE;
 
-use super::battle_spec::build_duel_player_specs;
+use super::battle_spec::{PROLOGUE_REQUIRED, build_duel_player_specs, prologue_pending};
 
 /// PVP 决斗房间 id（1v1 竞技场）。
 const PVP_DUEL_ROOM_ID: i32 = 30002;
@@ -27,7 +28,7 @@ impl PlayerSessionDelegate {
         let Some(account_id) = self.account_id() else {
             return Self::duel_invite_error(401, "please login first");
         };
-        let Some(character) = self.selected_character() else {
+        if self.selected_character().is_none() {
             return Self::duel_invite_error(402, "please select character first");
         };
 
@@ -73,13 +74,18 @@ impl PlayerSessionDelegate {
             return Self::duel_invite_error(407, "you already have a pending duel invite");
         }
 
-        self.shared.domain.duel.add_pending_duel(PendingDuel {
+        let pending = PendingDuel {
             challenger_session: self.session_id,
             challenger_player_id: account_id,
             target_session,
             target_player_id: req.target_player_id,
             created_at: std::time::Instant::now(),
-        });
+        };
+        let character = match self.duel_characters(&pending) {
+            Ok([challenger, _]) => challenger.selected,
+            Err(message) => return Self::duel_invite_error(409, message),
+        };
+        self.shared.domain.duel.add_pending_duel(pending);
 
         let push = MessageType::GameDuelInvitePush(DuelInvitePush {
             from_player_id: account_id,
@@ -111,7 +117,10 @@ impl PlayerSessionDelegate {
     }
 
     /// 接受邀请时重新确认双方状态：邀请发出后任一方可能已下线、换号、进了战斗或离开城镇。
-    fn recheck_duel_participants(&self, pending: &PendingDuel) -> Result<(), &'static str> {
+    fn recheck_duel_participants(
+        &self,
+        pending: &PendingDuel,
+    ) -> Result<[SelectionPin; 2], &'static str> {
         if self.account_id() != Some(pending.target_player_id) {
             return Err("duel invite is not for this player");
         }
@@ -141,7 +150,7 @@ impl PlayerSessionDelegate {
                 return Err("both players must be in town");
             }
         }
-        Ok(())
+        self.duel_characters(pending)
     }
 
     pub(crate) async fn handle_duel_respond(&self, req: DuelRespondReq) -> DuelRespondResp {
@@ -182,12 +191,15 @@ impl PlayerSessionDelegate {
             return Self::duel_respond_error(409, "player is changing scene");
         };
 
-        if let Err(message) = self.recheck_duel_participants(&pending) {
-            self.notify_duel_failed(&pending, message);
-            return Self::duel_respond_error(405, message);
-        }
+        let characters = match self.recheck_duel_participants(&pending) {
+            Ok(characters) => characters,
+            Err(message) => {
+                self.notify_duel_failed(&pending, message);
+                return Self::duel_respond_error(405, message);
+            }
+        };
 
-        if let Err(message) = self.start_duel_battle(&pending).await {
+        if let Err(message) = self.start_duel_battle(&pending, characters).await {
             warn!(
                 "duel battle start failed challenger={} target={}: {}",
                 pending.challenger_session, pending.target_session, message
@@ -212,20 +224,37 @@ impl PlayerSessionDelegate {
         self.shared.send_msg(&push, 0, pending.target_session);
     }
 
-    async fn start_duel_battle(&self, pending: &PendingDuel) -> Result<(), String> {
-        // 双方当前选中角色
-        let challenger_char = self.character_for_session(pending.challenger_session)?;
-        let target_char = self.character_for_session(pending.target_session)?;
-
-        let players = build_duel_player_specs(
+    async fn prepare_duel_players(
+        &self,
+        pending: &PendingDuel,
+        pins: &mut [SelectionPin; 2],
+    ) -> Result<Vec<protocol::types::BattlePlayerSpec>, String> {
+        if self.shared.mainline_authority().is_some() {
+            for (slot, pin) in pins.iter_mut().enumerate() {
+                let id = pin.owner;
+                self.refresh_growth(pin, |latest| {
+                    super::battle_spec::battle_player_spec(&self.shared.tables, id.session_id, id.player_id,
+                        latest, slot as i32, [2, 8][slot]).ok()
+                }).await.ok_or("duel selection or growth could not be verified")?;
+            }
+        }
+        self.recheck_duel_participants(pending)?;
+        if !self.pins_live(pins) { return Err("duel selection changed".into()); }
+        build_duel_player_specs(
             &self.shared.tables,
             pending.challenger_session,
             pending.challenger_player_id,
-            &challenger_char,
+            &pins[0].selected,
             pending.target_session,
             pending.target_player_id,
-            &target_char,
-        )?;
+            &pins[1].selected,
+        )
+    }
+
+    async fn start_duel_battle(
+        &self, pending: &PendingDuel, mut pins: [SelectionPin; 2],
+    ) -> Result<(), String> {
+        let players = self.prepare_duel_players(pending, &mut pins).await?;
         let seats = freeze_duel_seats(&self.shared.tables, &players)?;
 
         let battle_id = self
@@ -233,6 +262,9 @@ impl PlayerSessionDelegate {
             .next_battle_id()
             .await
             .map_err(|e| format!("allocate battle id failed: {}", e))?;
+        // Allocation may suspend. Recheck both marks before sending Create.
+        self.recheck_duel_participants(pending)?;
+        if !self.pins_live(&pins) { return Err("duel selection changed".into()); }
         let random_seed = self.shared.next_random_seed();
 
         let create_req = MessageType::BattleInternalBattleCreateReq(BattleCreateReq {
@@ -265,6 +297,12 @@ impl PlayerSessionDelegate {
             });
         }
 
+        if !self.pins_live(&pins) {
+            if create_resp.battle_id == battle_id && i32::try_from(create_resp.battle_instance_id).is_ok() {
+                self.shared.cancel_created_duel(battle_id, create_resp.battle_instance_id, epoch, None).await;
+            }
+            return Err("duel selection changed during create".into());
+        }
         self.continue_duel_battle_after_create(pending, seats, battle_id, epoch, create_resp)
             .await
     }
@@ -478,16 +516,29 @@ impl PlayerSessionDelegate {
         }
     }
 
-    fn character_for_session(&self, session_id: u32) -> Result<Arc<SelectedCharacter>, String> {
-        if session_id == self.session_id {
-            return self
-                .selected_character()
-                .ok_or_else(|| "no selected character".to_string());
+    fn duel_characters(
+        &self,
+        pending: &PendingDuel,
+    ) -> Result<[SelectionPin; 2], &'static str> {
+        if !self.identity.is_active() {
+            return Err("duel selection changed");
         }
-        self.shared
-            .account
-            .character_for_session(session_id)
-            .ok_or_else(|| "opponent has no selected character".to_string())
+        let sessions = self.shared.account.account_sessions.lock().unwrap();
+        let selections = self.shared.account.selections.lock().unwrap();
+        let seat = |player, session| {
+            let (id, selected) = selections.ready(session).ok_or("no selected character")?;
+            if sessions.get(&player) != Some(&session) || id.player_id != player {
+                return Err("duel selection changed");
+            }
+            if prologue_pending(selected) {
+                return Err(PROLOGUE_REQUIRED);
+            }
+            Ok(SelectionPin { owner: id, selected: Arc::clone(selected) })
+        };
+        Ok([
+            seat(pending.challenger_player_id, pending.challenger_session)?,
+            seat(pending.target_player_id, pending.target_session)?,
+        ])
     }
 
     async fn leave_town_for_session(&self, session_id: u32) -> bool {

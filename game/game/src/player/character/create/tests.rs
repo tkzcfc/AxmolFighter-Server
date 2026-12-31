@@ -78,6 +78,7 @@ async fn verify_creation_and_readback(pool: sqlx::PgPool) {
         );
     }
     let initial = load(SnapshotLoad::Select).await.unwrap().unwrap();
+    assert_eq!(initial.prologue, Some(prologue::PrologueMark::NotApplicable.into()));
     let character = initial.character.unwrap();
     assert_eq!(
         character.skill_slots,
@@ -151,6 +152,7 @@ async fn verify_creation_and_readback(pool: sqlx::PgPool) {
         "inventory_items",
         "equipments",
         "character_story_seen",
+        "character_prologue",
     ] {
         sqlx::query(&format!("CREATE TRIGGER deny_writes BEFORE INSERT OR UPDATE OR DELETE ON {table} FOR EACH STATEMENT EXECUTE FUNCTION reject_write()"))
                 .execute(&pool).await.unwrap();

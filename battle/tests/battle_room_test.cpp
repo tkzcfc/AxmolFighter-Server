@@ -986,6 +986,123 @@ void testWeaponRequestBoundary()
     reject([&](auto& p) { p.set_profession_id(config.players[1].professionId); }, "foreign profession rejected");
 }
 
+void testProfessionSkillAuthorizationBoundary()
+{
+    FakeSender sender;
+    battle::BattleRoomManager manager;
+    const auto defaults = makeDuelConfig(92);
+    const auto decode = [](const PB::BattleInternal::BattleCreateReq& request) {
+        PB::BattleInternal::BattleCreateReq wire;
+        expect(wire.ParseFromString(request.SerializeAsString()), "authorization request decodes from wire");
+        return battle::battleRoomConfigFromRequest(wire, 60.0f);
+    };
+    const auto reject = [&](const auto& request, const char* message) {
+        const auto parsed = decode(request);
+        expect(parsed && manager.createRoom(sender, *parsed) == battle::CreateRoomResult::Rejected, message);
+        expect(manager.roomCount() == 0 && manager.activeSessionCount() == 0,
+               "rejected authorization publishes no room or routes");
+    };
+
+    const auto empty = createRequest(defaults);
+    const auto parsedEmpty = decode(empty);
+    expect(parsedEmpty && parsedEmpty->players[0].confirmedProfessionSkillRuleIds &&
+               parsedEmpty->players[0].confirmedProfessionSkillRuleIds->empty() &&
+               manager.createRoom(sender, *parsedEmpty) == battle::CreateRoomResult::Ok,
+           "explicit empty authorization survives wire and admits ordinary loadout");
+    expect(manager.cancelRoom(defaults.battleId) == battle::CancelRoomResult::Ok, "release empty authorization room");
+    auto missing = empty;
+    missing.mutable_players(0)->clear_profession_skill_authorization();
+    const auto parsedMissing = decode(missing);
+    expect(parsedMissing && !parsedMissing->players[0].confirmedProfessionSkillRuleIds,
+           "missing authorization remains absent after wire decoding");
+    reject(missing, "missing authorization is not an explicit empty grant and cannot create a room");
+
+    // 真实分支的资格从 spec 注入，不由栏位或外观推断。
+    constexpr std::int32_t ruleId = 1;
+    auto authorized = empty;
+    auto& hero = *authorized.mutable_players(0);
+    hero.set_class_id(1);
+    hero.set_profession_id(11);
+    hero.set_level(20);
+    hero.mutable_appearance()->set_class_id(1);
+    hero.mutable_appearance()->set_level(20);
+    hero.clear_hotbar();
+    auto* restricted = hero.add_hotbar();
+    restricted->set_slot(1);
+    restricted->set_leaf_id(11040);
+    hero.mutable_profession_skill_authorization()->add_confirmed_rule_ids(ruleId);
+
+    for (const auto& ids : std::vector<std::vector<std::int32_t>>{
+             {0}, {-1}, {std::numeric_limits<std::int32_t>::max()}, {ruleId, ruleId}, {2, ruleId}})
+    {
+        auto tampered = authorized;
+        auto* authorization = tampered.mutable_players(0)->mutable_profession_skill_authorization();
+        authorization->clear_confirmed_rule_ids();
+        for (const auto id : ids)
+            authorization->add_confirmed_rule_ids(id);
+        reject(tampered, "nonpositive, unknown, duplicate or descending rule ids reject the room");
+    }
+    auto tampered = authorized;
+    tampered.mutable_players(0)->mutable_profession_skill_authorization()->clear_confirmed_rule_ids();
+    reject(tampered, "explicit empty proof does not grant a restricted hotbar leaf");
+    tampered = authorized;
+    tampered.mutable_players(0)->set_profession_id(12);
+    reject(tampered, "a permitted sibling branch still cannot equip this branch's restricted leaf");
+    tampered = authorized;
+    tampered.mutable_players(0)->mutable_appearance()->set_level(19);
+    reject(tampered, "appearance level must agree with the frozen spec level");
+    tampered.mutable_players(0)->set_level(19);
+    tampered.mutable_players(0)->clear_hotbar();
+    reject(tampered, "known rule below minimum level rejects even without a restricted hotbar leaf");
+    tampered = empty;
+    auto& otherClass = *tampered.mutable_players(0);
+    otherClass.set_level(20);
+    otherClass.mutable_appearance()->set_level(20);
+    otherClass.clear_hotbar();
+    otherClass.mutable_profession_skill_authorization()->add_confirmed_rule_ids(ruleId);
+    reject(tampered, "known rule for another class rejects even without a restricted hotbar leaf");
+    tampered = authorized;
+    tampered.mutable_players(0)->set_profession_id(1);
+    tampered.mutable_players(0)->clear_hotbar();
+    reject(tampered, "known rule for an unqualified base profession rejects without a restricted hotbar leaf");
+
+    const auto parsed = decode(authorized);
+    const std::vector expectedIds{static_cast<mugen::conf::ProfessionSkillAccessRuleId>(ruleId)};
+    expect(parsed && parsed->players[0].confirmedProfessionSkillRuleIds == expectedIds &&
+               manager.createRoom(sender, *parsed) == battle::CreateRoomResult::Ok,
+           "matching frozen class, profession, level and rule admit a restricted skill");
+    auto* room = manager.findRoom(defaults.battleId);
+    if (!room)
+        return;
+    room->markReady(1001);
+    room->markReady(1002);
+    room->tick(0.016f);
+    // 重入只改会话，不带新资格，也不能从变更后的原请求重新生成装配。
+    hero.mutable_profession_skill_authorization()->clear_confirmed_rule_ids();
+    manager.setSessionOnline(1001, false);
+    expect(manager.rejoin(defaults.battleId, defaults.players[0].playerId, 2001) == battle::RejoinResult::Ok &&
+               room->markReady(2001), "authorized Duel seat can rejoin with its original setup");
+    mugen::sim::WorldSetup resumed;
+    expect(sender.starts.size() == 3 && sender.starts.back().resume() &&
+               sender.starts.back().setup() == sender.starts.front().setup() &&
+               mugen::sim::net::decodeWorldSetup(sender.starts.back().setup(), resumed) &&
+               resumed.players.size() == 2 && resumed.players[0].confirmedProfessionSkillRuleIds == expectedIds &&
+               resumed.players[1].confirmedProfessionSkillRuleIds.empty(),
+           "Duel resume repeats the original typed authorization for both seats");
+    mugen::sim::World restored;
+    if (!sender.snapshots.empty())
+    {
+        const auto& snapshot = sender.snapshots.back().world();
+        mugen::ByteBuffer bytes(reinterpret_cast<const std::uint8_t*>(snapshot.data()),
+                                static_cast<std::uint32_t>(snapshot.size()));
+        expect(restored.deserialize(bytes) && restored.setup().players.size() == 2 &&
+                   restored.setup().players[0].confirmedProfessionSkillRuleIds == expectedIds,
+               "Duel resume snapshot retains original authorization");
+    }
+    else
+        expect(false, "Duel resume snapshot is delivered");
+}
+
 void testRejectsInvalidClass()
 {
     FakeSender sender;
@@ -1657,6 +1774,7 @@ void runBattleRoomTests()
     testStartCarriesAppearance();
     testFollowerRequestBoundary();
     testWeaponRequestBoundary();
+    testProfessionSkillAuthorizationBoundary();
     testRejectsInvalidClass();
     testAcceptsDefaultLoadout();
     testRejectsBadLoadout();

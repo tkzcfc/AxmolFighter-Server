@@ -61,6 +61,44 @@ fn change() -> ProfessionChangeReq {
     }
 }
 
+#[test]
+fn target_gate_uses_locked_level_and_exact_receipt_for_the_requested_branch() {
+    use crate::tables::TransferCompletionKey;
+
+    let tables = crate::tables::tests::repository_profession_tables();
+    let base = ProfessionId(1);
+    let target = ProfessionId(11);
+    let mut current = Loadout {
+        class: CharacterClassId(1),
+        profession: base,
+        level: 100,
+        weapon: WeaponId(0),
+        slots: tables.default_hotbar_full(base).unwrap(),
+        confirmed_completions: Default::default(),
+    };
+    assert_eq!(prepare_target(&tables, &current, Edit::Profession(target)).unwrap_err().code, 10);
+    current.confirmed_completions.insert(TransferCompletionKey::parse("unrelated_delivery").unwrap());
+    assert_eq!(prepare_target(&tables, &current, Edit::Profession(target)).unwrap_err().code, 10);
+    current.confirmed_completions.insert(tables.profession_skill_completion_key(target).unwrap().clone());
+    current.level = 1;
+    assert_eq!(prepare_target(&tables, &current, Edit::Profession(target)).unwrap_err().code, 10);
+    current.level = 100;
+    let transferred = prepare_target(&tables, &current, Edit::Profession(target)).unwrap();
+    assert_eq!(transferred.profession, target);
+    assert!(skills::confirmed_authorization(&tables, &current.qualification()).confirmed_rule_ids.is_empty());
+    assert!(!skills::confirmed_authorization(&tables, &transferred.qualification()).confirmed_rule_ids.is_empty());
+    assert!(prepare_target(&tables, &transferred, Edit::Slots(
+        tables.default_hotbar_full(ProfessionId(12)).unwrap()
+    )).is_err());
+
+    current.class = CharacterClassId(2);
+    current.profession = ProfessionId(2);
+    current.slots = tables.default_hotbar_full(current.profession).unwrap();
+    current.confirmed_completions.clear();
+    let ordinary = prepare_target(&tables, &current, Edit::Profession(ProfessionId(21))).unwrap();
+    assert!(skills::confirmed_authorization(&tables, &ordinary.qualification()).confirmed_rule_ids.is_empty());
+}
+
 async fn rejected_writes(
     player: &PlayerSessionDelegate,
     character_id: i64,
@@ -118,6 +156,7 @@ async fn rejected_writes(
         );
     }
     assert!(change.slots.is_empty() && slots.slots.is_empty());
+    assert!(change.profession_skill_authorization.is_none());
     assert_eq!(
         (change.current_weapon_id, weapon.current_weapon_id),
         (None, None)
@@ -156,6 +195,68 @@ async fn all_writes_share_identity_profession_transition_and_battle_checks() {
 }
 
 #[tokio::test]
+async fn weapon_and_slots_read_verified_growth_before_storage_and_retry_a_later_level() {
+    for (level, exp) in [(10, 45), (11, 2)] {
+        let base = fixture(1).await;
+        let mut prior = (*base.selected_character().unwrap()).clone();
+        prior.character.exp = 40;
+        let mut latest = prior.clone();
+        latest.character.level = level;
+        latest.character.exp = exp;
+        let read = Arc::new(crate::player::IndependentRead {
+            snapshots: vec![latest.clone().into_snapshot(100)], ..Default::default()
+        });
+        let shared = GameShared::with_mainline(base.shared.pool.clone(), base.shared.tables.clone(),
+            BackendSession::new(SERVICE_ID_GAME, 1), read.clone(), None);
+        let (identity, token) = ConnectionIdentity::issue_owned(42);
+        let player = PlayerSessionDelegate::new(42, shared.clone(), identity);
+        player.bind_fixture_identity(token);
+        *player.account_id.lock().unwrap() = Some(100);
+        shared.account.account_sessions.lock().unwrap().insert(100, 42);
+        let saved = Loadout {
+            class: CharacterClassId(1), profession: ProfessionId(1), level, weapon: WeaponId(0),
+            slots: prior.character.skill_slots.clone(), confirmed_completions: Default::default(),
+        };
+        for weapon in [true, false] {
+            shared.account.seed_selection_for_test(100, 42, prior.clone());
+            let (owner, old) = player.ready_selection().unwrap();
+            let edit = || if weapon { Edit::Weapon(Some(WeaponId(0))) } else { Edit::Slots(saved.slots.clone()) };
+            // The real handler must reach the deliberately closed pool, not 412.
+            assert_eq!(player.write_loadout(11, ProfessionId(1), edit()).await.unwrap_err().code, -1);
+            let (same, current) = player.ready_selection().unwrap();
+            assert_eq!(same, owner);
+            assert_eq!(*old, prior);
+            assert_eq!(*current, latest);
+            let (_, target) = player.check_locked_loadout(owner, &current, Some(saved.clone()), edit()).unwrap();
+            assert_eq!(target, saved);
+            let advanced = Loadout { level: level + 1, ..saved.clone() };
+            assert_eq!(player.check_locked_loadout(owner, &current, Some(advanced), edit()).unwrap_err().code, 409);
+            assert!(Arc::ptr_eq(&current, &player.selected_character().unwrap()));
+        }
+        assert_eq!(read.reads.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+}
+
+#[tokio::test]
+async fn growth_comparison_rejects_unrelated_edits_and_unearned_authorization() {
+    let player = fixture(1).await;
+    let prior = player.selected_character().unwrap();
+    assert!(player.is_growth_only(&prior, &prior));
+    let mut next = (*prior).clone();
+    next.character.level += 1;
+    assert!(player.is_growth_only(&prior, &next));
+    assert!(!player.is_growth_only(&next, &prior));
+    let mut changed = next.clone();
+    changed.character.current_weapon_id = Some(3001);
+    assert!(!player.is_growth_only(&prior, &changed));
+    changed = next.clone();
+    changed.character.character_id += 1;
+    assert!(!player.is_growth_only(&prior, &changed));
+    next.profession_skill_authorization.confirmed_rule_ids.push(1);
+    assert!(!player.is_growth_only(&prior, &next));
+}
+
+#[tokio::test]
 async fn stale_loadout_only_blocks_the_original_live_selection() {
     let player = fixture(1).await;
     let (original, selected) = player.ready_selection().unwrap();
@@ -165,10 +266,13 @@ async fn stale_loadout_only_blocks_the_original_live_selection() {
         .seed_selection_for_test(100, 42, (*selected).clone());
     let (latest, current) = player.ready_selection().unwrap();
     assert_ne!(latest, original);
-    player.reject_stale_loadout(original);
+    assert_eq!(player.reject_stale_loadout(original, &selected).code, 409);
     assert!(Arc::ptr_eq(&current, &player.selected_character().unwrap()));
 
-    let error = player.reject_stale_loadout(latest);
+    assert!(player.confirm_selection(latest, &current, |next| next.character.exp += 1));
+    assert_eq!(player.reject_stale_loadout(latest, &current).code, 409);
+    let refreshed = player.selected_character().unwrap();
+    let error = player.reject_stale_loadout(latest, &refreshed);
     assert_eq!(
         (error.code, error.status, error.character_id),
         (412, CommitStatus::Rejected, 0)
@@ -221,6 +325,8 @@ async fn slot_requests_require_sixteen_unique_slots_and_eligible_leaves() {
 fn advanced(player: &PlayerSessionDelegate) -> Loadout {
     Loadout {
         class: CharacterClassId(1),
+        level: 10,
+        confirmed_completions: Default::default(),
         profession: ProfessionId(12),
         weapon: WeaponId(3001),
         slots: player

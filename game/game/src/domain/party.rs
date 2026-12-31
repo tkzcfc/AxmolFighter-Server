@@ -25,6 +25,8 @@ pub(crate) struct PartyDungeonMemberReturn {
     pub enter_id: u64,
     // One checked successor allocated before any battle routing or Town leave.
     pub return_enter_id: u64,
+    // Only a verified original standing entry may request a trusted return.
+    pub standing_return: Option<super::town::StandingTownReturnAnchor>,
     pub scene: SceneInfo,
     pub movement: TownMovement,
 }
@@ -512,13 +514,28 @@ impl PartyAuthority {
         Self::update_dungeon_state(party, in_dungeon)
     }
 
+    #[cfg(test)]
     pub(crate) fn publish_reservation(&mut self, id: PartyReservationId) -> Option<PartySnapshot> {
+        let members = self.parties.get(&id.party_id)?.members.clone();
+        self.publish_roster(id, members)
+    }
+
+    pub(crate) fn publish_roster(
+        &mut self, id: PartyReservationId, members: Vec<PartyMember>,
+    ) -> Option<PartySnapshot> {
         let party = self.parties.get_mut(&id.party_id)?;
-        if party.reservation_id != Some(id) || party.dungeon_started {
+        if party.reservation_id != Some(id) || party.dungeon_started
+            || party.revision != id.reserved_at_revision || party.members.len() != members.len()
+            || party.members.iter().zip(&members).any(|(prior, frozen)| {
+                frozen.level < prior.level || *frozen != (PartyMember { level: frozen.level, ..prior.clone() })
+            })
+        {
             return None;
         }
-        // A read during preselection may already have observed the reservation revision.
+        // Occupancy and the frozen levels share one revision. Neither is visible
+        // on a failed handoff, and the reservation identity never changes.
         party.revision = party.revision.checked_add(1)?;
+        party.members = members;
         party.dungeon_started = true;
         Some(party.clone())
     }
@@ -1159,6 +1176,32 @@ mod tests {
         assert_eq!(approved.member_info()[1].slot, 1);
         assert_eq!(approved.name, "Raiders");
         assert_eq!(approved.revision, 2);
+    }
+
+    #[test]
+    fn frozen_levels_publish_once_only_on_the_original_reservation() {
+        let mut authority = PartyAuthority::default();
+        let team = authority.create("Growth".into(), member(1)).unwrap();
+        let first = authority.set_in_dungeon(team.party_id, 1, true).unwrap();
+        let old = first.reservation_id.unwrap();
+        authority.release_reservation(old).unwrap();
+        let current = authority.set_in_dungeon(team.party_id, 1, true).unwrap();
+        let id = current.reservation_id.unwrap();
+        let mut frozen = current.members.clone();
+        frozen[0].level += 1;
+        assert!(authority.publish_roster(old, frozen.clone()).is_none());
+        let mut changed = frozen.clone();
+        changed[0].character_id += 1;
+        assert!(authority.publish_roster(id, changed).is_none());
+        assert_eq!(authority.inspect(team.party_id).unwrap(), current);
+        let started = authority.publish_roster(id, frozen.clone()).unwrap();
+        assert_eq!(started.members, frozen);
+        assert_eq!(started.revision, current.revision + 1);
+        assert_eq!(started.reservation_id, Some(id));
+        frozen[0].level += 1;
+        assert!(authority.publish_roster(id, frozen).is_none());
+        assert_eq!(authority.inspect(team.party_id).unwrap(), started);
+        assert_eq!(authority.release_reservation(id).unwrap().members, started.members);
     }
 
     #[test]

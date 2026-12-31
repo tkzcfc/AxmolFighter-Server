@@ -48,7 +48,10 @@ async fn main() -> anyhow::Result<()> {
         config.server.instance_id, config.gateway.addr
     );
 
-    let tables = Arc::new(GameTables::load(&config.tables.dir)?);
+    let tables = Arc::new(GameTables::load_with_prologue(
+        &config.tables.dir,
+        config.tables.prologue,
+    )?);
     info!("config tables loaded from {}", config.tables.dir.display());
 
     // 连接数据库

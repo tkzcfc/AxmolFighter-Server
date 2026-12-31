@@ -212,6 +212,26 @@ message ReadSelectedCharacterResp {
     PB.Types.CharacterSnapshot snapshot = 3;
 }
 
+// 只结束本人当前选中角色的本场引导，不是正式通关凭据、发奖或任务操作。
+message FinishPrologueReq {
+    enum MsgId { None = 0; Id = 1208; }
+
+    int64 character_id = 1;
+    // 仅 Completed 或 Skipped，拒绝 0 和未知值。
+    PB.Types.PrologueFinishReason reason = 2;
+}
+
+message FinishPrologueResp {
+    enum MsgId { None = 0; Id = 1209; }
+
+    int32 code = 1;
+    string message = 2;
+    int64 character_id = 3;
+    // 仅已知持久化终态时返回，首次终态获胜，不回显请求原因。未知或丢失时用 1206/1207 重读。
+    optional PB.Types.PrologueFinishReason terminal_reason = 4;
+    PB.Types.CommitStatus commit_status = 5;
+}
+
 // [决斗] 1304-1307
 // 城镇内 1v1 邀请/接受，接受后由 game 服编排双方进 battle。
 
@@ -468,12 +488,22 @@ message PartyTransferCaptainResp {
     PartyInfo party = 3;
 }
 
+// 主线定向出发绑定的一人队、队伍修订号和角色，三值均须为正。
+message PartyMainlineDeparture {
+    uint64 party_id = 1;
+    uint64 party_revision = 2;
+    int64 character_id = 3;
+}
+
 // Captain-only creation of one shared battle room for the entire party.
 message PartyEnterDungeonReq {
     enum MsgId { None = 0; Id = 1342; }
 
     int32 copy_id = 1;
     int32 room_id = 2;
+    // 字段存在即明确要求主线定向一人队出发；任何条件不符直接拒绝，不得改走普通选关。
+    // 多人普通选关不传此字段。
+    PartyMainlineDeparture mainline_departure = 3;
 }
 
 message PartyEnterDungeonResp {
@@ -775,7 +805,7 @@ message PetSyncResp {
     PB.Types.CommitStatus commit_status = 6;
 }
 
-// 同一基础职业内切换已配置的进阶职业，无等级或消耗门槛。
+// 同一基础职业内切换已配置的进阶职业。目标分支的配置门槛由 Game 核验，客户端不得提供授权。
 message ProfessionChangeReq {
     enum MsgId { None = 0; Id = 1508; }
 
@@ -789,7 +819,8 @@ message ProfessionChangeResp {
     enum MsgId { None = 0; Id = 1509; }
 
     // 0=成功，2=未选角色，3=未知职业，4=跨基础职业，5=基础职业不可转入，
-    // 6=缺少默认装配，8=当前职业无效，401=未登录，405=战斗中，409=切换中或待核对，-1=内部错误。
+    // 6=缺少默认装配，8=当前职业无效，10=未满足目标分支的配置门槛，
+    // 401=未登录，405=战斗中，409=切换中或待核对，-1=内部错误。
     int32 code = 1;
     string message = 2;
     int32 profession_id = 3;
@@ -799,6 +830,9 @@ message ProfessionChangeResp {
     // 与职业、全部槽位同时确认。显式 0 表示默认武器。
     optional int32 current_weapon_id = 6;
     PB.Types.CommitStatus commit_status = 7;
+    // 成功时必须显式携带，与新当前职业、全部槽位和武器一并确认；空列表表示无授予。
+    // 拒绝或无法确认新事实时省略，不能据此清除原授权。
+    PB.Types.ProfessionSkillAuthorization profession_skill_authorization = 8;
 }
 
 // 消息号 1510、1511 已退役并永久保留，不得复用。
@@ -846,4 +880,229 @@ message WeaponSelectResp {
     // code=0 时必须明确返回确认值，包括默认选择 0。
     optional int32 current_weapon_id = 5;
     PB.Types.CommitStatus commit_status = 6;
+}
+
+// [首期主线] 1520-1523。Game 发布办理状态，客户端不重算规则。
+
+message NpcPlacement {
+    uint32 map_id = 1;
+    int32 slot = 2;
+    int32 npc_id = 3;
+}
+
+message MainlineNpcConfirmation {
+    NpcPlacement placement = 1;
+    // 当前已接受的入场编号，不是最新尝试号；只供确认当次动作使用。
+    uint64 accepted_enter_id = 2;
+}
+
+enum MainlineDifficulty {
+    MAINLINE_DIFFICULTY_UNSPECIFIED = 0;
+    MAINLINE_DIFFICULTY_NORMAL = 1;
+}
+
+message MainlineCopyTarget {
+    int32 copy_id = 1;
+    MainlineDifficulty difficulty = 2;
+}
+
+message MainlineEmpty {}
+
+message MainlineDialogue {
+    string text = 1;
+    string confirm = 2;
+}
+
+message MainlineAcceptStep {
+    MainlineDialogue dialogue = 1;
+    oneof source {
+        MainlineEmpty list = 2;
+        NpcPlacement npc = 3;
+    }
+}
+
+message MainlineSubmitStep {
+    NpcPlacement npc = 1;
+    MainlineDialogue dialogue = 2;
+}
+
+message MainlineTaskView {
+    uint32 task_id = 1;
+    string title = 2;
+    // 仅已接取且未交付时返回，由 Game 分配。
+    optional uint64 acceptance_id = 3;
+    // 仅预览，不是已到账经验。
+    optional uint32 preview_character_exp = 4;
+    oneof step {
+        uint32 required_level = 5;
+        MainlineAcceptStep accept = 6;
+        MainlineCopyTarget clear = 7;
+        MainlineSubmitStep submit = 8;
+    }
+}
+
+message MainlineSubmittedTask {
+    uint32 task_id = 1;
+    uint64 acceptance_id = 2;
+}
+
+message MainlineView {
+    uint32 rule_version = 1;
+    repeated MainlineSubmittedTask submitted = 2;
+    // 无追踪时省略，存在时必须为正；只有这一个追踪事实。
+    optional uint32 tracked_task_id = 3;
+    oneof state {
+        MainlineTaskView current = 4;
+        MainlineEmpty end_of_release = 5;
+    }
+    // 仅在 current 的步骤为 clear 时必填，其余情况省略。服务端根据同一份已确认的个人通关历史
+    // 给出下一关，不改变 current.clear 指定的实际任务目标。
+    MainlineCopyTarget next_clear = 6;
+    // 缺失表示未核实；存在时只列已确认入账的记录，空列表不能证明无奖励。
+    MainlineLedger ledger = 7;
+}
+
+message MainlineLedger {
+    // 按普通难度的关卡目标聚合，每个目标仅一条，入账次数和经验总额均为正数。
+    repeated MainlineStageCredit stages = 1;
+    // 仅列已交付任务的经验入账记录，接取号唯一。
+    repeated MainlineTaskCredit tasks = 2;
+}
+
+message MainlineStageCredit {
+    MainlineCopyTarget target = 1;
+    uint64 posted_count = 2;
+    int64 granted_exp = 3;
+}
+
+message MainlineTaskCredit {
+    uint32 task_id = 1;
+    uint64 acceptance_id = 2;
+    MainlineExperienceReceipt experience = 3;
+}
+
+enum MainlineOperationKind {
+    MAINLINE_OPERATION_KIND_UNSPECIFIED = 0;
+    MAINLINE_OPERATION_KIND_ACCEPT = 1;
+    MAINLINE_OPERATION_KIND_SUBMIT = 2;
+    MAINLINE_OPERATION_KIND_SET_TRACKING = 3;
+    MAINLINE_OPERATION_KIND_CLEAR_TRACKING = 4;
+}
+
+enum MainlineRejection {
+    MAINLINE_REJECTION_UNSPECIFIED = 0;
+    MAINLINE_REJECTION_WRONG_CHARACTER = 1;
+    MAINLINE_REJECTION_WRONG_NPC = 2;
+    MAINLINE_REJECTION_RULE_VERSION_MISMATCH = 3;
+    MAINLINE_REJECTION_INVALID_STATE = 4;
+    MAINLINE_REJECTION_LEVEL_REQUIRED = 5;
+    MAINLINE_REJECTION_TASK_UNAVAILABLE = 6;
+    MAINLINE_REJECTION_ALREADY_ACCEPTED = 7;
+    MAINLINE_REJECTION_DUPLICATE_ACCEPTANCE = 8;
+    MAINLINE_REJECTION_NOT_ACCEPTED = 9;
+    MAINLINE_REJECTION_WRONG_ACCEPTANCE = 10;
+    MAINLINE_REJECTION_ALREADY_SUBMITTED = 11;
+    MAINLINE_REJECTION_GOAL_INCOMPLETE = 12;
+    MAINLINE_REJECTION_OPERATION_CONFLICT = 13;
+    // 仅查询：未找到匹配已提交回执，不等于确认原操作未提交。
+    MAINLINE_REJECTION_RECEIPT_NOT_FOUND = 14;
+    // 仅限 1521 原键查询，code = 409 且不带 view；1523 禁用。
+    // 必须有独立凭证确认原操作从未提交且已不可能迟到生效，才能终结原请求。
+    // 仅表示旧尝试永久封闭，不授予重试许可；后续仍须按原业务键另行手动确认。
+    MAINLINE_REJECTION_ORIGINAL_CLOSED = 15;
+    // 仅限 1521 原键查询，code = 409 且不带 view；1523 禁用。
+    // 独立确认原操作未提交且已重新获得授权后，才允许手动重核原条件，
+    // 仅用同一操作号和原载荷重试。此状态不是终态，必须保留 journal。
+    // RECEIPT_NOT_FOUND 或普通未查到均不能作为返回 15 或 16 的依据。
+    MAINLINE_REJECTION_RETRY_ORIGINAL = 16;
+}
+
+message MainlineExperienceReceipt {
+    int64 granted_exp = 1;
+    int32 level_after = 2;
+    // 截至该笔提交的当前等级内经验，不是累计经验或最新角色快照。
+    int64 exp_after = 3;
+}
+
+// 绑定响应中的角色、原操作号和原规则版本，查回的回执不是新提交。
+message MainlineReceipt {
+    MainlineOperationKind kind = 1;
+    // 取消追踪时省略，其余动作返回实际目标任务。
+    optional uint32 task_id = 2;
+    // 仅接取或交付时返回。
+    optional uint64 acceptance_id = 3;
+    // 仅有经验且任务、经验及回执已原子提交的交付返回。
+    MainlineExperienceReceipt experience = 4;
+}
+
+message MainlineQueryReq {
+    enum MsgId { None = 0; Id = 1520; }
+
+    int64 character_id = 1;
+    // 查询原操作回执时提供非零原操作号；省略时只读当前视图。
+    optional uint64 operation_id = 2;
+    // 查询回执时必须提供正数原规则版本；只读视图可省略以取得当前版本。
+    optional uint32 rule_version = 3;
+}
+
+message MainlineQueryResp {
+    enum MsgId { None = 0; Id = 1521; }
+
+    int32 code = 1;
+    string message = 2;
+    int64 character_id = 3;
+    // 回显请求的操作号（包括拒绝）；普通视图查询省略。
+    optional uint64 operation_id = 4;
+    // 查询回执时是原规则版本，当前视图有独立版本。
+    uint32 rule_version = 5;
+    MainlineView view = 6;
+    oneof outcome {
+        MainlineReceipt receipt = 7;
+        MainlineRejection rejection = 8;
+    }
+}
+
+message MainlineAccept {
+    uint32 task_id = 1;
+    // NPC 接取须携带该字段，列表接取不得携带。
+    MainlineNpcConfirmation npc = 2;
+}
+
+message MainlineSubmit {
+    uint32 task_id = 1;
+    uint64 acceptance_id = 2;
+    MainlineNpcConfirmation npc = 3;
+}
+
+message MainlineWriteReq {
+    enum MsgId { None = 0; Id = 1522; }
+
+    // 角色、操作号、规则版本均须为正。同一角色的原操作号只对应一个原请求。
+    int64 character_id = 1;
+    uint64 operation_id = 2;
+    uint32 rule_version = 3;
+    oneof action {
+        MainlineAccept accept = 4;
+        MainlineSubmit submit = 5;
+        uint32 set_tracking = 6;
+        MainlineEmpty clear_tracking = 7;
+    }
+}
+
+message MainlineWriteResp {
+    enum MsgId { None = 0; Id = 1523; }
+
+    int32 code = 1;
+    string message = 2;
+    // 匹配原请求的角色、操作号和规则版本，包括拒绝响应。
+    int64 character_id = 3;
+    uint64 operation_id = 4;
+    uint32 rule_version = 5;
+    PB.Types.CommitStatus commit_status = 6;
+    MainlineView view = 7;
+    // 持久化结果未知时勿当作拒绝；用 1520/1521 按原操作号查询。
+    oneof outcome {
+        MainlineReceipt receipt = 8;
+        MainlineRejection rejection = 9;
+    }
 }

@@ -3,9 +3,12 @@ use backend_framework::codec::{BACKEND_HEADER_SIZE, MAX_PACKET_SIZE};
 use prost::Message;
 
 mod create;
+mod finish_prologue;
 mod read_selected;
 mod roster;
 mod select;
+
+pub(crate) use create::prologue;
 
 pub(crate) fn response_fits(message: &impl Message) -> bool {
     message.encoded_len() <= MAX_PACKET_SIZE as usize - BACKEND_HEADER_SIZE
@@ -20,6 +23,7 @@ pub(super) mod tests {
     use backend_framework::delegate::BackendDelegate;
     use backend_framework::service_id::{SERVICE_ID_BATTLE, SERVICE_ID_GAME};
     use backend_framework::session::BackendSession;
+    use backend_framework::session_delegate::SessionDelegate;
     use backend_framework::wire::{BACKEND_CMD_BUSINESS, BACKEND_CMD_CONTROL};
     use bytes::BytesMut;
     use protocol::battle_internal::BattleRejoinResp;
@@ -85,6 +89,8 @@ pub(super) mod tests {
             player_id: 100,
             character: Some(character(id)),
             inventory: Some(InventoryInfo::default()),
+            prologue: Some(prologue::PrologueMark::NotApplicable.into()),
+            profession_skill_authorization: Some(ProfessionSkillAuthorization::default()),
         }
     }
 
@@ -671,6 +677,7 @@ pub(super) mod tests {
                 profession_id: 12,
                 current_weapon_id: Some(0),
                 skill_slots: delegate.shared.tables.complete_hotbar(&[]),
+                profession_skill_authorization: Some(ProfessionSkillAuthorization::default()),
                 appearance: Some(TownAppearance {
                     class_id: 1,
                     current_weapon_id: Some(0),
@@ -822,6 +829,35 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
+    async fn finish_prologue_dispatch_rejects_replaced_session_for_original_character() {
+        let delegate = delegate().await;
+        delegate
+            .shared
+            .account
+            .account_sessions
+            .lock()
+            .unwrap()
+            .insert(100, 99);
+        let response = delegate
+            .on_client_request(
+                FinishPrologueReq {
+                    character_id: 11,
+                    reason: PrologueFinishReason::Completed.into(),
+                }
+                .into(),
+            )
+            .await
+            .unwrap();
+        let MessageType::GameFinishPrologueResp(response) = response else {
+            panic!("expected a dedicated prologue response");
+        };
+        assert_eq!(response.code, 401);
+        assert_eq!(response.character_id, 11);
+        assert_eq!(response.commit_status, CommitStatus::Rejected as i32);
+        assert_eq!(response.terminal_reason, None);
+    }
+
+    #[tokio::test]
     async fn create_and_list_reject_replaced_session_before_database() {
         let delegate = delegate().await;
         delegate
@@ -964,6 +1000,7 @@ pub(super) mod tests {
                 profession_id: 1,
                 current_weapon_id: Some(0),
                 skill_slots: shared.tables.complete_hotbar(&[]),
+                profession_skill_authorization: Some(ProfessionSkillAuthorization::default()),
                 appearance: Some(TownAppearance {
                     class_id: 1,
                     current_weapon_id: Some(0),

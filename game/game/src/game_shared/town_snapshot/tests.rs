@@ -27,6 +27,37 @@ fn dungeon(snapshot: &TownScenePlayersResp) -> Option<DungeonScene<'_>> {
 }
 
 #[test]
+fn standing_evidence_is_for_the_accepted_requester_not_the_attempt_high_water() {
+    let mut s = present();
+    let map_id = 41;
+    s.scene = Some(SceneInfo {
+        r#type: SceneEnterType::Map as i32,
+        map_id,
+        owner_uid: 0,
+    });
+    s.players[1].motion_seq = 7;
+    s.players[1].movement = Some(TownMovement {
+        pos: Some(Default::default()),
+        vel: Some(Default::default()),
+        ..Default::default()
+    });
+    let accepted = NonZeroU64::new(5).unwrap();
+    let check = |s: &TownScenePlayersResp| standing_scene_id(s, 20, accepted, map_id);
+    s.scene_id = Some(301);
+    assert_eq!(check(&s), None);
+    s.standing_enter_id = Some(9);
+    assert_eq!(check(&s), None);
+    s.standing_enter_id = Some(5);
+    assert_eq!(check(&s), NonZeroU64::new(301));
+    assert_eq!(standing_scene_id(&s, 20, accepted, 42), None);
+    assert_eq!(standing_scene_id(&s, 10, accepted, map_id), None);
+    s.scene_id = Some(0);
+    assert_eq!(check(&s), None);
+    s.scene_id = None;
+    assert_eq!(check(&s), None);
+}
+
+#[test]
 fn exact_absence_retains_any_single_attempt_and_never_implies_a_scene() {
     for latest in [0, 9, u64::MAX] {
         let mut s = TownScenePlayersResp {
@@ -36,6 +67,12 @@ fn exact_absence_retains_any_single_attempt_and_never_implies_a_scene() {
             ..Default::default()
         };
         assert!(is_absent(&s, 20));
+        s.scene_id = Some(7);
+        assert!(!is_absent(&s, 20));
+        s.scene_id = None;
+        s.standing_enter_id = Some(1);
+        assert!(!is_absent(&s, 20));
+        s.standing_enter_id = None;
         assert_eq!(accepted_town_scene(&s, 20), Ok(None));
         assert_eq!(unique_entry(&s, 20).unwrap().latest, latest);
         assert!(dungeon(&s).is_none());

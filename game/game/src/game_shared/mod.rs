@@ -9,7 +9,9 @@ use protocol::message_map::MessageType;
 use sqlx::PgPool;
 
 use crate::account::AccountRuntime;
+use crate::app::party::TrustedOpening;
 use crate::domain::DomainState;
+use crate::player::MainlineAuthority;
 use crate::tables::GameTables;
 
 mod battle_result;
@@ -32,6 +34,13 @@ pub(crate) mod town_snapshot;
 pub(crate) use data::SnapshotLoad;
 pub(crate) use duel_rejoin::DuelRejoinDecision;
 
+// An opening consumer cannot be installed independently of durable readback.
+// Every session uses this same immutable host composition, not a login credential.
+struct MainlineHost {
+    authority: Arc<dyn MainlineAuthority>,
+    opening: Option<Arc<dyn TrustedOpening>>,
+}
+
 /// 装配游戏服依赖。跨域提交由子模块在同一组账号和业务域锁下协调。
 pub struct GameShared {
     pub session: Arc<BackendSession>,
@@ -39,12 +48,42 @@ pub struct GameShared {
     pub tables: Arc<GameTables>,
     pub(crate) account: AccountRuntime,
     pub(crate) domain: DomainState,
+    mainline: Option<MainlineHost>,
     self_weak: OnceLock<Weak<Self>>,
     random_seed_counter: AtomicU64,
 }
 
 impl GameShared {
     pub fn new(pool: PgPool, tables: Arc<GameTables>, session: Arc<BackendSession>) -> Arc<Self> {
+        Self::assemble(pool, tables, session, None)
+    }
+
+    /// Composition root only. No production provider is installed by default.
+    #[allow(dead_code)]
+    pub(crate) fn with_mainline(
+        pool: PgPool,
+        tables: Arc<GameTables>,
+        session: Arc<BackendSession>,
+        authority: Arc<dyn MainlineAuthority>,
+        opening: Option<Arc<dyn TrustedOpening>>,
+    ) -> Arc<Self> {
+        Self::assemble(pool, tables, session, Some(MainlineHost { authority, opening }))
+    }
+
+    pub(crate) fn mainline_authority(&self) -> Option<&Arc<dyn MainlineAuthority>> {
+        self.mainline.as_ref().map(|host| &host.authority)
+    }
+
+    pub(crate) fn personal_opening(&self) -> Option<&dyn TrustedOpening> {
+        self.mainline.as_ref()?.opening.as_deref()
+    }
+
+    fn assemble(
+        pool: PgPool,
+        tables: Arc<GameTables>,
+        session: Arc<BackendSession>,
+        mainline: Option<MainlineHost>,
+    ) -> Arc<Self> {
         let seed_init = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos() as u64)
@@ -54,6 +93,7 @@ impl GameShared {
                 session,
                 pool,
                 tables,
+                mainline,
                 domain: DomainState::new(seed_init),
                 account: AccountRuntime::new(),
                 self_weak: OnceLock::new(),

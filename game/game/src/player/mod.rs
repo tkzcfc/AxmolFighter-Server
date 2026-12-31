@@ -4,11 +4,38 @@ mod account;
 #[cfg(test)]
 pub(crate) use account::VerifiedLogin;
 pub(crate) mod character;
+mod experience;
+mod growth;
+pub(crate) use growth::SelectionPin;
+#[cfg(test)]
+pub(crate) use growth::fixtures::IndependentRead;
 mod loadout;
+pub(crate) mod mainline;
+mod mainline_persistence;
+pub(crate) mod phase_one_projection {
+    pub(crate) use super::mainline_persistence::phase_one::{
+        Projection, Publication, effective_history, stage_clear, stage_experience, stage_seal,
+    };
+    pub(crate) mod first_clear {
+        #[allow(unused_imports)] // No serial-history authority is installed.
+        pub(crate) use super::super::mainline_persistence::phase_one::first_clear::{
+            FirstClearStore, SerialHistory,
+        };
+    }
+}
+#[cfg(test)]
+pub(crate) use mainline_persistence::phase_one::first_clear::exchange_earliest;
+mod mainline_wire;
+pub(crate) use mainline_wire::publication::Authority as MainlineAuthority;
+#[cfg(test)]
+pub(crate) use mainline_wire::publication::Original as MainlineOriginal;
+#[cfg(test)]
+pub(crate) use mainline_persistence::{OperationId, StoredReceipt};
 #[cfg(test)]
 mod pg_test_support;
 mod profession;
 mod progress;
+mod reward;
 mod story;
 mod weapon;
 
@@ -40,6 +67,7 @@ pub(crate) struct PlayerSessionDelegate {
     pub(crate) account_id: Mutex<Option<i64>>,
     pub(crate) shared: Arc<GameShared>,
     pub(crate) identity: ConnectionIdentity,
+    mainline_dispatch: mainline_wire::Dispatch,
     #[cfg(test)]
     identity_owner: Mutex<Option<ConnectionIdentityOwner>>,
     #[cfg(test)]
@@ -93,11 +121,13 @@ impl PlayerSessionDelegate {
         identity: ConnectionIdentity,
     ) -> Self {
         debug_assert_eq!(identity.session_id(), session_id);
+        let mainline_dispatch = mainline_wire::Dispatch::for_host(&shared);
         Self {
             session_id,
             account_id: Mutex::new(None),
             shared,
             identity,
+            mainline_dispatch,
             #[cfg(test)]
             identity_owner: Mutex::new(None),
             #[cfg(test)]
@@ -237,20 +267,35 @@ impl PlayerSessionDelegate {
 
     /// 只允许写入收尾在原账号许可内修复。读请求不能解封待核对记录。
     async fn reload_selection(&self, expected: SelectionRef) -> bool {
-        if !self.with_live_selection(expected, |records| records.require_reload(expected)) {
-            return false;
-        }
-        let Ok(Some(snapshot)) = self
-            .shared
-            .load_character_snapshot(
+        self.reload_selection_from(expected, async {
+            self.shared.load_character_snapshot(
                 expected.player_id,
                 expected.character_id,
                 crate::game_shared::SnapshotLoad::ReadOnly,
-            )
-            .await
-        else {
+            ).await.ok().flatten()
+        }).await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn reload_selection_fixture(
+        &self, expected: SelectionRef, snapshot: protocol::types::CharacterSnapshot,
+    ) -> bool {
+        self.reload_selection_from(expected, std::future::ready(Some(snapshot))).await
+    }
+
+    async fn reload_selection_from(
+        &self, expected: SelectionRef,
+        load: impl Future<Output = Option<protocol::types::CharacterSnapshot>>,
+    ) -> bool {
+        // Ready -> NeedsReload is exclusive. An existing mainline freeze cannot
+        // be claimed here, even when the SQL row is already visible.
+        if !self.with_live_selection(expected, |records| records.require_reload(expected)) {
             return false;
-        };
+        }
+        let Some(snapshot) = load.await else { return false };
+        if !self.mainline_snapshot_publishable(expected.player_id, expected.character_id, &snapshot).await {
+            return false;
+        }
         self.with_live_selection(expected, |records| records.restore(expected, snapshot))
     }
 
@@ -317,7 +362,7 @@ impl PlayerSessionDelegate {
             return self.dispatch_handler(msg, &mut None).await;
         };
         if !self.live_on_this_session(account) {
-            return Ok(replaced_401(&msg));
+            return Ok(self.replaced_response(&msg));
         }
         let captured = CapturedDispatch {
             account,
@@ -327,11 +372,21 @@ impl PlayerSessionDelegate {
         let mut permit = Some(self.shared.account.account_gate.acquire(account).await);
         if !self.dispatch_still_matches(&captured) {
             self.cleanup_original_if_invalid(&captured);
-            return Ok(replaced_401(&msg));
+            return Ok(self.replaced_response(&msg));
         }
         let resp = self.dispatch_handler(msg, &mut permit).await;
         self.cleanup_original_if_invalid(&captured);
         resp
+    }
+
+    fn replaced_response(&self, msg: &MessageType) -> MessageType {
+        let mut response = replaced_401(msg);
+        if let MessageType::GameMainlineQueryResp(query) = &mut response
+            && query.operation_id.is_none()
+        {
+            query.rule_version = self.shared.tables.mainline().rule_version().0.get();
+        }
+        response
     }
 
     async fn dispatch_handler(
@@ -358,6 +413,7 @@ impl PlayerSessionDelegate {
             MessageType::GameReadSelectedCharacterReq(req) => {
                 self.handle_read_selected_character(req).await.into()
             }
+            MessageType::GameFinishPrologueReq(req) => self.handle_finish_prologue(req).await.into(),
             MessageType::GameDuelInviteReq(req) => self.handle_duel_invite(req).await.into(),
             MessageType::GameDuelRespondReq(req) => self.handle_duel_respond(req).await.into(),
             MessageType::GamePartyCreateReq(req) => self.handle_party_create(req).await.into(),
@@ -392,6 +448,12 @@ impl PlayerSessionDelegate {
             }
             MessageType::GameStoryCompleteReq(req) => self.handle_story_complete(req).await.into(),
             MessageType::GameWeaponSelectReq(req) => self.handle_weapon_select(req).await.into(),
+            MessageType::GameMainlineQueryReq(req) => {
+                self.handle_mainline_query(permit.as_ref(), req).await.into()
+            }
+            MessageType::GameMainlineWriteReq(req) => {
+                self.handle_mainline_write(permit.as_ref(), req).await.into()
+            }
             other => {
                 warn!("no request handler for session={}", self.session_id);
                 drop(other);

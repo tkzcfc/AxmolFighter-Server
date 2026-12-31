@@ -2,6 +2,7 @@ use protocol::game::{BattleRejoinInfo, PartyInfo, SelectCharacterReq, SelectChar
 use protocol::types::{CharacterSnapshot, SelectionResult};
 use tracing::warn;
 
+use super::prologue::PrologueMark;
 use super::{PlayerSessionDelegate, response_fits};
 use crate::account::{SelectedCharacter, SelectionRef};
 use crate::domain::rejoin::{DuelRejoinAttempt, RejoinOutcome, resolve_select_character};
@@ -62,11 +63,7 @@ impl PlayerSessionDelegate {
             next.character.profession_id,
         )
         .map_err(|_| (409, "party changed during character update"))?;
-        let snapshot = CharacterSnapshot {
-            player_id: expected.player_id,
-            character: Some(next.character),
-            inventory: Some(next.inventory),
-        };
+        let snapshot = next.into_snapshot(expected.player_id);
         if !response_fits(&selection_response(snapshot, party, None)) {
             return Err((413, "character snapshot exceeds frame size"));
         }
@@ -144,6 +141,12 @@ impl PlayerSessionDelegate {
                 .shared
                 .load_character_snapshot(player_id, actual, SnapshotLoad::Select)
                 .await;
+            // Verify the resolved participant, not the requested fallback.
+            // Recheck session, selection and battle after both independent reads.
+            let publishable = match &loaded {
+                Ok(Some(snapshot)) => self.mainline_snapshot_publishable(player_id, actual, snapshot).await,
+                _ => true,
+            };
             if let Err((code, message)) = self.validate_party_character_selection(player_id, actual)
             {
                 return failed(code, message, false);
@@ -183,6 +186,9 @@ impl PlayerSessionDelegate {
                     return failed(-1, "internal server error", duel.is_some());
                 }
             };
+            if !publishable {
+                return failed(409, "character progress not confirmed", true);
+            }
             let Some(active) = duel.take() else {
                 return self
                     .finish_select_character(player_id, requested, expected, snapshot, None);
@@ -266,6 +272,11 @@ impl PlayerSessionDelegate {
             .map_or(requested, |grant| grant.active.character_id);
         if snapshot.player_id != player_id
             || snapshot.inventory.is_none()
+            || snapshot
+                .prologue
+                .as_ref()
+                .and_then(PrologueMark::from_wire)
+                .is_none()
             || snapshot
                 .character
                 .as_ref()

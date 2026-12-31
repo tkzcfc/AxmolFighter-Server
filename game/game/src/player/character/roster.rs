@@ -22,8 +22,17 @@ impl PlayerSessionDelegate {
             return invalid_session();
         };
         let result = self.shared.load_roster(player_id).await;
+        let publishable = match &result {
+            Ok(roster) => self.mainline_roster_publishable(player_id, roster).await,
+            Err(_) => true,
+        };
         if !self.live_on_this_session(player_id) {
             return invalid_session();
+        }
+        if !publishable {
+            return FetchCharacterListResp {
+                code: 409, message: "character progress not confirmed".into(), roster: None,
+            };
         }
         match result {
             Ok(roster) => FetchCharacterListResp {

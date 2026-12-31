@@ -26,13 +26,17 @@ const OTHER_ACCOUNT: i64 = 200;
 const MAX_CHARACTERS: i32 = 4;
 
 async fn closed_pool_shared() -> Arc<GameShared> {
+    closed_pool_with_tables(crate::tables::tests::sample_tables()).await
+}
+
+async fn closed_pool_with_tables(tables: crate::tables::GameTables) -> Arc<GameShared> {
     let pool = PgPoolOptions::new()
         .connect_lazy("postgres://test:test@127.0.0.1/test")
         .unwrap();
     pool.close().await;
     GameShared::new(
         pool,
-        Arc::new(crate::tables::tests::sample_tables()),
+        Arc::new(tables),
         BackendSession::new(SERVICE_ID_GAME, 1),
     )
 }
@@ -153,6 +157,17 @@ fn assert_captain_handoff(shared: &GameShared, initial: &PartySnapshot) {
     );
 }
 
+fn original_query() -> MainlineQueryReq {
+    MainlineQueryReq { character_id: 11, operation_id: Some(71), rule_version: Some(9) }
+}
+
+fn mainline_write() -> MainlineWriteReq {
+    MainlineWriteReq {
+        character_id: 11, operation_id: 71, rule_version: 9,
+        action: Some(mainline_write_req::Action::ClearTracking(MainlineEmpty {})),
+    }
+}
+
 fn handled_requests() -> Vec<MessageType> {
     vec![
         MessageType::GameFetchCharacterListReq(FetchCharacterListReq::default()),
@@ -193,11 +208,15 @@ fn handled_requests() -> Vec<MessageType> {
         MessageType::GamePetSyncReq(PetSyncReq::default()),
         MessageType::GameProfessionChangeReq(ProfessionChangeReq::default()),
         MessageType::GameStoryCompleteReq(StoryCompleteReq::default()),
+        original_query().into(),
+        mainline_write().into(),
     ]
 }
 
 fn account_operations() -> Vec<MessageType> {
     vec![
+        original_query().into(),
+        mainline_write().into(),
         MessageType::GameStoryCompleteReq(StoryCompleteReq::default()),
         MessageType::GameFetchCharacterListReq(FetchCharacterListReq::default()),
         MessageType::GameCreateCharacterReq(CreateCharacterReq::default()),
@@ -254,8 +273,74 @@ fn resp_code(msg: &MessageType) -> i32 {
         MessageType::GamePetSyncResp(r) => r.code,
         MessageType::GameProfessionChangeResp(r) => r.code,
         MessageType::GameStoryCompleteResp(r) => r.code,
+        MessageType::GameMainlineQueryResp(r) => r.code,
+        MessageType::GameMainlineWriteResp(r) => r.code,
         _ => panic!("unexpected response variant"),
     }
+}
+
+#[tokio::test]
+async fn mainline_dispatch_rejects_unbound_wrong_owner_and_missing_authority() {
+    use protocol::types::CommitStatus;
+    let tables = crate::tables::tests::repository_profession_tables();
+    let version = tables.mainline().rule_version().0.get();
+    let shared = closed_pool_with_tables(tables).await;
+    let delegate = player(SESSION, shared.clone());
+    let view = MainlineQueryReq { character_id: 11, ..Default::default() };
+    let write = MainlineWriteReq { rule_version: version, ..mainline_write() };
+    for (selected, read_code, write_code) in [(None, 401, 401), (Some(22), 2, 2), (Some(11), 409, -1)] {
+        if let Some(id) = selected {
+            occupy(&delegate, ACCOUNT, SESSION, &character(id));
+        }
+        let MessageType::GameMainlineQueryResp(read) = delegate.on_client_request(view.clone().into()).await.unwrap()
+        else { panic!("missing mainline query response") };
+        assert_eq!((read.code, read.character_id, read.operation_id, read.rule_version), (read_code, 11, None, version));
+        assert!(read.view.is_none());
+        let MessageType::GameMainlineWriteResp(reply) = delegate.on_client_request(write.clone().into()).await.unwrap()
+        else { panic!("missing mainline write response") };
+        assert_eq!((reply.code, reply.character_id, reply.operation_id, reply.rule_version), (write_code, 11, 71, version));
+        assert_eq!(reply.commit_status, CommitStatus::Rejected as i32);
+        assert!(reply.view.is_none());
+        if write_code == 2 {
+            assert_eq!(read.outcome, Some(mainline_query_resp::Outcome::Rejection(MainlineRejection::WrongCharacter as i32)));
+            assert_eq!(reply.outcome, Some(mainline_write_resp::Outcome::Rejection(MainlineRejection::WrongCharacter as i32)));
+        } else {
+            assert!(read.outcome.is_none() && reply.outcome.is_none());
+        }
+        assert!(!shared.account.account_gate.has_slot(ACCOUNT));
+    }
+
+    // Recovery reaches the closed Game pool even with no publication or curve.
+    // A storage error is not evidence of absence or a terminal rejection.
+    let MessageType::GameMainlineQueryResp(original) = delegate.on_client_request(original_query().into()).await.unwrap()
+    else { panic!("missing original query response") };
+    assert_eq!((original.code, original.character_id, original.operation_id, original.rule_version), (409, 11, Some(71), 9));
+    assert!(original.view.is_none() && original.outcome.is_none());
+    shared.account.account_sessions.lock().unwrap().insert(ACCOUNT, OTHER_SESSION);
+    let MessageType::GameMainlineQueryResp(replaced) = delegate.on_client_request(view.into()).await.unwrap()
+    else { panic!("missing replaced query response") };
+    assert_eq!((replaced.code, replaced.rule_version), (401, version));
+    assert!(replaced.view.is_none() && replaced.outcome.is_none());
+}
+
+#[tokio::test]
+async fn mainline_queued_requests_reject_same_character_new_selection_generation() {
+    let shared = closed_pool_shared().await;
+    let delegate = Arc::new(player(SESSION, shared.clone()));
+    occupy(&delegate, ACCOUNT, SESSION, &character(11));
+    let permit = shared.account.account_gate.acquire(ACCOUNT).await;
+    let mut joins = Vec::new();
+    for request in [MessageType::from(original_query()), mainline_write().into()] {
+        let queued = delegate.clone();
+        joins.push(tokio::spawn(async move { queued.on_client_request(request).await }));
+    }
+    shared.account.account_gate.wait_until_waiting(ACCOUNT, joins.len()).await;
+    occupy(&delegate, ACCOUNT, SESSION, &character(11));
+    drop(permit);
+    for join in joins {
+        assert_eq!(resp_code(&join.await.unwrap().unwrap()), 401);
+    }
+    assert_eq!(delegate.handler_entries(), 0);
 }
 
 async fn abort_join(join: tokio::task::JoinHandle<anyhow::Result<MessageType>>) {
@@ -266,7 +351,7 @@ async fn abort_join(join: tokio::task::JoinHandle<anyhow::Result<MessageType>>) 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn queued_all_handled_non_login_register_requests_cannot_dispatch_while_permit_held() {
     let requests = handled_requests();
-    assert_eq!(requests.len(), 26);
+    assert_eq!(requests.len(), 28);
     let shared = closed_pool_shared().await;
     let delegate = Arc::new(player(SESSION, shared.clone()));
     occupy(&delegate, ACCOUNT, SESSION, &character(11));
@@ -279,7 +364,7 @@ async fn queued_all_handled_non_login_register_requests_cannot_dispatch_while_pe
     shared
         .account
         .account_gate
-        .wait_until_waiting(ACCOUNT, 26)
+        .wait_until_waiting(ACCOUNT, requests.len())
         .await;
     assert_eq!(delegate.handler_entries(), 0);
     for join in joins {
@@ -317,7 +402,7 @@ async fn queued_all_handled_non_login_register_requests_cannot_dispatch_while_pe
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn queued_account_operations_return_replaced_401_without_sql_on_closed_pool() {
     let requests = account_operations();
-    assert_eq!(requests.len(), 10);
+    assert_eq!(requests.len(), 12);
     let shared = closed_pool_shared().await;
     let delegate = Arc::new(player(SESSION, shared.clone()));
     occupy(&delegate, ACCOUNT, SESSION, &character(11));
@@ -330,7 +415,7 @@ async fn queued_account_operations_return_replaced_401_without_sql_on_closed_poo
     shared
         .account
         .account_gate
-        .wait_until_waiting(ACCOUNT, 10)
+        .wait_until_waiting(ACCOUNT, joins.len())
         .await;
     shared
         .account
@@ -347,6 +432,15 @@ async fn queued_account_operations_return_replaced_401_without_sql_on_closed_poo
             "replaced queued write must not hit PoolClosed"
         );
         match resp {
+            MessageType::GameMainlineQueryResp(r) => {
+                assert_eq!((r.character_id, r.operation_id, r.rule_version), (11, Some(71), 9));
+                assert!(r.outcome.is_none() && r.view.is_none());
+            }
+            MessageType::GameMainlineWriteResp(r) => {
+                assert_eq!((r.character_id, r.operation_id, r.rule_version), (11, 71, 9));
+                assert_eq!(r.commit_status, protocol::types::CommitStatus::Rejected as i32);
+                assert!(r.outcome.is_none() && r.view.is_none());
+            }
             MessageType::GameCreateCharacterResp(r) => {
                 assert_eq!(
                     r.commit_status,
@@ -542,6 +636,7 @@ async fn captain_stop_before_offline_retains_slot_and_late_callback_spares_retur
             town_instance_id: 3,
             enter_id: 1,
             return_enter_id: 2,
+            standing_return: None,
             scene: Default::default(),
             movement: Default::default(),
         });

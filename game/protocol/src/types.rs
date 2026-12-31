@@ -230,6 +230,31 @@ pub struct CharacterInfo {
     #[prost(int32, optional, tag = "20")]
     pub current_weapon_id: ::core::option::Option<i32>,
 }
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PrologueState {
+    /// 缺失、0 或未知状态均无效，不能当作 NotApplicable。
+    #[prost(enumeration = "PrologueStatus", tag = "1")]
+    pub status: i32,
+    /// Pending 必填服务端冻结的正数 preset id，其余状态省略。
+    #[prost(int32, optional, tag = "2")]
+    pub preset_id: ::core::option::Option<i32>,
+    /// Finished 必填持久化的真实终态原因（非 PvE 结果），其余状态省略；0 或未知值无效。
+    #[prost(enumeration = "PrologueFinishReason", optional, tag = "3")]
+    pub finish_reason: ::core::option::Option<i32>,
+}
+/// 仅由 Game 根据该角色已交付的独立转职事实确认，不接受客户端写请求提供的授权。
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ProfessionSkillAuthorization {
+    /// profession_skill_access.lua 显式规则 id，严格为正、去重并升序排列。
+    /// 空列表明确表示无授予；未列出或配置不识别的 id 均不得授权。
+    /// 使用授权时还须按同一份角色数据核对等级和职业；职业字段本身不是授予凭据。
+    #[prost(int32, repeated, tag = "1")]
+    pub confirmed_rule_ids: ::prost::alloc::vec::Vec<i32>,
+}
 /// 角色与持有物来自同一次读取，空背包也必须有 inventory。
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
 #[allow(clippy::derive_partial_eq_without_eq)]
@@ -241,6 +266,14 @@ pub struct CharacterSnapshot {
     pub character: ::core::option::Option<CharacterInfo>,
     #[prost(message, optional, tag = "3")]
     pub inventory: ::core::option::Option<InventoryInfo>,
+    /// 成功选角及重读都必须显式返回。
+    #[prost(message, optional, tag = "4")]
+    pub prologue: ::core::option::Option<PrologueState>,
+    /// 成功发布快照必须携带，缺失不等于已确认的空列表。
+    #[prost(message, optional, tag = "5")]
+    pub profession_skill_authorization: ::core::option::Option<
+        ProfessionSkillAuthorization,
+    >,
 }
 /// 装配栏位绑定。
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
@@ -424,6 +457,11 @@ pub struct FrozenDuelSeat {
     pub skill_slots: ::prost::alloc::vec::Vec<SkillSlotInfo>,
     #[prost(message, optional, tag = "8")]
     pub appearance: ::core::option::Option<TownAppearance>,
+    /// 必须保留建房时的授权，按原局 profession_id 和 appearance.level 核对，不使用新快照重建。
+    #[prost(message, optional, tag = "9")]
+    pub profession_skill_authorization: ::core::option::Option<
+        ProfessionSkillAuthorization,
+    >,
 }
 /// 创建战斗时传给 battle 服的玩家描述。
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
@@ -470,6 +508,11 @@ pub struct BattlePlayerSpec {
     /// 建房冻结的武器选择，必须与外观一致；显式 0 为默认，缺失无效。
     #[prost(int32, optional, tag = "13")]
     pub current_weapon_id: ::core::option::Option<i32>,
+    /// Game 建房时必填，和本席 level、profession_id 一并冻结。
+    #[prost(message, optional, tag = "14")]
+    pub profession_skill_authorization: ::core::option::Option<
+        ProfessionSkillAuthorization,
+    >,
 }
 /// 单场战斗结束时单个玩家的结果。
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
@@ -567,6 +610,70 @@ impl CommitStatus {
             "COMMIT_STATUS_CONFIRMED" => Some(Self::Confirmed),
             "COMMIT_STATUS_UNKNOWN" => Some(Self::Unknown),
             "COMMIT_STATUS_COMMITTED_NEEDS_RELOAD" => Some(Self::CommittedNeedsReload),
+            _ => None,
+        }
+    }
+}
+/// 新手序章是独立标记，不表示正式通关或发奖。
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum PrologueStatus {
+    Unspecified = 0,
+    NotApplicable = 1,
+    Pending = 2,
+    Finished = 3,
+}
+impl PrologueStatus {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            PrologueStatus::Unspecified => "PROLOGUE_STATUS_UNSPECIFIED",
+            PrologueStatus::NotApplicable => "PROLOGUE_STATUS_NOT_APPLICABLE",
+            PrologueStatus::Pending => "PROLOGUE_STATUS_PENDING",
+            PrologueStatus::Finished => "PROLOGUE_STATUS_FINISHED",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "PROLOGUE_STATUS_UNSPECIFIED" => Some(Self::Unspecified),
+            "PROLOGUE_STATUS_NOT_APPLICABLE" => Some(Self::NotApplicable),
+            "PROLOGUE_STATUS_PENDING" => Some(Self::Pending),
+            "PROLOGUE_STATUS_FINISHED" => Some(Self::Finished),
+            _ => None,
+        }
+    }
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum PrologueFinishReason {
+    Unspecified = 0,
+    Completed = 1,
+    Skipped = 2,
+}
+impl PrologueFinishReason {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            PrologueFinishReason::Unspecified => "PROLOGUE_FINISH_REASON_UNSPECIFIED",
+            PrologueFinishReason::Completed => "PROLOGUE_FINISH_REASON_COMPLETED",
+            PrologueFinishReason::Skipped => "PROLOGUE_FINISH_REASON_SKIPPED",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "PROLOGUE_FINISH_REASON_UNSPECIFIED" => Some(Self::Unspecified),
+            "PROLOGUE_FINISH_REASON_COMPLETED" => Some(Self::Completed),
+            "PROLOGUE_FINISH_REASON_SKIPPED" => Some(Self::Skipped),
             _ => None,
         }
     }

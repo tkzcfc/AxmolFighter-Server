@@ -5,11 +5,13 @@ use mlua::Table;
 
 use super::{GameTables, dense_len, integer, number};
 
+pub(crate) mod phase_one;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct ChapterId(i32);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-struct StageId(i32);
+pub(crate) struct StageId(pub i32);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct CopyId(pub i32);
@@ -17,9 +19,15 @@ pub(crate) struct CopyId(pub i32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RoomId(pub i32);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DungeonEntry {
+    stage: StageId,
+    first_room: RoomId,
+}
+
 /// 只保留可见章节的正式副本及其首房。房间实体和地图由打包及战斗端校验。
 #[derive(Debug, Default)]
-pub(super) struct DungeonCatalog(HashMap<CopyId, RoomId>);
+pub(super) struct DungeonCatalog(HashMap<CopyId, DungeonEntry>);
 
 impl DungeonCatalog {
     pub(super) fn parse(
@@ -41,7 +49,7 @@ impl DungeonCatalog {
         }
 
         // 未引用的关卡可暂不绑定首房；目录外的副本也必须有完整的关卡链。
-        let mut copy_rooms = HashMap::new();
+        let mut copy_entries = HashMap::new();
         for row in copies {
             let id = CopyId(number(row, "id").context("copy")?);
             ensure!(id.0 > 0, "invalid copy id {}", id.0);
@@ -51,7 +59,7 @@ impl DungeonCatalog {
                 .with_context(|| format!("copy {} has unknown stageId {}", id.0, stage.0))?;
             ensure!(room.0 > 0, "copy {} uses unbound stage {}", id.0, stage.0);
             ensure!(
-                copy_rooms.insert(id, room).is_none(),
+                copy_entries.insert(id, DungeonEntry { stage, first_room: room }).is_none(),
                 "duplicate copy id {}",
                 id.0
             );
@@ -73,11 +81,11 @@ impl DungeonCatalog {
                 let copy = CopyId(
                     integer(members.raw_get(index)?).with_context(|| format!("{field}[{index}]"))?,
                 );
-                let &room = copy_rooms
+                let &entry = copy_entries
                     .get(&copy)
                     .with_context(|| format!("{field}[{index}] has unknown copy {}", copy.0))?;
                 ensure!(
-                    entries.insert(copy, room).is_none(),
+                    entries.insert(copy, entry).is_none(),
                     "{field}[{index}] duplicates visible copy {}",
                     copy.0
                 );
@@ -88,13 +96,17 @@ impl DungeonCatalog {
 
     #[cfg(test)]
     pub(super) fn sample() -> Self {
-        Self([(CopyId(17), RoomId(20017))].into())
+        Self([(CopyId(17), DungeonEntry { stage: StageId(17), first_room: RoomId(20017) })].into())
+    }
+
+    fn entry(&self, copy: CopyId) -> Option<DungeonEntry> {
+        self.0.get(&copy).copied()
     }
 }
 
 impl GameTables {
     pub(crate) fn allows_party_dungeon(&self, copy: CopyId, room: RoomId) -> bool {
-        self.dungeons.0.get(&copy) == Some(&room)
+        self.dungeons.entry(copy).is_some_and(|entry| entry.first_room == room)
     }
 }
 

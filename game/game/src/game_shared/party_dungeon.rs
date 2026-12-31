@@ -278,14 +278,18 @@ impl GameShared {
         &self,
         expected: &PartySnapshot,
         record: &PartyDungeonRecord,
-    ) -> bool {
+        specs: &[protocol::types::BattlePlayerSpec],
+        pins: &[crate::player::SelectionPin],
+    ) -> Option<PartySnapshot> {
         let lifecycle = self.domain.battle.battle_service_lifecycle.lock().unwrap();
+        let town = self.domain.town.town_service_lifecycle.lock().unwrap();
         let sessions = self.account.account_sessions.lock().unwrap();
         let mut authority = self.domain.party.party_authority.lock().unwrap();
         let active = self.domain.battle.active_battles.lock().unwrap();
         let runs = self.domain.party.party_dungeons.lock().unwrap();
         let players = self.domain.battle.player_battles.lock().unwrap();
         let routes = self.domain.battle.battle_sessions.lock().unwrap();
+        let selections = self.account.selections.lock().unwrap();
         if lifecycle.instances.get(&record.battle_instance_id) == Some(&false)
             || authority.inspect(expected.party_id).as_ref() != Some(expected)
             || expected.reservation_id != Some(record.reservation_id)
@@ -298,6 +302,10 @@ impl GameShared {
             || self.domain.party.party_recovery_pending(record.battle_id)
             || record.members.iter().any(|member| {
                 sessions.get(&member.player_id) != Some(&member.session_id)
+                    || (member.standing_return.is_some()
+                        && selections.ready(member.session_id).is_none_or(|(identity, _)| {
+                            !member.standing_entry_matches(&town, identity)
+                        }))
                     || players.get(&member.player_id).is_none_or(|p| {
                         p.battle_id != record.battle_id
                             || p.battle_instance_id != record.battle_instance_id
@@ -308,11 +316,25 @@ impl GameShared {
                     })
             })
         {
-            return false;
+            return None;
         }
-        let Some(started) = authority.publish_reservation(record.reservation_id) else {
-            return false;
-        };
+        if specs.len() != record.members.len() || pins.len() != specs.len() { return None; }
+        let mut members = expected.members.clone();
+        for (slot, member) in members.iter_mut().enumerate() {
+            let pin = &pins[slot];
+            let spec = &specs[slot];
+            if !pin.matches(&selections) || pin.owner.session_id != record.members[slot].session_id
+                || pin.owner.player_id != member.player_id || pin.owner.character_id != member.character_id
+                || spec.slot != slot as i32 || spec.session_id != pin.owner.session_id
+                || spec.player_id != member.player_id || spec.character_id != member.character_id
+                || spec.name != member.name || spec.class_id != member.class_id
+                || spec.profession_id != member.profession_id || spec.level != pin.selected.character.level
+            {
+                return None;
+            }
+            member.level = spec.level;
+        }
+        let started = authority.publish_roster(record.reservation_id, members)?;
         self.notify_party_with_sessions(&started, &sessions);
         let roster = started.member_info();
         let push = MessageType::GamePartyDungeonStartPush(protocol::game::PartyDungeonStartPush {
@@ -327,6 +349,6 @@ impl GameShared {
         for member in &record.members {
             self.send_msg(&push, 0, member.session_id);
         }
-        true
+        Some(started)
     }
 }

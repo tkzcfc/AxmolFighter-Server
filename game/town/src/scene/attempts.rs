@@ -1,4 +1,4 @@
-use super::SceneManager;
+use super::{ReturnAnchor, SceneManager};
 use std::collections::HashMap;
 
 pub(super) struct EnterAttempt {
@@ -12,6 +12,7 @@ pub(super) struct EnterAttempt {
 #[derive(Default)]
 pub(super) struct EntryAttempts {
     by_session: HashMap<u32, EnterAttempt>,
+    return_anchors: HashMap<i64, ReturnAnchor>,
 }
 
 impl SceneManager {
@@ -60,11 +61,35 @@ impl EntryAttempts {
             .map_or(0, |(_, seq)| seq)
     }
 
-    pub(super) fn accept(&mut self, session_id: u32, game_instance_id: u32) {
+    pub(super) fn accept(&mut self, session_id: u32, player_id: i64, game_instance_id: u32) {
+        self.clear_return_for_session(session_id);
+        // 另一会话成功接管玩家后，旧关联不能在新会话离场后再复活。
+        self.return_anchors.remove(&player_id);
         self.by_session
             .get_mut(&session_id)
             .expect("enter attempt recorded before validation")
             .game_instance_id = game_instance_id;
+    }
+
+    pub(super) fn set_return_anchor(&mut self, player_id: i64, anchor: Option<ReturnAnchor>) {
+        if let Some(anchor) = anchor {
+            self.return_anchors.insert(player_id, anchor);
+        } else {
+            self.return_anchors.remove(&player_id);
+        }
+    }
+
+    pub(super) fn return_anchor(&self, player_id: i64) -> Option<&ReturnAnchor> {
+        self.return_anchors.get(&player_id)
+    }
+
+    fn clear_return_for_session(&mut self, session_id: u32) {
+        let Some((player_id, _)) = self.latest(session_id).and_then(|a| a.departed_motion) else {
+            return;
+        };
+        if self.return_anchors.get(&player_id).is_some_and(|a| a.session_id == session_id) {
+            self.return_anchors.remove(&player_id);
+        }
     }
 
     pub(super) fn latest(&self, session_id: u32) -> Option<&EnterAttempt> {
@@ -72,16 +97,20 @@ impl EntryAttempts {
     }
 
     pub(super) fn disconnect(&mut self, session_id: u32) {
+        self.clear_return_for_session(session_id);
         self.by_session.remove(&session_id);
     }
 
     pub(super) fn disconnect_game(&mut self, game_instance_id: u32) {
         self.by_session
             .retain(|_, attempt| attempt.game_instance_id != game_instance_id);
+        self.return_anchors
+            .retain(|_, anchor| anchor.game_instance_id != game_instance_id);
     }
 
     pub(super) fn clear(&mut self) {
         self.by_session.clear();
+        self.return_anchors.clear();
     }
 
     #[cfg(test)]

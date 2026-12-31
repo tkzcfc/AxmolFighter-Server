@@ -880,6 +880,119 @@ pub mod read_selected_character_resp {
         }
     }
 }
+/// 只结束本人当前选中角色的本场引导，不是正式通关凭据、发奖或任务操作。
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct FinishPrologueReq {
+    #[prost(int64, tag = "1")]
+    pub character_id: i64,
+    /// 仅 Completed 或 Skipped，拒绝 0 和未知值。
+    #[prost(enumeration = "super::types::PrologueFinishReason", tag = "2")]
+    pub reason: i32,
+}
+/// Nested message and enum types in `FinishPrologueReq`.
+pub mod finish_prologue_req {
+    #[cfg_attr(
+        feature = "serde-serialize",
+        derive(serde::Serialize, serde::Deserialize)
+    )]
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
+    #[repr(i32)]
+    pub enum MsgId {
+        None = 0,
+        Id = 1208,
+    }
+    impl MsgId {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                MsgId::None => "None",
+                MsgId::Id => "Id",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "None" => Some(Self::None),
+                "Id" => Some(Self::Id),
+                _ => None,
+            }
+        }
+    }
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct FinishPrologueResp {
+    #[prost(int32, tag = "1")]
+    pub code: i32,
+    #[prost(string, tag = "2")]
+    pub message: ::prost::alloc::string::String,
+    #[prost(int64, tag = "3")]
+    pub character_id: i64,
+    /// 仅已知持久化终态时返回，首次终态获胜，不回显请求原因。未知或丢失时用 1206/1207 重读。
+    #[prost(enumeration = "super::types::PrologueFinishReason", optional, tag = "4")]
+    pub terminal_reason: ::core::option::Option<i32>,
+    #[prost(enumeration = "super::types::CommitStatus", tag = "5")]
+    pub commit_status: i32,
+}
+/// Nested message and enum types in `FinishPrologueResp`.
+pub mod finish_prologue_resp {
+    #[cfg_attr(
+        feature = "serde-serialize",
+        derive(serde::Serialize, serde::Deserialize)
+    )]
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
+    #[repr(i32)]
+    pub enum MsgId {
+        None = 0,
+        Id = 1209,
+    }
+    impl MsgId {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                MsgId::None => "None",
+                MsgId::Id => "Id",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "None" => Some(Self::None),
+                "Id" => Some(Self::Id),
+                _ => None,
+            }
+        }
+    }
+}
 /// 客户端请求向指定玩家发起决斗。
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
 #[allow(clippy::derive_partial_eq_without_eq)]
@@ -2350,6 +2463,18 @@ pub mod party_transfer_captain_resp {
         }
     }
 }
+/// 主线定向出发绑定的一人队、队伍修订号和角色，三值均须为正。
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PartyMainlineDeparture {
+    #[prost(uint64, tag = "1")]
+    pub party_id: u64,
+    #[prost(uint64, tag = "2")]
+    pub party_revision: u64,
+    #[prost(int64, tag = "3")]
+    pub character_id: i64,
+}
 /// Captain-only creation of one shared battle room for the entire party.
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
 #[allow(clippy::derive_partial_eq_without_eq)]
@@ -2359,6 +2484,10 @@ pub struct PartyEnterDungeonReq {
     pub copy_id: i32,
     #[prost(int32, tag = "2")]
     pub room_id: i32,
+    /// 字段存在即明确要求主线定向一人队出发；任何条件不符直接拒绝，不得改走普通选关。
+    /// 多人普通选关不传此字段。
+    #[prost(message, optional, tag = "3")]
+    pub mainline_departure: ::core::option::Option<PartyMainlineDeparture>,
 }
 /// Nested message and enum types in `PartyEnterDungeonReq`.
 pub mod party_enter_dungeon_req {
@@ -3765,7 +3894,7 @@ pub mod pet_sync_resp {
         }
     }
 }
-/// 同一基础职业内切换已配置的进阶职业，无等级或消耗门槛。
+/// 同一基础职业内切换已配置的进阶职业。目标分支的配置门槛由 Game 核验，客户端不得提供授权。
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
 #[allow(clippy::derive_partial_eq_without_eq)]
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -3826,7 +3955,8 @@ pub mod profession_change_req {
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ProfessionChangeResp {
     /// 0=成功，2=未选角色，3=未知职业，4=跨基础职业，5=基础职业不可转入，
-    /// 6=缺少默认装配，8=当前职业无效，401=未登录，405=战斗中，409=切换中或待核对，-1=内部错误。
+    /// 6=缺少默认装配，8=当前职业无效，10=未满足目标分支的配置门槛，
+    /// 401=未登录，405=战斗中，409=切换中或待核对，-1=内部错误。
     #[prost(int32, tag = "1")]
     pub code: i32,
     #[prost(string, tag = "2")]
@@ -3843,6 +3973,12 @@ pub struct ProfessionChangeResp {
     pub current_weapon_id: ::core::option::Option<i32>,
     #[prost(enumeration = "super::types::CommitStatus", tag = "7")]
     pub commit_status: i32,
+    /// 成功时必须显式携带，与新当前职业、全部槽位和武器一并确认；空列表表示无授予。
+    /// 拒绝或无法确认新事实时省略，不能据此清除原授权。
+    #[prost(message, optional, tag = "8")]
+    pub profession_skill_authorization: ::core::option::Option<
+        super::types::ProfessionSkillAuthorization,
+    >,
 }
 /// Nested message and enum types in `ProfessionChangeResp`.
 pub mod profession_change_resp {
@@ -4121,6 +4257,530 @@ pub mod weapon_select_resp {
     }
 }
 #[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct NpcPlacement {
+    #[prost(uint32, tag = "1")]
+    pub map_id: u32,
+    #[prost(int32, tag = "2")]
+    pub slot: i32,
+    #[prost(int32, tag = "3")]
+    pub npc_id: i32,
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct MainlineNpcConfirmation {
+    #[prost(message, optional, tag = "1")]
+    pub placement: ::core::option::Option<NpcPlacement>,
+    /// 当前已接受的入场编号，不是最新尝试号；只供确认当次动作使用。
+    #[prost(uint64, tag = "2")]
+    pub accepted_enter_id: u64,
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct MainlineCopyTarget {
+    #[prost(int32, tag = "1")]
+    pub copy_id: i32,
+    #[prost(enumeration = "MainlineDifficulty", tag = "2")]
+    pub difficulty: i32,
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct MainlineEmpty {}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct MainlineDialogue {
+    #[prost(string, tag = "1")]
+    pub text: ::prost::alloc::string::String,
+    #[prost(string, tag = "2")]
+    pub confirm: ::prost::alloc::string::String,
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct MainlineAcceptStep {
+    #[prost(message, optional, tag = "1")]
+    pub dialogue: ::core::option::Option<MainlineDialogue>,
+    #[prost(oneof = "mainline_accept_step::Source", tags = "2, 3")]
+    pub source: ::core::option::Option<mainline_accept_step::Source>,
+}
+/// Nested message and enum types in `MainlineAcceptStep`.
+pub mod mainline_accept_step {
+    #[cfg_attr(
+        feature = "serde-serialize",
+        derive(serde::Serialize, serde::Deserialize)
+    )]
+    #[allow(clippy::derive_partial_eq_without_eq)]
+    #[derive(Clone, PartialEq, ::prost::Oneof)]
+    pub enum Source {
+        #[prost(message, tag = "2")]
+        List(super::MainlineEmpty),
+        #[prost(message, tag = "3")]
+        Npc(super::NpcPlacement),
+    }
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct MainlineSubmitStep {
+    #[prost(message, optional, tag = "1")]
+    pub npc: ::core::option::Option<NpcPlacement>,
+    #[prost(message, optional, tag = "2")]
+    pub dialogue: ::core::option::Option<MainlineDialogue>,
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct MainlineTaskView {
+    #[prost(uint32, tag = "1")]
+    pub task_id: u32,
+    #[prost(string, tag = "2")]
+    pub title: ::prost::alloc::string::String,
+    /// 仅已接取且未交付时返回，由 Game 分配。
+    #[prost(uint64, optional, tag = "3")]
+    pub acceptance_id: ::core::option::Option<u64>,
+    /// 仅预览，不是已到账经验。
+    #[prost(uint32, optional, tag = "4")]
+    pub preview_character_exp: ::core::option::Option<u32>,
+    #[prost(oneof = "mainline_task_view::Step", tags = "5, 6, 7, 8")]
+    pub step: ::core::option::Option<mainline_task_view::Step>,
+}
+/// Nested message and enum types in `MainlineTaskView`.
+pub mod mainline_task_view {
+    #[cfg_attr(
+        feature = "serde-serialize",
+        derive(serde::Serialize, serde::Deserialize)
+    )]
+    #[allow(clippy::derive_partial_eq_without_eq)]
+    #[derive(Clone, PartialEq, ::prost::Oneof)]
+    pub enum Step {
+        #[prost(uint32, tag = "5")]
+        RequiredLevel(u32),
+        #[prost(message, tag = "6")]
+        Accept(super::MainlineAcceptStep),
+        #[prost(message, tag = "7")]
+        Clear(super::MainlineCopyTarget),
+        #[prost(message, tag = "8")]
+        Submit(super::MainlineSubmitStep),
+    }
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct MainlineSubmittedTask {
+    #[prost(uint32, tag = "1")]
+    pub task_id: u32,
+    #[prost(uint64, tag = "2")]
+    pub acceptance_id: u64,
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct MainlineView {
+    #[prost(uint32, tag = "1")]
+    pub rule_version: u32,
+    #[prost(message, repeated, tag = "2")]
+    pub submitted: ::prost::alloc::vec::Vec<MainlineSubmittedTask>,
+    /// 无追踪时省略，存在时必须为正；只有这一个追踪事实。
+    #[prost(uint32, optional, tag = "3")]
+    pub tracked_task_id: ::core::option::Option<u32>,
+    /// 仅在 current 的步骤为 clear 时必填，其余情况省略。服务端根据同一份已确认的个人通关历史
+    /// 给出下一关，不改变 current.clear 指定的实际任务目标。
+    #[prost(message, optional, tag = "6")]
+    pub next_clear: ::core::option::Option<MainlineCopyTarget>,
+    /// 缺失表示未核实；存在时只列已确认入账的记录，空列表不能证明无奖励。
+    #[prost(message, optional, tag = "7")]
+    pub ledger: ::core::option::Option<MainlineLedger>,
+    #[prost(oneof = "mainline_view::State", tags = "4, 5")]
+    pub state: ::core::option::Option<mainline_view::State>,
+}
+/// Nested message and enum types in `MainlineView`.
+pub mod mainline_view {
+    #[cfg_attr(
+        feature = "serde-serialize",
+        derive(serde::Serialize, serde::Deserialize)
+    )]
+    #[allow(clippy::derive_partial_eq_without_eq)]
+    #[derive(Clone, PartialEq, ::prost::Oneof)]
+    pub enum State {
+        #[prost(message, tag = "4")]
+        Current(super::MainlineTaskView),
+        #[prost(message, tag = "5")]
+        EndOfRelease(super::MainlineEmpty),
+    }
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct MainlineLedger {
+    /// 按普通难度的关卡目标聚合，每个目标仅一条，入账次数和经验总额均为正数。
+    #[prost(message, repeated, tag = "1")]
+    pub stages: ::prost::alloc::vec::Vec<MainlineStageCredit>,
+    /// 仅列已交付任务的经验入账记录，接取号唯一。
+    #[prost(message, repeated, tag = "2")]
+    pub tasks: ::prost::alloc::vec::Vec<MainlineTaskCredit>,
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct MainlineStageCredit {
+    #[prost(message, optional, tag = "1")]
+    pub target: ::core::option::Option<MainlineCopyTarget>,
+    #[prost(uint64, tag = "2")]
+    pub posted_count: u64,
+    #[prost(int64, tag = "3")]
+    pub granted_exp: i64,
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct MainlineTaskCredit {
+    #[prost(uint32, tag = "1")]
+    pub task_id: u32,
+    #[prost(uint64, tag = "2")]
+    pub acceptance_id: u64,
+    #[prost(message, optional, tag = "3")]
+    pub experience: ::core::option::Option<MainlineExperienceReceipt>,
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct MainlineExperienceReceipt {
+    #[prost(int64, tag = "1")]
+    pub granted_exp: i64,
+    #[prost(int32, tag = "2")]
+    pub level_after: i32,
+    /// 截至该笔提交的当前等级内经验，不是累计经验或最新角色快照。
+    #[prost(int64, tag = "3")]
+    pub exp_after: i64,
+}
+/// 绑定响应中的角色、原操作号和原规则版本，查回的回执不是新提交。
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct MainlineReceipt {
+    #[prost(enumeration = "MainlineOperationKind", tag = "1")]
+    pub kind: i32,
+    /// 取消追踪时省略，其余动作返回实际目标任务。
+    #[prost(uint32, optional, tag = "2")]
+    pub task_id: ::core::option::Option<u32>,
+    /// 仅接取或交付时返回。
+    #[prost(uint64, optional, tag = "3")]
+    pub acceptance_id: ::core::option::Option<u64>,
+    /// 仅有经验且任务、经验及回执已原子提交的交付返回。
+    #[prost(message, optional, tag = "4")]
+    pub experience: ::core::option::Option<MainlineExperienceReceipt>,
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct MainlineQueryReq {
+    #[prost(int64, tag = "1")]
+    pub character_id: i64,
+    /// 查询原操作回执时提供非零原操作号；省略时只读当前视图。
+    #[prost(uint64, optional, tag = "2")]
+    pub operation_id: ::core::option::Option<u64>,
+    /// 查询回执时必须提供正数原规则版本；只读视图可省略以取得当前版本。
+    #[prost(uint32, optional, tag = "3")]
+    pub rule_version: ::core::option::Option<u32>,
+}
+/// Nested message and enum types in `MainlineQueryReq`.
+pub mod mainline_query_req {
+    #[cfg_attr(
+        feature = "serde-serialize",
+        derive(serde::Serialize, serde::Deserialize)
+    )]
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
+    #[repr(i32)]
+    pub enum MsgId {
+        None = 0,
+        Id = 1520,
+    }
+    impl MsgId {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                MsgId::None => "None",
+                MsgId::Id => "Id",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "None" => Some(Self::None),
+                "Id" => Some(Self::Id),
+                _ => None,
+            }
+        }
+    }
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct MainlineQueryResp {
+    #[prost(int32, tag = "1")]
+    pub code: i32,
+    #[prost(string, tag = "2")]
+    pub message: ::prost::alloc::string::String,
+    #[prost(int64, tag = "3")]
+    pub character_id: i64,
+    /// 回显请求的操作号（包括拒绝）；普通视图查询省略。
+    #[prost(uint64, optional, tag = "4")]
+    pub operation_id: ::core::option::Option<u64>,
+    /// 查询回执时是原规则版本，当前视图有独立版本。
+    #[prost(uint32, tag = "5")]
+    pub rule_version: u32,
+    #[prost(message, optional, tag = "6")]
+    pub view: ::core::option::Option<MainlineView>,
+    #[prost(oneof = "mainline_query_resp::Outcome", tags = "7, 8")]
+    pub outcome: ::core::option::Option<mainline_query_resp::Outcome>,
+}
+/// Nested message and enum types in `MainlineQueryResp`.
+pub mod mainline_query_resp {
+    #[cfg_attr(
+        feature = "serde-serialize",
+        derive(serde::Serialize, serde::Deserialize)
+    )]
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
+    #[repr(i32)]
+    pub enum MsgId {
+        None = 0,
+        Id = 1521,
+    }
+    impl MsgId {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                MsgId::None => "None",
+                MsgId::Id => "Id",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "None" => Some(Self::None),
+                "Id" => Some(Self::Id),
+                _ => None,
+            }
+        }
+    }
+    #[cfg_attr(
+        feature = "serde-serialize",
+        derive(serde::Serialize, serde::Deserialize)
+    )]
+    #[allow(clippy::derive_partial_eq_without_eq)]
+    #[derive(Clone, PartialEq, ::prost::Oneof)]
+    pub enum Outcome {
+        #[prost(message, tag = "7")]
+        Receipt(super::MainlineReceipt),
+        #[prost(enumeration = "super::MainlineRejection", tag = "8")]
+        Rejection(i32),
+    }
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct MainlineAccept {
+    #[prost(uint32, tag = "1")]
+    pub task_id: u32,
+    /// NPC 接取须携带该字段，列表接取不得携带。
+    #[prost(message, optional, tag = "2")]
+    pub npc: ::core::option::Option<MainlineNpcConfirmation>,
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct MainlineSubmit {
+    #[prost(uint32, tag = "1")]
+    pub task_id: u32,
+    #[prost(uint64, tag = "2")]
+    pub acceptance_id: u64,
+    #[prost(message, optional, tag = "3")]
+    pub npc: ::core::option::Option<MainlineNpcConfirmation>,
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct MainlineWriteReq {
+    /// 角色、操作号、规则版本均须为正。同一角色的原操作号只对应一个原请求。
+    #[prost(int64, tag = "1")]
+    pub character_id: i64,
+    #[prost(uint64, tag = "2")]
+    pub operation_id: u64,
+    #[prost(uint32, tag = "3")]
+    pub rule_version: u32,
+    #[prost(oneof = "mainline_write_req::Action", tags = "4, 5, 6, 7")]
+    pub action: ::core::option::Option<mainline_write_req::Action>,
+}
+/// Nested message and enum types in `MainlineWriteReq`.
+pub mod mainline_write_req {
+    #[cfg_attr(
+        feature = "serde-serialize",
+        derive(serde::Serialize, serde::Deserialize)
+    )]
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
+    #[repr(i32)]
+    pub enum MsgId {
+        None = 0,
+        Id = 1522,
+    }
+    impl MsgId {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                MsgId::None => "None",
+                MsgId::Id => "Id",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "None" => Some(Self::None),
+                "Id" => Some(Self::Id),
+                _ => None,
+            }
+        }
+    }
+    #[cfg_attr(
+        feature = "serde-serialize",
+        derive(serde::Serialize, serde::Deserialize)
+    )]
+    #[allow(clippy::derive_partial_eq_without_eq)]
+    #[derive(Clone, PartialEq, ::prost::Oneof)]
+    pub enum Action {
+        #[prost(message, tag = "4")]
+        Accept(super::MainlineAccept),
+        #[prost(message, tag = "5")]
+        Submit(super::MainlineSubmit),
+        #[prost(uint32, tag = "6")]
+        SetTracking(u32),
+        #[prost(message, tag = "7")]
+        ClearTracking(super::MainlineEmpty),
+    }
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct MainlineWriteResp {
+    #[prost(int32, tag = "1")]
+    pub code: i32,
+    #[prost(string, tag = "2")]
+    pub message: ::prost::alloc::string::String,
+    /// 匹配原请求的角色、操作号和规则版本，包括拒绝响应。
+    #[prost(int64, tag = "3")]
+    pub character_id: i64,
+    #[prost(uint64, tag = "4")]
+    pub operation_id: u64,
+    #[prost(uint32, tag = "5")]
+    pub rule_version: u32,
+    #[prost(enumeration = "super::types::CommitStatus", tag = "6")]
+    pub commit_status: i32,
+    #[prost(message, optional, tag = "7")]
+    pub view: ::core::option::Option<MainlineView>,
+    /// 持久化结果未知时勿当作拒绝；用 1520/1521 按原操作号查询。
+    #[prost(oneof = "mainline_write_resp::Outcome", tags = "8, 9")]
+    pub outcome: ::core::option::Option<mainline_write_resp::Outcome>,
+}
+/// Nested message and enum types in `MainlineWriteResp`.
+pub mod mainline_write_resp {
+    #[cfg_attr(
+        feature = "serde-serialize",
+        derive(serde::Serialize, serde::Deserialize)
+    )]
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
+    #[repr(i32)]
+    pub enum MsgId {
+        None = 0,
+        Id = 1523,
+    }
+    impl MsgId {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                MsgId::None => "None",
+                MsgId::Id => "Id",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "None" => Some(Self::None),
+                "Id" => Some(Self::Id),
+                _ => None,
+            }
+        }
+    }
+    /// 持久化结果未知时勿当作拒绝；用 1520/1521 按原操作号查询。
+    #[cfg_attr(
+        feature = "serde-serialize",
+        derive(serde::Serialize, serde::Deserialize)
+    )]
+    #[allow(clippy::derive_partial_eq_without_eq)]
+    #[derive(Clone, PartialEq, ::prost::Oneof)]
+    pub enum Outcome {
+        #[prost(message, tag = "8")]
+        Receipt(super::MainlineReceipt),
+        #[prost(enumeration = "super::MainlineRejection", tag = "9")]
+        Rejection(i32),
+    }
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
 pub enum PartyActionKind {
@@ -4143,6 +4803,157 @@ impl PartyActionKind {
         match value {
             "PARTY_ACTION_INVITE" => Some(Self::PartyActionInvite),
             "PARTY_ACTION_JOIN_REQUEST" => Some(Self::PartyActionJoinRequest),
+            _ => None,
+        }
+    }
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum MainlineDifficulty {
+    Unspecified = 0,
+    Normal = 1,
+}
+impl MainlineDifficulty {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            MainlineDifficulty::Unspecified => "MAINLINE_DIFFICULTY_UNSPECIFIED",
+            MainlineDifficulty::Normal => "MAINLINE_DIFFICULTY_NORMAL",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "MAINLINE_DIFFICULTY_UNSPECIFIED" => Some(Self::Unspecified),
+            "MAINLINE_DIFFICULTY_NORMAL" => Some(Self::Normal),
+            _ => None,
+        }
+    }
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum MainlineOperationKind {
+    Unspecified = 0,
+    Accept = 1,
+    Submit = 2,
+    SetTracking = 3,
+    ClearTracking = 4,
+}
+impl MainlineOperationKind {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            MainlineOperationKind::Unspecified => "MAINLINE_OPERATION_KIND_UNSPECIFIED",
+            MainlineOperationKind::Accept => "MAINLINE_OPERATION_KIND_ACCEPT",
+            MainlineOperationKind::Submit => "MAINLINE_OPERATION_KIND_SUBMIT",
+            MainlineOperationKind::SetTracking => "MAINLINE_OPERATION_KIND_SET_TRACKING",
+            MainlineOperationKind::ClearTracking => {
+                "MAINLINE_OPERATION_KIND_CLEAR_TRACKING"
+            }
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "MAINLINE_OPERATION_KIND_UNSPECIFIED" => Some(Self::Unspecified),
+            "MAINLINE_OPERATION_KIND_ACCEPT" => Some(Self::Accept),
+            "MAINLINE_OPERATION_KIND_SUBMIT" => Some(Self::Submit),
+            "MAINLINE_OPERATION_KIND_SET_TRACKING" => Some(Self::SetTracking),
+            "MAINLINE_OPERATION_KIND_CLEAR_TRACKING" => Some(Self::ClearTracking),
+            _ => None,
+        }
+    }
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum MainlineRejection {
+    Unspecified = 0,
+    WrongCharacter = 1,
+    WrongNpc = 2,
+    RuleVersionMismatch = 3,
+    InvalidState = 4,
+    LevelRequired = 5,
+    TaskUnavailable = 6,
+    AlreadyAccepted = 7,
+    DuplicateAcceptance = 8,
+    NotAccepted = 9,
+    WrongAcceptance = 10,
+    AlreadySubmitted = 11,
+    GoalIncomplete = 12,
+    OperationConflict = 13,
+    /// 仅查询：未找到匹配已提交回执，不等于确认原操作未提交。
+    ReceiptNotFound = 14,
+    /// 仅限 1521 原键查询，code = 409 且不带 view；1523 禁用。
+    /// 必须有独立凭证确认原操作从未提交且已不可能迟到生效，才能终结原请求。
+    /// 仅表示旧尝试永久封闭，不授予重试许可；后续仍须按原业务键另行手动确认。
+    OriginalClosed = 15,
+    /// 仅限 1521 原键查询，code = 409 且不带 view；1523 禁用。
+    /// 独立确认原操作未提交且已重新获得授权后，才允许手动重核原条件，
+    /// 仅用同一操作号和原载荷重试。此状态不是终态，必须保留 journal。
+    /// RECEIPT_NOT_FOUND 或普通未查到均不能作为返回 15 或 16 的依据。
+    RetryOriginal = 16,
+}
+impl MainlineRejection {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            MainlineRejection::Unspecified => "MAINLINE_REJECTION_UNSPECIFIED",
+            MainlineRejection::WrongCharacter => "MAINLINE_REJECTION_WRONG_CHARACTER",
+            MainlineRejection::WrongNpc => "MAINLINE_REJECTION_WRONG_NPC",
+            MainlineRejection::RuleVersionMismatch => {
+                "MAINLINE_REJECTION_RULE_VERSION_MISMATCH"
+            }
+            MainlineRejection::InvalidState => "MAINLINE_REJECTION_INVALID_STATE",
+            MainlineRejection::LevelRequired => "MAINLINE_REJECTION_LEVEL_REQUIRED",
+            MainlineRejection::TaskUnavailable => "MAINLINE_REJECTION_TASK_UNAVAILABLE",
+            MainlineRejection::AlreadyAccepted => "MAINLINE_REJECTION_ALREADY_ACCEPTED",
+            MainlineRejection::DuplicateAcceptance => {
+                "MAINLINE_REJECTION_DUPLICATE_ACCEPTANCE"
+            }
+            MainlineRejection::NotAccepted => "MAINLINE_REJECTION_NOT_ACCEPTED",
+            MainlineRejection::WrongAcceptance => "MAINLINE_REJECTION_WRONG_ACCEPTANCE",
+            MainlineRejection::AlreadySubmitted => "MAINLINE_REJECTION_ALREADY_SUBMITTED",
+            MainlineRejection::GoalIncomplete => "MAINLINE_REJECTION_GOAL_INCOMPLETE",
+            MainlineRejection::OperationConflict => {
+                "MAINLINE_REJECTION_OPERATION_CONFLICT"
+            }
+            MainlineRejection::ReceiptNotFound => "MAINLINE_REJECTION_RECEIPT_NOT_FOUND",
+            MainlineRejection::OriginalClosed => "MAINLINE_REJECTION_ORIGINAL_CLOSED",
+            MainlineRejection::RetryOriginal => "MAINLINE_REJECTION_RETRY_ORIGINAL",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "MAINLINE_REJECTION_UNSPECIFIED" => Some(Self::Unspecified),
+            "MAINLINE_REJECTION_WRONG_CHARACTER" => Some(Self::WrongCharacter),
+            "MAINLINE_REJECTION_WRONG_NPC" => Some(Self::WrongNpc),
+            "MAINLINE_REJECTION_RULE_VERSION_MISMATCH" => Some(Self::RuleVersionMismatch),
+            "MAINLINE_REJECTION_INVALID_STATE" => Some(Self::InvalidState),
+            "MAINLINE_REJECTION_LEVEL_REQUIRED" => Some(Self::LevelRequired),
+            "MAINLINE_REJECTION_TASK_UNAVAILABLE" => Some(Self::TaskUnavailable),
+            "MAINLINE_REJECTION_ALREADY_ACCEPTED" => Some(Self::AlreadyAccepted),
+            "MAINLINE_REJECTION_DUPLICATE_ACCEPTANCE" => Some(Self::DuplicateAcceptance),
+            "MAINLINE_REJECTION_NOT_ACCEPTED" => Some(Self::NotAccepted),
+            "MAINLINE_REJECTION_WRONG_ACCEPTANCE" => Some(Self::WrongAcceptance),
+            "MAINLINE_REJECTION_ALREADY_SUBMITTED" => Some(Self::AlreadySubmitted),
+            "MAINLINE_REJECTION_GOAL_INCOMPLETE" => Some(Self::GoalIncomplete),
+            "MAINLINE_REJECTION_OPERATION_CONFLICT" => Some(Self::OperationConflict),
+            "MAINLINE_REJECTION_RECEIPT_NOT_FOUND" => Some(Self::ReceiptNotFound),
+            "MAINLINE_REJECTION_ORIGINAL_CLOSED" => Some(Self::OriginalClosed),
+            "MAINLINE_REJECTION_RETRY_ORIGINAL" => Some(Self::RetryOriginal),
             _ => None,
         }
     }

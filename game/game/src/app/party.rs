@@ -1,7 +1,13 @@
 mod dungeon;
+pub(crate) use dungeon::TrustedOpening;
+#[allow(unused_imports)] // For the crate-internal host adapter, not the wire API.
+pub(crate) use dungeon::OpeningAccepted;
 mod leave;
 mod mapping;
 mod presence;
+
+// No default runtime authority is configured for the isolated opening.
+pub(crate) mod phase_one_admission;
 
 use std::time::Instant;
 

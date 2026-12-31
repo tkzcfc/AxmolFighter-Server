@@ -7,6 +7,8 @@ use protocol::game::{CreateCharacterReq, CreateCharacterResp};
 use protocol::types::CommitStatus;
 use tracing::warn;
 
+pub(crate) mod prologue;
+
 #[cfg(test)]
 mod tests;
 
@@ -23,6 +25,15 @@ impl PlayerSessionDelegate {
     pub(crate) async fn handle_create_character(
         &self,
         req: CreateCharacterReq,
+    ) -> CreateCharacterResp {
+        self.create_character_with_policy(req, self.shared.tables.prologue_creation_policy())
+            .await
+    }
+
+    async fn create_character_with_policy(
+        &self,
+        req: CreateCharacterReq,
+        prologue_policy: prologue::CreationPolicy,
     ) -> CreateCharacterResp {
         let Some(player_id) = self
             .account_id()
@@ -50,7 +61,7 @@ impl PlayerSessionDelegate {
             return rejected(5, "invalid character name or gender");
         }
         match self
-            .create_character_tx(player_id, &req, profession, skin)
+            .create_character_tx(player_id, &req, profession, skin, prologue_policy)
             .await
         {
             Ok(response) => response,
@@ -68,6 +79,7 @@ impl PlayerSessionDelegate {
         req: &CreateCharacterReq,
         profession: ProfessionId,
         skin: ResFashionId,
+        prologue_policy: prologue::CreationPolicy,
     ) -> Result<CreateCharacterResp, sqlx::Error> {
         let mut tx = self
             .shared
@@ -86,7 +98,11 @@ impl PlayerSessionDelegate {
         else {
             return Ok(rejected(1, "character name already exists"));
         };
-        // 刚插入的父行是首次初始化的依据。技能、宠物或装备任一失败均随创角回滚。
+        // 刚插入的父行是首次初始化的依据。初始化任一步失败均随创角回滚。
+        if row.player_id != player_id || row.class_id != req.class_id || row.profession_id != profession.0 {
+            return Err(sqlx::Error::Protocol("created character identity mismatch".into()));
+        }
+        prologue::insert_pending_for_creation(&mut tx, &row, prologue_policy).await?;
         let slots = self
             .shared
             .tables

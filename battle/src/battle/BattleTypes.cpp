@@ -77,12 +77,21 @@ std::optional<BattleRoomConfig> battleRoomConfigFromRequest(const PB::BattleInte
         PlayerSlot slot;
         slot.sessionId = player.session_id();
         slot.playerId = player.player_id();
+        slot.characterId = player.character_id();
         slot.name = player.name();
         slot.classId = player.class_id();
         slot.slot = player.slot();
         slot.camp = player.camp();
         slot.level = player.level();
         slot.professionId = player.profession_id();
+        if (player.has_profession_skill_authorization())
+        {
+            const auto& authorization = player.profession_skill_authorization();
+            auto& ruleIds = slot.confirmedProfessionSkillRuleIds.emplace();
+            ruleIds.reserve(authorization.confirmed_rule_ids_size());
+            for (const auto id : authorization.confirmed_rule_ids())
+                ruleIds.push_back(static_cast<mugen::conf::ProfessionSkillAccessRuleId>(id));
+        }
         if (player.has_current_weapon_id())
             slot.currentWeaponId = player.current_weapon_id();
         slot.hotbar.assign(player.hotbar().begin(), player.hotbar().end());

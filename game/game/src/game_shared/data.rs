@@ -7,8 +7,9 @@ use protocol::types::{
 };
 
 use super::GameShared;
+use crate::player::character::prologue;
 use crate::repository::character;
-use crate::repository::{self, progress};
+use crate::repository::{self, progress, skills, transfer_completion};
 
 /// 选角与已绑定角色的核对读需区分异常来源，二者均不允许猜测旧档进度。
 #[derive(Clone, Copy, Debug)]
@@ -54,10 +55,15 @@ impl GameShared {
             .pool
             .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
             .await?;
-        if !character::lock_character(&mut tx, player_id, character_id).await? {
+        let Some(keys) =
+            transfer_completion::lock_and_read_transfer_completions(&mut tx, player_id, character_id)
+                .await?
+        else {
             return Ok(None);
-        }
+        };
+        let completions = skills::parse_transfer_completions(keys)?;
         let row = character::load_character_row(&mut tx, player_id, character_id).await?;
+        let prologue = prologue::load_mark(&mut tx, player_id, character_id).await?;
         let rows = progress::load_progress(&mut tx, character_id).await?;
         // 历史迁移曾清空整张技能栏表，零行不能证明是新角色。
         if rows.skill_slots.is_empty() {
@@ -90,8 +96,15 @@ impl GameShared {
             equipments: character::load_equipments(&mut tx, character_id).await?,
             fashions: character::load_fashions(&mut tx, character_id).await?,
         };
-        let snapshot =
-            crate::mapping::character_snapshot(&self.tables, player_id, row, progress, inventory)?;
+        let snapshot = crate::mapping::character_snapshot(
+            &self.tables,
+            player_id,
+            row,
+            progress,
+            inventory,
+            prologue,
+            &completions,
+        )?;
         tx.commit().await?;
         Ok(Some(snapshot))
     }

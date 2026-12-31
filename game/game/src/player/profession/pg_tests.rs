@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use crate::repository::skills::{self, Loadout, WeaponId};
-use crate::tables::CharacterClassId;
 use backend_framework::connection_identity::ConnectionIdentity;
 use backend_framework::service_id::SERVICE_ID_GAME;
 use backend_framework::session::BackendSession;
@@ -52,6 +51,7 @@ async fn hotbar_sixteen_slots_postgres_save_restore_and_profession_defaults() {
         assert_eq!(reread.skill_slots, empty);
         let transfer = player.handle_profession_change(change(character_id,1)).await;
         assert_eq!((transfer.code, transfer.commit_status, transfer.character_id, transfer.profession_id, transfer.current_weapon_id), (0,CommitStatus::Confirmed as i32,character_id,12,Some(0)));
+        assert!(transfer.profession_skill_authorization.as_ref().unwrap().confirmed_rule_ids.is_empty());
         let defaults = transfer.slots;
         assert_eq!(defaults.len(), 16);
         assert!(defaults.iter().filter(|entry| entry.slot >= 13).all(|entry| entry.leaf_id == 0));
@@ -523,7 +523,7 @@ async fn loadout_recovers_after_commit_and_rejects_corrupt_or_changed_rows() {
         let (identity, old) = player.ready_selection().unwrap();
         let mut tx = pool.begin().await.unwrap();
         let current = skills::lock_loadout(&mut tx, identity).await.unwrap().unwrap();
-        let target = Loadout { class:CharacterClassId(1), profession:ProfessionId(12), weapon:WeaponId(3001), slots:slots([0,1200,0]) };
+        let target = Loadout { profession:ProfessionId(12), weapon:WeaponId(3001), slots:slots([0,1200,0]), ..current.clone() };
         let saved = skills::store_loadout(&mut tx, identity, current, target).await.unwrap();
         tx.commit().await.unwrap();
         // 转职已提交时旧缓存版本已失效。收尾必须重读已提交内容，不能返回确定拒绝。

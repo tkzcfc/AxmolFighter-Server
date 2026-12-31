@@ -1,6 +1,7 @@
 use protocol::game::{ReadSelectedCharacterReq, ReadSelectedCharacterResp};
 use tracing::warn;
 
+use super::prologue::PrologueMark;
 use super::{PlayerSessionDelegate, response_fits};
 use crate::account::SelectionRef;
 use crate::game_shared::SnapshotLoad;
@@ -62,6 +63,12 @@ impl PlayerSessionDelegate {
             .shared
             .load_character_snapshot(expected.player_id, req.character_id, SnapshotLoad::ReadOnly)
             .await;
+        let publishable = match &loaded {
+            Ok(Some(snapshot)) => self.mainline_snapshot_publishable(
+                expected.player_id, expected.character_id, snapshot,
+            ).await,
+            _ => true,
+        };
         if let Err((code, message)) = self.selection_for_read(req.character_id, Some(expected)) {
             return error(code, message);
         }
@@ -72,7 +79,12 @@ impl PlayerSessionDelegate {
                         .character
                         .as_ref()
                         .is_some_and(|c| c.character_id == expected.character_id)
-                    && snapshot.inventory.is_some() =>
+                    && snapshot.inventory.is_some()
+                    && snapshot
+                        .prologue
+                        .as_ref()
+                        .and_then(PrologueMark::from_wire)
+                        .is_some() =>
             {
                 snapshot
             }
@@ -82,6 +94,9 @@ impl PlayerSessionDelegate {
                 return error(-1, "internal server error");
             }
         };
+        if !publishable {
+            return error(409, "character progress not confirmed");
+        }
         let response = ReadSelectedCharacterResp {
             snapshot: Some(snapshot),
             ..Default::default()

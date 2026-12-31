@@ -9,8 +9,11 @@ use crate::account::{AccountPermit, TransitionGuard};
 use crate::app::battle_spec::battle_player_spec;
 use crate::domain::party::{PARTY_MEMBER_LIMIT, PartySnapshot};
 use crate::game_shared::town_snapshot::DungeonScene;
-use crate::player::PlayerSessionDelegate;
+use crate::player::{PlayerSessionDelegate, SelectionPin};
 use crate::tables::{CopyId, RoomId};
+
+mod opening;
+pub(crate) use opening::{Accepted as OpeningAccepted, TrustedOpening};
 
 #[cfg(test)]
 mod handoff_tests;
@@ -55,6 +58,16 @@ impl PlayerSessionDelegate {
         {
             return error(400, "invalid dungeon selection");
         }
+        // No Town query, local reservation, id allocation or Battle bind for a
+        // personal opening without an approved admission and consumption path.
+        let personal = match opening::route(self, &party, &req).await {
+            Ok(route) => route,
+            Err((code, message)) => return error(code, message),
+        };
+        let mut pins = match opening::capture_roster(self, &party) {
+            Ok(pins) => pins,
+            Err((code, message)) => return error(code, message),
+        };
         let other_ids: Vec<_> = party
             .members
             .iter()
@@ -93,12 +106,44 @@ impl PlayerSessionDelegate {
         else {
             return error(409, "incomplete town return state");
         };
+        // All original seats are pinned before the first Town await. Only a
+        // verified growth CAS may replace an Arc while preparing the new room.
+        if personal.is_none() && self.shared.mainline_authority().is_some() {
+            for (slot, pin) in pins.iter_mut().enumerate() {
+                let id = pin.owner;
+                let member = &party.members[slot];
+                if id.character_id != member.character_id || pin.selected.character.class_id != member.class_id
+                    || pin.selected.character.profession_id != member.profession_id
+                {
+                    return error(409, "party member character or profession changed");
+                }
+                if self.refresh_growth(pin, |latest| {
+                    battle_player_spec(&self.shared.tables, id.session_id, id.player_id, latest, slot as i32, 2).ok()
+                }).await.is_none() {
+                    return error(409, "party member growth could not be verified");
+                }
+            }
+        }
+        if self.shared.mainline_authority().is_some() && !self.pins_live(&pins) {
+            return error(409, "party member selection changed");
+        }
+        if let Some(route) = &personal
+            && let Err((code, message)) = route.before_reservation(self, &party)
+        {
+            return error(code, message);
+        }
         let party_dungeon_id = self.shared.domain.party.next_party_dungeon_id();
         let reservation = match self.shared.reserve_party_dungeon(&party, &presence) {
             Ok(party) => party,
             Err(reason) => return error(party_error_code(reason), party_error_message(reason)),
         };
         let prepare = async {
+            if let Err((code, message)) = opening::check_selections(self, &party) {
+                return Err(error(code, message));
+            }
+            if !self.pins_live(&pins) {
+                return Err(error(409, "party member selection changed"));
+            }
             let mut players = Vec::with_capacity(party.members.len());
             let mut return_members = Vec::with_capacity(party.members.len());
             for (slot, member) in party.members.iter().enumerate() {
@@ -108,11 +153,14 @@ impl PlayerSessionDelegate {
                     .session_for_player(member.player_id)
                     .filter(|sid| presence.participants.contains(&(member.player_id, *sid)))
                     .ok_or_else(|| error(409, "party member session changed"))?;
-                let character = self
-                    .shared
-                    .account
-                    .character_for_session(session_id)
-                    .ok_or_else(|| error(402, "party member has no selected character"))?;
+                let pin = &pins[slot];
+                if pin.owner.session_id != session_id {
+                    return Err(error(409, "party member session changed"));
+                }
+                let character = &pin.selected;
+                if opening::pending(character) {
+                    return Err(error(409, opening::PENDING));
+                }
                 if character.character.character_id != member.character_id
                     || character.character.class_id != member.class_id
                     || character.character.profession_id != member.profession_id
@@ -127,7 +175,7 @@ impl PlayerSessionDelegate {
                     &self.shared.tables,
                     session_id,
                     member.player_id,
-                    &character,
+                    character,
                     slot as i32,
                     2,
                 )
@@ -136,19 +184,28 @@ impl PlayerSessionDelegate {
                 let enter_id = town
                     .latest(member.player_id)
                     .ok_or_else(|| error(406, "party member scene state is missing"))?;
+                let standing_return = if party.members.len() == 1 {
+                    self.shared.freeze_solo_standing_return(
+                        &self.identity,
+                        pin.owner,
+                        presence.town_instance_id,
+                        &town_snapshot,
+                    ).map_err(|_| error(409, "town standing entry changed"))?
+                } else {
+                    None
+                };
                 return_members.push(crate::domain::party::PartyDungeonMemberReturn {
                     player_id: member.player_id,
                     session_id,
                     town_instance_id: presence.town_instance_id,
                     enter_id,
                     return_enter_id: 0,
+                    standing_return,
                     scene: town.scene.clone(),
                     movement,
                 });
             }
-            let battle_id = self
-                .shared
-                .next_battle_id()
+            let battle_id = self.allocate_dungeon_battle_id()
                 .await
                 .map_err(|err| error(-1, &format!("allocate battle id failed: {err}")))?;
             Ok((players, return_members, battle_id))
@@ -160,7 +217,7 @@ impl PlayerSessionDelegate {
                 return response;
             }
         };
-        self.start_party_dungeon(
+        self.start_dungeon_with(
             req,
             reservation,
             return_members,
@@ -169,12 +226,39 @@ impl PlayerSessionDelegate {
             party_dungeon_id,
             Duration::from_secs(10),
             permit,
+            pins,
+            personal.map(|route| (route, presence)),
         )
         .await
     }
 
-    // The caller holds every member's transition guard across this entire operation.
+    async fn allocate_dungeon_battle_id(&self) -> Result<u32, sqlx::Error> {
+        #[cfg(test)]
+        if let Some(id) = self.shared.personal_opening().and_then(|port| port.fixture_battle_id()) {
+            return Ok(id);
+        }
+        self.shared.next_battle_id().await
+    }
+
+    #[cfg(test)]
     pub(super) async fn start_party_dungeon(
+        &self,
+        req: PartyEnterDungeonReq,
+        reservation: PartySnapshot,
+        return_members: Vec<crate::domain::party::PartyDungeonMemberReturn>,
+        players: Vec<protocol::types::BattlePlayerSpec>,
+        battle_id: u32,
+        party_dungeon_id: u64,
+        rpc_timeout: Duration,
+        permit: &mut Option<AccountPermit>,
+    ) -> PartyEnterDungeonResp {
+        let pins = opening::capture_roster(self, &reservation).unwrap();
+        self.start_dungeon_with(req, reservation, return_members, players, battle_id,
+            party_dungeon_id, rpc_timeout, permit, pins, None).await
+    }
+
+    // The caller holds every member's transition guard across this entire operation.
+    async fn start_dungeon_with(
         &self,
         req: PartyEnterDungeonReq,
         reservation: PartySnapshot,
@@ -184,9 +268,23 @@ impl PlayerSessionDelegate {
         party_dungeon_id: u64,
         rpc_timeout: Duration,
         permit: &mut Option<AccountPermit>,
+        pins: Vec<SelectionPin>,
+        personal: Option<(opening::PersonalRoute<'_>, crate::domain::party::PartyPresence)>,
     ) -> PartyEnterDungeonResp {
         let party = &reservation;
         let error = |code, message: &str| dungeon_error(&req, code, message);
+        let checked = match &personal {
+            Some((route, presence)) => route.check_prepared(self, party, presence, &req, &players),
+            None => opening::ordinary_entry(self, party, &req),
+        };
+        if let Err((code, message)) = checked {
+            self.finish_party_dungeon_reservation(&reservation);
+            return error(code, message);
+        }
+        if !self.pins_live(&pins) || players.len() != party.members.len() || return_members.len() != party.members.len() {
+            self.finish_party_dungeon_reservation(&reservation);
+            return error(409, "party roster changed during dungeon entry");
+        }
         let return_ids = return_members.iter_mut().try_for_each(|member| {
             if member.enter_id == 0 {
                 return Err((400, "invalid town entry id"));
@@ -248,32 +346,47 @@ impl PlayerSessionDelegate {
         if !self.shared.party_entry_active(&record) {
             return error(503, "battle destination went offline");
         }
-        let create = MessageType::BattleInternalBattleCreateReq(
-            protocol::battle_internal::BattleCreateReq {
-                battle_id,
-                room_id: req.room_id,
-                random_seed: self.shared.next_random_seed(),
-                pvp: false,
-                players,
-                mode: protocol::battle_internal::BattleMode::PartyDungeon as i32,
-                copy_id: req.copy_id,
-                party_dungeon_id,
+        let creation = match opening::check_selections(self, party) {
+            Err(reason) => Err(reason),
+            Ok(()) if !self.pins_live(&pins)
+                || self.shared.domain.party.inspect_party(party.party_id).as_ref() != Some(party) =>
+                Err((409, "party or selection changed before battle creation")),
+            Ok(()) => match personal {
+                Some((route, presence)) => route.consume(
+                    self, party, &presence, &record, enrollment_epoch, rpc_timeout,
+                ).await,
+                None => {
+                    let create = MessageType::BattleInternalBattleCreateReq(opening::create_request(
+                        &self.shared, &record, players.clone(),
+                    ));
+                    let created = self.shared.request_party_battle_timeout(&record, create, rpc_timeout).await;
+                    match created {
+                        Ok(MessageType::BattleInternalBattleCreateResp(resp))
+                            if resp.code == 0 && resp.battle_id == battle_id
+                                && resp.battle_instance_id == destination => Ok(opening::CreateAttempt::Confirmed),
+                        _ => Ok(opening::CreateAttempt::Unconfirmed),
+                    }
+                }
             },
-        );
-        let created = self
-            .shared
-            .request_party_battle_timeout(&record, create, rpc_timeout)
-            .await;
-        if !matches!(created, Ok(MessageType::BattleInternalBattleCreateResp(ref resp))
-            if resp.code == 0 && resp.battle_id == battle_id && resp.battle_instance_id == destination)
-        {
-            self.rollback_party_dungeon(&record, &attempted, false, rpc_timeout, permit)
-                .await;
-            return error(503, "battle creation was not confirmed");
+        };
+        match creation {
+            Ok(opening::CreateAttempt::Confirmed) => {}
+            Ok(opening::CreateAttempt::Unconfirmed) => {
+                self.rollback_party_dungeon(&record, &attempted, false, rpc_timeout, permit)
+                    .await;
+                return error(503, "battle creation was not confirmed");
+            }
+            Err((code, message)) => {
+                // No Create was sent. Undo only our preselection and reservation;
+                // this says nothing about durable admission or occupancy.
+                drop(permit.take());
+                self.shared
+                    .rollback_cancelled_party_entry(&record, &attempted, false, rpc_timeout)
+                    .await;
+                return error(code, message);
+            }
         }
-        if !self
-            .shared
-            .commit_party_entry_players(&reservation, &record)
+        if !self.pins_live(&pins) || !self.shared.commit_party_entry_players(&reservation, &record)
         {
             self.rollback_party_dungeon(&record, &attempted, false, rpc_timeout, permit)
                 .await;
@@ -337,7 +450,7 @@ impl PlayerSessionDelegate {
                     != Some(&reservation)
                 || !self
                     .shared
-                    .leave_town_for_party_dungeon(member.session_id)
+                    .leave_town_for_party_dungeon(member.session_id, member.standing_return)
                     .await
             {
                 self.rollback_party_dungeon(&record, &attempted, true, rpc_timeout, permit)
@@ -349,15 +462,12 @@ impl PlayerSessionDelegate {
                 .town
                 .clear_town_session(member.session_id);
         }
-        if !self
-            .shared
-            .publish_party_dungeon_start(&reservation, &record)
-        {
+        let Some(started) = self.shared.publish_party_dungeon_start(&reservation, &record, &players, &pins) else {
             self.rollback_party_dungeon(&record, &attempted, true, rpc_timeout, permit)
                 .await;
             return error(409, "party changed during dungeon entry");
-        }
-        let roster = reservation.member_info();
+        };
+        let roster = started.member_info();
         PartyEnterDungeonResp {
             code: 0,
             message: String::new(),

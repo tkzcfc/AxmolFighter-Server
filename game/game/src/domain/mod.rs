@@ -1,6 +1,7 @@
 pub(crate) mod battle;
 pub(crate) mod duel;
 pub(crate) mod party;
+pub(crate) mod phase_one_evidence;
 pub(crate) mod rejoin;
 pub(crate) mod town;
 

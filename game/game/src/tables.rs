@@ -1,24 +1,34 @@
 //! 游戏服从 table/ 与同级的 story/ 加载 Lua 源表。
 //!
-//! 加载创角、职业、武器、普通装配、时装与宠物规则，启动时一次性校验技能叶子引用。
+//! 加载创角、职业、武器、普通装配、时装、宠物与转职技能权限，启动时校验跨表引用。
 //! battle 服独立复核装配并负责施放；这里不读取技能伤害或消耗公式。
 
 mod creation;
 mod dungeon;
 mod pets;
+mod profession_skill_access;
+mod prologue;
 mod selection;
 mod story;
 pub(crate) use dungeon::{CopyId, RoomId};
+pub(crate) use dungeon::phase_one::{CopyTarget, Difficulty, PhaseOneAccess, PhaseOnePve};
+use profession_skill_access::LoadedProfessionSkillAccess;
+pub(crate) use profession_skill_access::{TransferCompletionKey, TransferQualification};
+pub(crate) use prologue::PrologueConfig;
 use selection::SelectionRules;
 #[cfg(test)]
 pub(crate) use selection::tests::selection_tables;
 
 use std::collections::{HashMap, HashSet};
+use std::num::NonZeroU32;
 use std::path::Path;
 
 use anyhow::{Context, bail, ensure};
 use mlua::{Lua, Table, Value};
 use protocol::types::SkillSlotInfo;
+
+use crate::player::mainline::{MainlineRules, NpcId, NpcPlacement};
+use crate::player::character::prologue::CreationPolicy;
 
 /// 装配栏位 id（hotbar_slot 表 id）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -80,6 +90,10 @@ pub struct GameTables {
     fashions: creation::FashionCatalog,
     pets: pets::PetCatalog,
     stories: story::StoryCatalog,
+    phase_one: PhaseOneConfig,
+    // None only during construction or in an explicit synthetic test fixture.
+    profession_skill_access: Option<LoadedProfessionSkillAccess>,
+    prologue_creation: CreationPolicy,
     hotbar_slots: Vec<HotbarSlotId>,
     professions: HashMap<ProfessionId, ProfessionRow>,
     base_professions: HashMap<CharacterClassId, ProfessionId>,
@@ -87,9 +101,30 @@ pub struct GameTables {
     default_loadouts: HashMap<ProfessionId, Vec<SkillSlotInfo>>,
 }
 
+#[derive(Debug)]
+enum PhaseOneConfig {
+    Loaded {
+        rules: MainlineRules,
+        pve: PhaseOnePve,
+    },
+    #[cfg(test)]
+    FixtureWithoutPhaseOne,
+}
+
 impl GameTables {
-    /// 从源表加载装配与职业规则。
+    /// 从受信 Lua 源表加载规则，并在启动时验证跨表引用。
     pub fn load(dir: &Path) -> anyhow::Result<Self> {
+        Self::load_with_prologue(dir, None)
+    }
+
+    pub(crate) fn prologue_creation_policy(&self) -> CreationPolicy {
+        self.prologue_creation
+    }
+
+    pub(crate) fn load_with_prologue(
+        dir: &Path,
+        config: Option<PrologueConfig>,
+    ) -> anyhow::Result<Self> {
         let lua = Lua::new();
 
         let hotbar_slots = eval_rows(&lua, dir, "hotbar_slot")?
@@ -110,26 +145,34 @@ impl GameTables {
             .collect::<anyhow::Result<Vec<_>>>()
             .context("default_loadout")?;
 
-        let mut tables = Self::from_rows(
-            hotbar_slots,
-            professions,
-            loadouts,
-        )
-        .with_context(|| format!("invalid config tables in {}", dir.display()))?;
-        let resources = tables.validate_appearance_resources(&load_appearance_resources(&lua, dir)?)?;
-        tables.dungeons = dungeon::DungeonCatalog::parse(
+        let dungeons = dungeon::DungeonCatalog::parse(
             &eval_rows(&lua, dir, "chapter")?,
             &eval_rows(&lua, dir, "copy")?,
             &eval_rows(&lua, dir, "stage")?,
         )
         .context("invalid party dungeon catalog")?;
+        let pve = PhaseOnePve::parse(&eval_rows(&lua, dir, "pve_first_steps")?, &dungeons)
+            .context("invalid pve_first_steps rules")?;
+        let rules = load_mainline(&lua, dir, &pve)?;
+        let mut tables = Self::from_config_rows(
+            hotbar_slots,
+            professions,
+            loadouts,
+            PhaseOneConfig::Loaded { rules, pve },
+        )
+        .with_context(|| format!("invalid config tables in {}", dir.display()))?;
+        tables.dungeons = dungeons;
+        let resources = tables.validate_appearance_resources(&load_appearance_resources(&lua, dir)?)?;
         tables.stories =
             story::StoryCatalog::parse(&eval_rows(&lua, &dir.join("../story"), "other_story")?)
                 .context("other_story")?;
+        let skills = eval_rows(&lua, dir, "skill")?;
+        let leaves = eval_rows(&lua, dir, "skill_leaf")?;
         let (selection, spines) = SelectionRules::load(
             &lua,
             dir,
-            &eval_rows(&lua, dir, "skill_leaf")?,
+            &skills,
+            &leaves,
             &resources,
             &tables,
         )
@@ -138,6 +181,9 @@ impl GameTables {
         tables.pets =
             pets::PetCatalog::parse(&eval_rows(&lua, dir, "pet")?, &spines).context("pet")?;
         tables.selection = selection;
+        tables.profession_skill_access = Some(LoadedProfessionSkillAccess::load(
+            &lua, dir, &tables, &skills, &leaves,
+        ).context("invalid profession skill access tables")?);
         tables.index_fashions(
             &eval_rows(&lua, dir, "fashion")?,
             &eval_rows(&lua, dir, "fashion_suit")?,
@@ -151,14 +197,34 @@ impl GameTables {
                     })?;
             }
         }
+        if let Some(config) = config {
+            tables.prologue_creation = config
+                .resolve(&lua, dir, &tables, &skills, &leaves)
+                .context("invalid prologue creation policy")?;
+        }
         Ok(tables)
     }
 
-    /// 由已解析的表行构建并校验。
+    #[cfg(test)]
     fn from_rows(
         hotbar_slots: Vec<HotbarSlotId>,
         professions: Vec<ProfessionRow>,
         loadouts: Vec<DefaultLoadoutRow>,
+    ) -> anyhow::Result<Self> {
+        Self::from_config_rows(
+            hotbar_slots,
+            professions,
+            loadouts,
+            PhaseOneConfig::FixtureWithoutPhaseOne,
+        )
+    }
+
+    /// 由已解析的表行构建并校验。
+    fn from_config_rows(
+        hotbar_slots: Vec<HotbarSlotId>,
+        professions: Vec<ProfessionRow>,
+        loadouts: Vec<DefaultLoadoutRow>,
+        phase_one: PhaseOneConfig,
     ) -> anyhow::Result<Self> {
         ensure!(!hotbar_slots.is_empty(), "hotbar_slot table is empty");
         let mut hotbar_slots = hotbar_slots;
@@ -271,11 +337,43 @@ impl GameTables {
             fashions: creation::FashionCatalog::default(),
             pets: pets::PetCatalog::default(),
             stories: story::StoryCatalog::default(),
+            phase_one,
+            profession_skill_access: None,
+            prologue_creation: CreationPolicy::Disabled,
             hotbar_slots,
             professions: by_id,
             base_professions,
             default_loadouts,
         })
+    }
+
+    #[allow(dead_code)] // Consumed by the mainline player adapter.
+    pub(crate) fn mainline(&self) -> &MainlineRules {
+        match &self.phase_one {
+            PhaseOneConfig::Loaded { rules, .. } => rules,
+            #[cfg(test)]
+            PhaseOneConfig::FixtureWithoutPhaseOne => {
+                panic!("this GameTables fixture has no mainline configuration")
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn phase_one_pve_if_loaded(&self) -> Option<&PhaseOnePve> {
+        match &self.phase_one {
+            PhaseOneConfig::Loaded { pve, .. } => Some(pve),
+            PhaseOneConfig::FixtureWithoutPhaseOne => None,
+        }
+    }
+
+    pub(crate) fn phase_one_pve(&self) -> &PhaseOnePve {
+        match &self.phase_one {
+            PhaseOneConfig::Loaded { pve, .. } => pve,
+            #[cfg(test)]
+            PhaseOneConfig::FixtureWithoutPhaseOne => {
+                panic!("this GameTables fixture has no phase-one PvE configuration")
+            }
+        }
     }
 
     pub fn hotbar_slots(&self) -> &[HotbarSlotId] {
@@ -572,21 +670,155 @@ fn read_rows(array: &Table) -> anyhow::Result<Vec<Table>> {
         .collect()
 }
 
-fn eval_rows(lua: &Lua, dir: &Path, name: &str) -> anyhow::Result<Vec<Table>> {
+fn load_mainline(
+    lua: &Lua,
+    dir: &Path,
+    pve: &PhaseOnePve,
+) -> anyhow::Result<MainlineRules> {
+    let rules = MainlineRules::parse(eval_table(lua, dir, "mainline_task")?)
+        .context("invalid mainline_task rules")?;
+    let towns = eval_rows(lua, dir, "town")?;
+    let npcs = eval_rows(lua, dir, "npc")?;
+    let placements = mainline_placements(&towns, &npcs)
+        .context("invalid town or npc source for mainline_task")?;
+    rules.validate_references(
+        |target| pve.contains(target),
+        |npc| placements.get(&(npc.town_id, npc.slot)) == Some(&npc),
+    ).context("invalid mainline_task references")?;
+    Ok(rules)
+}
+
+fn mainline_placements(
+    towns: &[Table],
+    npcs: &[Table],
+) -> anyhow::Result<HashMap<(NonZeroU32, NonZeroU32), NpcPlacement>> {
+    let positive = |value: i32| u32::try_from(value).ok().and_then(NonZeroU32::new);
+    let mut known_npcs = HashSet::new();
+    for row in npcs {
+        let id = number(row, "id")?;
+        let id = positive(id).with_context(|| format!("invalid npc id {id}"))?;
+        ensure!(known_npcs.insert(NpcId(id)), "duplicate npc id {id}");
+    }
+    let mut town_ids = HashSet::new();
+    let mut placements = HashMap::new();
+    for row in towns {
+        let id = number(row, "id")?;
+        ensure!(id >= 0 && town_ids.insert(id), "invalid or duplicate town id {id}");
+        let read_column = |name| -> anyhow::Result<Vec<i32>> {
+            let column: Table = row.raw_get(name)?;
+            (1..=dense_len(&column)?)
+                .map(|index| integer(column.raw_get(index)?))
+                .collect()
+        };
+        let column = |name| read_column(name).with_context(|| format!("town {id} {name}"));
+        let ids = column("npcIds")?;
+        let slots = column("npcSlots")?;
+        let xs = column("npcPosX")?;
+        let zs = column("npcPosZ")?;
+        ensure!(ids.len() == slots.len() && ids.len() == xs.len() && ids.len() == zs.len(),
+            "town {id} NPC placement columns have different lengths");
+        let Some(town_id) = positive(id) else { continue };
+        for (npc_id, slot) in ids.into_iter().zip(slots) {
+            // Town treats NPC id zero as an empty slot, even if it retains a position.
+            if npc_id == 0 {
+                continue;
+            }
+            let npc_id = NpcId(positive(npc_id).with_context(|| format!("invalid NPC id in town {id}"))?);
+            let slot = positive(slot).with_context(|| format!("invalid NPC slot {slot} in town {id}"))?;
+            // Some towns contain unrelated NPCs; only task contacts must resolve into npc.lua.
+            let binding = NpcPlacement { town_id, slot, npc_id };
+            ensure!(placements.insert((town_id, slot), binding).is_none(),
+                "duplicate NPC slot {slot} in town {id}");
+        }
+    }
+    placements.retain(|_, binding| known_npcs.contains(&binding.npc_id));
+    Ok(placements)
+}
+
+fn eval_table(lua: &Lua, dir: &Path, name: &str) -> anyhow::Result<Table> {
     let path = dir.join(format!("{name}.lua"));
     let source = std::fs::read_to_string(&path)
         .with_context(|| format!("failed to read {}", path.display()))?;
-    let table: Table = lua
+    lua
         .load(source)
         .set_name(format!("@{}", path.display()))
         .eval()
-        .with_context(|| format!("failed to evaluate {}", path.display()))?;
-    read_rows(&table).with_context(|| format!("invalid row array in {}", path.display()))
+        .with_context(|| format!("failed to evaluate {}", path.display()))
+}
+
+fn eval_rows(lua: &Lua, dir: &Path, name: &str) -> anyhow::Result<Vec<Table>> {
+    // 创角、技能隔离与序章必须使用同一次 Lua 求值的结果。注册表仅存活于本次加载。
+    let array = if matches!(name, "create_role" | "prologue_preset") {
+        let path = dir.join(format!("{name}.lua"));
+        let key = path.to_str().context("invalid Lua table path")?;
+        if let Some(array) = lua.named_registry_value::<Option<Table>>(key)? {
+            array
+        } else {
+            let array = eval_table(lua, dir, name)?;
+            lua.set_named_registry_value(key, array.clone())?;
+            array
+        }
+    } else {
+        eval_table(lua, dir, name)?
+    };
+    read_rows(&array)
+        .with_context(|| format!("invalid row array in {}", dir.join(format!("{name}.lua")).display()))
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn mainline_contacts_use_the_npc_at_the_exact_town_slot() {
+        let lua = Lua::new();
+        let npcs = lua.load("return {{id=4}, {id=7}}").eval::<Table>().unwrap();
+        let towns = lua.load(
+            "return {{id=41, npcSlots={2,1}, npcIds={4,7}, npcPosX={10,20}, npcPosZ={30,40}}}",
+        ).eval::<Table>().unwrap();
+        let placements = mainline_placements(&read_rows(&towns).unwrap(), &read_rows(&npcs).unwrap())
+            .unwrap();
+        let town = NonZeroU32::new(41).unwrap();
+        assert_eq!(placements[&(town, NonZeroU32::new(1).unwrap())].npc_id.0.get(), 7);
+        assert_eq!(placements[&(town, NonZeroU32::new(2).unwrap())].npc_id.0.get(), 4);
+    }
+
+    #[test]
+    fn repository_mainline_uses_real_phase_one_tables() {
+        use crate::player::mainline::{
+            AcceptAt, CharacterFacts, CharacterId, MainlineView, Reward, Step, TaskId,
+        };
+
+        let tables = repository_profession_tables();
+        let rules = tables.mainline();
+        let level = NonZeroU32::new(1).unwrap();
+        let interaction = rules.interaction();
+        assert_eq!((interaction.max_delta_x.get(), interaction.max_delta_z.get()), (100, 40));
+        let normal_second = CopyTarget {
+            copy: CopyId(102), difficulty: Difficulty::Normal,
+        };
+        assert!(tables.phase_one_pve().contains(normal_second));
+        assert!(!tables.phase_one_pve().contains(CopyTarget {
+            difficulty: Difficulty::Hard,
+            ..normal_second
+        }));
+        let character = CharacterId(31);
+        let state = rules.start(character);
+        let facts = CharacterFacts {
+            character,
+            level,
+            clears: &HashSet::new(),
+            town: None,
+        };
+        let MainlineView::Current(task) = rules.view(&state, &facts).unwrap() else {
+            panic!("missing mainline entry task");
+        };
+        assert_eq!(task.task, TaskId(level));
+        assert_eq!(task.reward, Reward::None);
+        assert_eq!(task.rule_version, rules.rule_version());
+        assert_eq!(task.acceptance, None);
+        assert!(matches!(task.step, Step::Accept(AcceptAt::List, _)));
+    }
 
     #[test]
     fn malformed_lua_rows_reject_holes_mixed_keys_and_non_records() {

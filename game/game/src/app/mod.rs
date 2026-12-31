@@ -1,4 +1,4 @@
 pub(crate) mod battle;
 mod battle_spec;
-mod party;
+pub(crate) mod party;
 mod town;

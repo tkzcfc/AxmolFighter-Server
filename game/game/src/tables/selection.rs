@@ -12,7 +12,7 @@ struct WeaponId(i32);
 pub(super) struct SpineId(pub(super) i32);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-struct SkillId(i32);
+pub(crate) struct SkillId(pub(crate) i32);
 
 /// 只索引已核对技能和外观的可选项，不以养成表或职业树作为装配白名单。
 #[derive(Debug, Default)]
@@ -32,9 +32,20 @@ impl GameTables {
         profession_id: i32,
         current_weapon_id: i32,
     ) -> anyhow::Result<()> {
+        if let Some(leaf) = self.weapon_active_leaf(ProfessionId(profession_id), current_weapon_id)? {
+            self.validate_hotbar_leaf(leaf.0)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn weapon_active_leaf(
+        &self,
+        profession: ProfessionId,
+        current_weapon_id: i32,
+    ) -> anyhow::Result<Option<SkillLeafId>> {
         let class = self
-            .profession(ProfessionId(profession_id))
-            .with_context(|| format!("unknown profession {profession_id}"))?
+            .profession(profession)
+            .with_context(|| format!("unknown profession {}", profession.0))?
             .base_class_id;
         ensure!(
             self.creation_enabled(class),
@@ -42,7 +53,7 @@ impl GameTables {
             class.0
         );
         if current_weapon_id == 0 {
-            return Ok(());
+            return Ok(None);
         }
         let leaf = self
             .selection
@@ -54,7 +65,7 @@ impl GameTables {
                     class.0
                 )
             })?;
-        self.validate_hotbar_leaf(leaf.0)
+        Ok(Some(*leaf))
     }
 
     pub fn validate_hotbar_leaf(&self, leaf_id: i32) -> anyhow::Result<()> {
@@ -63,6 +74,10 @@ impl GameTables {
             "skill leaf {leaf_id} is not an equippable active leaf"
         );
         Ok(())
+    }
+
+    pub(crate) fn equippable_skill_id(&self, leaf_id: SkillLeafId) -> Option<SkillId> {
+        self.selection.active.get(&leaf_id).copied()
     }
 }
 
@@ -75,26 +90,32 @@ fn flag(row: &Table, name: &str) -> anyhow::Result<bool> {
 }
 
 impl SelectionRules {
+    pub(super) fn hotbar_skills(&self) -> impl Iterator<Item = SkillId> + '_ {
+        self.active.values().copied()
+    }
+
     pub(super) fn load(
         lua: &Lua,
         dir: &Path,
+        skills: &[Table],
         leaves: &[Table],
         resources: &HashSet<ResFashionId>,
         tables: &GameTables,
     ) -> anyhow::Result<(Self, HashSet<SpineId>)> {
-        Self::build(|name| eval_rows(lua, dir, name), leaves, resources, tables)
+        Self::build(|name| eval_rows(lua, dir, name), skills, leaves, resources, tables)
     }
 
     fn build(
         rows: impl Fn(&str) -> anyhow::Result<Vec<Table>>,
+        skill_rows: &[Table],
         leaves: &[Table],
         resources: &HashSet<ResFashionId>,
         tables: &GameTables,
     ) -> anyhow::Result<(Self, HashSet<SpineId>)> {
         let mut rules = Self::default();
         let mut skills = HashSet::new();
-        for row in rows("skill")? {
-            let id = SkillId(number(&row, "id")?);
+        for row in skill_rows {
+            let id = SkillId(number(row, "id")?);
             ensure!(
                 id.0 > 0 && skills.insert(id),
                 "invalid or duplicate skill {}",
@@ -291,7 +312,7 @@ pub(super) mod tests {
         let mut tables = sample_tables();
         let resources = [1, 2, 3].map(ResFashionId).into_iter().collect();
         let (selection, spines) =
-            SelectionRules::build(&rows, &rows("skill_leaf")?, &resources, &tables)?;
+            SelectionRules::build(&rows, &rows("skill")?, &rows("skill_leaf")?, &resources, &tables)?;
         tables.pets = super::super::pets::PetCatalog::parse(&rows("pet")?, &spines)?;
         tables.selection = selection;
         Ok(tables)

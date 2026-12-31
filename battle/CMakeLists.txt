@@ -193,6 +193,8 @@ if(BATTLE_TEST_SOURCES)
         src/BattleConfigLoader.cpp
         src/BattleConfigLoader.h
         src/framework/BackendCodec.cpp
+        # tests/party_natural_test.cpp is collected by the tests glob above.
+        "${CLIENT_SOURCE_DIR}/ui/battle/LocalAutoFightController.cpp"
     )
     target_link_libraries(battle_tests PRIVATE battle_core yasio)
     target_compile_definitions(battle_tests PRIVATE

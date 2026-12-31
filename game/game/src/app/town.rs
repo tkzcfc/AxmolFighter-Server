@@ -1,4 +1,5 @@
 mod reply;
+mod standing;
 
 use reply::{accepted_town_scene, enter_scene_error, town_enter_reply};
 use std::time::Duration;
@@ -81,6 +82,15 @@ impl PlayerSessionDelegate {
     }
 
     pub(crate) async fn handle_enter_scene(&self, req: EnterSceneReq) -> EnterSceneResp {
+        self.handle_enter_scene_with_standing(req, standing::enabled())
+            .await
+    }
+
+    async fn handle_enter_scene_with_standing(
+        &self,
+        req: EnterSceneReq,
+        standing_enabled: bool,
+    ) -> EnterSceneResp {
         let enter_id = req.enter_id;
         if enter_id == 0 {
             return enter_scene_error(enter_id, 400, "enter_id must be greater than 0");
@@ -111,14 +121,29 @@ impl PlayerSessionDelegate {
             return enter_scene_error(enter_id, 405, "player is in battle");
         }
 
+        let original_party = self.shared.domain.party.party_for_player(account_id);
+        let spawn_map = standing_enabled
+            .then(|| standing::mainline_spawn_map(&req, || self.shared.tables.mainline()))
+            .flatten();
+        let town_epoch = self.shared.domain.town.town_service_epoch();
+        let original_state = self.shared.domain.town.town_sessions.lock().unwrap()
+            .get(&self.session_id).copied();
+        // A pending solo attempt cannot become an ungrouped spawn or a
+        // client-position re-entry merely because the roster changed.
+        if standing_enabled && let Some(pending) = original_state.and_then(|s| s.pending_spawn())
+            && (spawn_map != Some(pending.map_id)
+                || original_party.as_ref().is_none_or(|party| party.members.len() != 1))
+        {
+            return enter_scene_error(enter_id, 409, "pending Town spawn context changed");
+        }
+        if let Some(map_id) = spawn_map && original_party.is_none() {
+            return self
+                .enter_mainline_town_spawn(account_id, enter_id, map_id, None, &_transition)
+                .await;
+        }
         let movement = req.movement;
 
-        let town_epoch = self.shared.domain.town.town_service_epoch();
-        let original_instance = self
-            .shared
-            .domain
-            .town
-            .town_instance_for_session(self.session_id);
+        let original_instance = original_state.map(|state| state.instance_id);
         let validate_entry = || {
             self.validate_town_transition(account_id, town_epoch)?;
             if self
@@ -136,10 +161,14 @@ impl PlayerSessionDelegate {
             .map(|instance_id| ServerSource::new(SERVICE_ID_TOWN, instance_id as i32))
             .unwrap_or_else(|| ServerSource::any_instance(SERVICE_ID_TOWN));
 
-        let original_party = self.shared.domain.party.party_for_player(account_id);
         let original_scene = if original_party.is_some() {
             match original_instance {
                 Some(instance) => {
+                    let solo = spawn_map.zip(original_party.as_ref())
+                        .filter(|(_, party)| party.members.len() == 1);
+                    let selection = solo.and_then(|_| {
+                        self.shared.account.ready_selection_ref_for_session(self.session_id)
+                    });
                     let snapshot = self
                         .shared
                         .query_town_presence(self.session_id, account_id, instance)
@@ -154,6 +183,32 @@ impl PlayerSessionDelegate {
                                 Ok(Some(_))
                             ) =>
                         {
+                            // Only a verified same-scene solo re-entry may bypass normal
+                            // scene-change reconciliation. Never copy the previous position.
+                            if let Some((map, party)) = solo
+                                && let Some(state) = original_state
+                                && (state.has_standing() || state.pending_spawn().is_some()
+                                    || snapshot.standing_enter_id.is_some())
+                            {
+                                let Some(selection) = selection else {
+                                    return enter_scene_error(enter_id, 409, "Town selection changed");
+                                };
+                                if state.pending_spawn().is_some()
+                                    || state.standing(selection, town_epoch).is_none_or(|b| b.map_id == map)
+                                {
+                                    return self.enter_mainline_town_spawn(
+                                        account_id, enter_id, map,
+                                        Some((party.clone(), state, selection, snapshot)), &_transition,
+                                    ).await;
+                                }
+                                // A different destination still uses ordinary scene-change
+                                // reconciliation, but only from a verified original scene.
+                                if !matches!(self.shared.freeze_solo_standing_return(
+                                    &self.identity, selection, instance, &snapshot,
+                                ), Ok(Some(_))) {
+                                    return enter_scene_error(enter_id, 409, "Town presence changed");
+                                }
+                            }
                             snapshot.scene.map(|scene| (instance, scene))
                         }
                         _ => {

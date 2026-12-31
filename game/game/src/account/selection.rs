@@ -1,9 +1,11 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use protocol::types::{CharacterInfo, CharacterSnapshot, InventoryInfo};
+use protocol::types::{CharacterInfo, CharacterSnapshot, InventoryInfo, ProfessionSkillAuthorization};
 
 use super::AccountRuntime;
+use crate::player::character::prologue::PrologueMark;
+use crate::repository::skills::valid_authorization_shape;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct SelectionRevision(u64);
@@ -18,33 +20,51 @@ pub(crate) struct SelectionRef {
 }
 
 /// 背包和角色事实共用一次发布。读者可跨 await 持有旧值，提交必须复核原身份和版本。
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SelectedCharacter {
     pub(crate) character: CharacterInfo,
     pub(crate) inventory: InventoryInfo,
+    pub(crate) prologue: PrologueMark,
+    pub(crate) profession_skill_authorization: ProfessionSkillAuthorization,
 }
 
 impl SelectedCharacter {
-    fn from_snapshot(snapshot: CharacterSnapshot) -> Option<Self> {
+    pub(crate) fn from_snapshot(snapshot: CharacterSnapshot) -> Option<Self> {
         let character = snapshot.character?;
+        let authorization = snapshot.profession_skill_authorization?;
         if snapshot.player_id <= 0
             || character.character_id <= 0
             || character.current_weapon_id.is_none()
             || character.active_pet_id.is_none()
+            || !valid_authorization_shape(&authorization)
         {
             return None;
         }
         Some(Self {
             character,
             inventory: snapshot.inventory?,
+            prologue: snapshot.prologue.as_ref().and_then(PrologueMark::from_wire)?,
+            profession_skill_authorization: authorization,
         })
+    }
+
+    pub(crate) fn into_snapshot(self, player_id: i64) -> CharacterSnapshot {
+        CharacterSnapshot {
+            player_id,
+            character: Some(self.character),
+            inventory: Some(self.inventory),
+            prologue: Some(self.prologue.into()),
+            profession_skill_authorization: Some(self.profession_skill_authorization),
+        }
     }
 
     #[cfg(test)]
     pub(crate) fn for_test(character: CharacterInfo) -> Self {
         Self {
             character,
-            ..Self::default()
+            inventory: InventoryInfo::default(),
+            prologue: PrologueMark::NotApplicable,
+            profession_skill_authorization: ProfessionSkillAuthorization::default(),
         }
     }
 }
@@ -250,7 +270,49 @@ mod tests {
                 ..Default::default()
             }),
             inventory: Some(InventoryInfo::default()),
+            prologue: Some(PrologueMark::NotApplicable.into()),
+            profession_skill_authorization: Some(ProfessionSkillAuthorization::default()),
         }
+    }
+
+    #[test]
+    fn selection_requires_an_explicit_canonical_skill_authorization() {
+        let mut loaded = snapshot();
+        loaded.profession_skill_authorization = None;
+        assert!(SelectedCharacter::from_snapshot(loaded.clone()).is_none());
+        for ids in [vec![0], vec![2, 2], vec![2, 1]] {
+            loaded.profession_skill_authorization = Some(ProfessionSkillAuthorization {
+                confirmed_rule_ids: ids,
+            });
+            assert!(SelectedCharacter::from_snapshot(loaded.clone()).is_none());
+        }
+        loaded.profession_skill_authorization = Some(ProfessionSkillAuthorization::default());
+        assert!(SelectedCharacter::from_snapshot(loaded).is_some());
+    }
+
+    #[test]
+    fn selection_rejects_missing_or_malformed_prologue_and_keeps_frozen_preset() {
+        use crate::player::character::prologue::ProloguePresetId;
+        use protocol::types::{PrologueState, PrologueStatus};
+
+        let mut loaded = snapshot();
+        loaded.prologue = None;
+        assert!(SelectedCharacter::from_snapshot(loaded.clone()).is_none());
+        for state in [
+            PrologueState::default(),
+            PrologueState { status: 99, preset_id: None, finish_reason: None },
+            PrologueState { status: PrologueStatus::NotApplicable.into(), preset_id: Some(73), finish_reason: None },
+            PrologueState { status: PrologueStatus::Pending.into(), preset_id: Some(0), finish_reason: None },
+            PrologueState { status: PrologueStatus::Finished.into(), preset_id: None, finish_reason: Some(0) },
+        ] {
+            loaded.prologue = Some(state);
+            assert!(SelectedCharacter::from_snapshot(loaded.clone()).is_none());
+        }
+        let mark = PrologueMark::Pending { preset_id: ProloguePresetId::new(73).unwrap() };
+        loaded.prologue = Some(mark.into());
+        let mut selected = SelectedCharacter::from_snapshot(loaded).unwrap();
+        selected.character.profession_id = 12;
+        assert_eq!(selected.into_snapshot(9).prologue, Some(mark.into()));
     }
 
     #[test]

@@ -19,6 +19,8 @@ pub enum MessageType {
     GameSelectCharacterResp(super::game::SelectCharacterResp),
     GameReadSelectedCharacterReq(super::game::ReadSelectedCharacterReq),
     GameReadSelectedCharacterResp(super::game::ReadSelectedCharacterResp),
+    GameFinishPrologueReq(super::game::FinishPrologueReq),
+    GameFinishPrologueResp(super::game::FinishPrologueResp),
     GameDuelInviteReq(super::game::DuelInviteReq),
     GameDuelInviteResp(super::game::DuelInviteResp),
     GameDuelRespondReq(super::game::DuelRespondReq),
@@ -75,6 +77,10 @@ pub enum MessageType {
     GameStoryCompleteResp(super::game::StoryCompleteResp),
     GameWeaponSelectReq(super::game::WeaponSelectReq),
     GameWeaponSelectResp(super::game::WeaponSelectResp),
+    GameMainlineQueryReq(super::game::MainlineQueryReq),
+    GameMainlineQueryResp(super::game::MainlineQueryResp),
+    GameMainlineWriteReq(super::game::MainlineWriteReq),
+    GameMainlineWriteResp(super::game::MainlineWriteResp),
     BattleBattleReadyReq(super::battle::BattleReadyReq),
     BattleBattleStartPush(super::battle::BattleStartPush),
     BattleBattleInputPush(super::battle::BattleInputPush),
@@ -110,6 +116,10 @@ pub enum MessageType {
     TownInternalTownSameScenePlayersResp(super::town_internal::TownSameScenePlayersResp),
     TownInternalTownScenePlayersReq(super::town_internal::TownScenePlayersReq),
     TownInternalTownScenePlayersResp(super::town_internal::TownScenePlayersResp),
+    TownInternalTownNpcPresenceReq(super::town_internal::TownNpcPresenceReq),
+    TownInternalTownNpcPresenceResp(super::town_internal::TownNpcPresenceResp),
+    TownInternalTownEnterStandingSceneReq(super::town_internal::TownEnterStandingSceneReq),
+    TownInternalTownEnterStandingSceneResp(super::town_internal::TownEnterStandingSceneResp),
     GatewayClientServerStatusReq(super::gateway_client::ServerStatusReq),
     GatewayClientServerStatusPush(super::gateway_client::ServerStatusPush),
     GatewayClientGatewayErrorResp(super::gateway_client::GatewayErrorResp),
@@ -212,6 +222,16 @@ impl From<super::game::ReadSelectedCharacterReq> for MessageType {
 impl From<super::game::ReadSelectedCharacterResp> for MessageType {
     fn from(v: super::game::ReadSelectedCharacterResp) -> Self {
         MessageType::GameReadSelectedCharacterResp(v)
+    }
+}
+impl From<super::game::FinishPrologueReq> for MessageType {
+    fn from(v: super::game::FinishPrologueReq) -> Self {
+        MessageType::GameFinishPrologueReq(v)
+    }
+}
+impl From<super::game::FinishPrologueResp> for MessageType {
+    fn from(v: super::game::FinishPrologueResp) -> Self {
+        MessageType::GameFinishPrologueResp(v)
     }
 }
 impl From<super::game::DuelInviteReq> for MessageType {
@@ -494,6 +514,26 @@ impl From<super::game::WeaponSelectResp> for MessageType {
         MessageType::GameWeaponSelectResp(v)
     }
 }
+impl From<super::game::MainlineQueryReq> for MessageType {
+    fn from(v: super::game::MainlineQueryReq) -> Self {
+        MessageType::GameMainlineQueryReq(v)
+    }
+}
+impl From<super::game::MainlineQueryResp> for MessageType {
+    fn from(v: super::game::MainlineQueryResp) -> Self {
+        MessageType::GameMainlineQueryResp(v)
+    }
+}
+impl From<super::game::MainlineWriteReq> for MessageType {
+    fn from(v: super::game::MainlineWriteReq) -> Self {
+        MessageType::GameMainlineWriteReq(v)
+    }
+}
+impl From<super::game::MainlineWriteResp> for MessageType {
+    fn from(v: super::game::MainlineWriteResp) -> Self {
+        MessageType::GameMainlineWriteResp(v)
+    }
+}
 impl From<super::battle::BattleReadyReq> for MessageType {
     fn from(v: super::battle::BattleReadyReq) -> Self {
         MessageType::BattleBattleReadyReq(v)
@@ -669,6 +709,26 @@ impl From<super::town_internal::TownScenePlayersResp> for MessageType {
         MessageType::TownInternalTownScenePlayersResp(v)
     }
 }
+impl From<super::town_internal::TownNpcPresenceReq> for MessageType {
+    fn from(v: super::town_internal::TownNpcPresenceReq) -> Self {
+        MessageType::TownInternalTownNpcPresenceReq(v)
+    }
+}
+impl From<super::town_internal::TownNpcPresenceResp> for MessageType {
+    fn from(v: super::town_internal::TownNpcPresenceResp) -> Self {
+        MessageType::TownInternalTownNpcPresenceResp(v)
+    }
+}
+impl From<super::town_internal::TownEnterStandingSceneReq> for MessageType {
+    fn from(v: super::town_internal::TownEnterStandingSceneReq) -> Self {
+        MessageType::TownInternalTownEnterStandingSceneReq(v)
+    }
+}
+impl From<super::town_internal::TownEnterStandingSceneResp> for MessageType {
+    fn from(v: super::town_internal::TownEnterStandingSceneResp) -> Self {
+        MessageType::TownInternalTownEnterStandingSceneResp(v)
+    }
+}
 impl From<super::gateway_client::ServerStatusReq> for MessageType {
     fn from(v: super::gateway_client::ServerStatusReq) -> Self {
         MessageType::GatewayClientServerStatusReq(v)
@@ -792,6 +852,8 @@ pub fn get_message_id(message: &MessageType) -> Option<u32> {
         MessageType::GameSelectCharacterResp(_) => Some(1205u32),
         MessageType::GameReadSelectedCharacterReq(_) => Some(1206u32),
         MessageType::GameReadSelectedCharacterResp(_) => Some(1207u32),
+        MessageType::GameFinishPrologueReq(_) => Some(1208u32),
+        MessageType::GameFinishPrologueResp(_) => Some(1209u32),
         MessageType::GameDuelInviteReq(_) => Some(1304u32),
         MessageType::GameDuelInviteResp(_) => Some(1305u32),
         MessageType::GameDuelRespondReq(_) => Some(1306u32),
@@ -848,6 +910,10 @@ pub fn get_message_id(message: &MessageType) -> Option<u32> {
         MessageType::GameStoryCompleteResp(_) => Some(1513u32),
         MessageType::GameWeaponSelectReq(_) => Some(1516u32),
         MessageType::GameWeaponSelectResp(_) => Some(1517u32),
+        MessageType::GameMainlineQueryReq(_) => Some(1520u32),
+        MessageType::GameMainlineQueryResp(_) => Some(1521u32),
+        MessageType::GameMainlineWriteReq(_) => Some(1522u32),
+        MessageType::GameMainlineWriteResp(_) => Some(1523u32),
         MessageType::BattleBattleReadyReq(_) => Some(20010u32),
         MessageType::BattleBattleStartPush(_) => Some(20011u32),
         MessageType::BattleBattleInputPush(_) => Some(20012u32),
@@ -883,6 +949,10 @@ pub fn get_message_id(message: &MessageType) -> Option<u32> {
         MessageType::TownInternalTownSameScenePlayersResp(_) => Some(61011u32),
         MessageType::TownInternalTownScenePlayersReq(_) => Some(61012u32),
         MessageType::TownInternalTownScenePlayersResp(_) => Some(61013u32),
+        MessageType::TownInternalTownNpcPresenceReq(_) => Some(61014u32),
+        MessageType::TownInternalTownNpcPresenceResp(_) => Some(61015u32),
+        MessageType::TownInternalTownEnterStandingSceneReq(_) => Some(61016u32),
+        MessageType::TownInternalTownEnterStandingSceneResp(_) => Some(61017u32),
         MessageType::GatewayClientServerStatusReq(_) => Some(1u32),
         MessageType::GatewayClientServerStatusPush(_) => Some(2u32),
         MessageType::GatewayClientGatewayErrorResp(_) => Some(3u32),
@@ -968,6 +1038,14 @@ pub fn decode_message(message_id: u32, bytes: &[u8]) -> Result<MessageType, Deco
         },
         1207u32 => match super::game::ReadSelectedCharacterResp::decode(bytes) {
             Ok(message) => Ok(MessageType::GameReadSelectedCharacterResp(message)),
+            Err(err) => Err(err),
+        },
+        1208u32 => match super::game::FinishPrologueReq::decode(bytes) {
+            Ok(message) => Ok(MessageType::GameFinishPrologueReq(message)),
+            Err(err) => Err(err),
+        },
+        1209u32 => match super::game::FinishPrologueResp::decode(bytes) {
+            Ok(message) => Ok(MessageType::GameFinishPrologueResp(message)),
             Err(err) => Err(err),
         },
         1304u32 => match super::game::DuelInviteReq::decode(bytes) {
@@ -1194,6 +1272,22 @@ pub fn decode_message(message_id: u32, bytes: &[u8]) -> Result<MessageType, Deco
             Ok(message) => Ok(MessageType::GameWeaponSelectResp(message)),
             Err(err) => Err(err),
         },
+        1520u32 => match super::game::MainlineQueryReq::decode(bytes) {
+            Ok(message) => Ok(MessageType::GameMainlineQueryReq(message)),
+            Err(err) => Err(err),
+        },
+        1521u32 => match super::game::MainlineQueryResp::decode(bytes) {
+            Ok(message) => Ok(MessageType::GameMainlineQueryResp(message)),
+            Err(err) => Err(err),
+        },
+        1522u32 => match super::game::MainlineWriteReq::decode(bytes) {
+            Ok(message) => Ok(MessageType::GameMainlineWriteReq(message)),
+            Err(err) => Err(err),
+        },
+        1523u32 => match super::game::MainlineWriteResp::decode(bytes) {
+            Ok(message) => Ok(MessageType::GameMainlineWriteResp(message)),
+            Err(err) => Err(err),
+        },
         20010u32 => match super::battle::BattleReadyReq::decode(bytes) {
             Ok(message) => Ok(MessageType::BattleBattleReadyReq(message)),
             Err(err) => Err(err),
@@ -1334,6 +1428,22 @@ pub fn decode_message(message_id: u32, bytes: &[u8]) -> Result<MessageType, Deco
             Ok(message) => Ok(MessageType::TownInternalTownScenePlayersResp(message)),
             Err(err) => Err(err),
         },
+        61014u32 => match super::town_internal::TownNpcPresenceReq::decode(bytes) {
+            Ok(message) => Ok(MessageType::TownInternalTownNpcPresenceReq(message)),
+            Err(err) => Err(err),
+        },
+        61015u32 => match super::town_internal::TownNpcPresenceResp::decode(bytes) {
+            Ok(message) => Ok(MessageType::TownInternalTownNpcPresenceResp(message)),
+            Err(err) => Err(err),
+        },
+        61016u32 => match super::town_internal::TownEnterStandingSceneReq::decode(bytes) {
+            Ok(message) => Ok(MessageType::TownInternalTownEnterStandingSceneReq(message)),
+            Err(err) => Err(err),
+        },
+        61017u32 => match super::town_internal::TownEnterStandingSceneResp::decode(bytes) {
+            Ok(message) => Ok(MessageType::TownInternalTownEnterStandingSceneResp(message)),
+            Err(err) => Err(err),
+        },
         1u32 => match super::gateway_client::ServerStatusReq::decode(bytes) {
             Ok(message) => Ok(MessageType::GatewayClientServerStatusReq(message)),
             Err(err) => Err(err),
@@ -1439,6 +1549,8 @@ pub fn encode_message(message: &MessageType) -> Option<(u32, Vec<u8>)> {
         MessageType::GameSelectCharacterResp(msg) => Some((1205u32, msg.encode_to_vec())),
         MessageType::GameReadSelectedCharacterReq(msg) => Some((1206u32, msg.encode_to_vec())),
         MessageType::GameReadSelectedCharacterResp(msg) => Some((1207u32, msg.encode_to_vec())),
+        MessageType::GameFinishPrologueReq(msg) => Some((1208u32, msg.encode_to_vec())),
+        MessageType::GameFinishPrologueResp(msg) => Some((1209u32, msg.encode_to_vec())),
         MessageType::GameDuelInviteReq(msg) => Some((1304u32, msg.encode_to_vec())),
         MessageType::GameDuelInviteResp(msg) => Some((1305u32, msg.encode_to_vec())),
         MessageType::GameDuelRespondReq(msg) => Some((1306u32, msg.encode_to_vec())),
@@ -1495,6 +1607,10 @@ pub fn encode_message(message: &MessageType) -> Option<(u32, Vec<u8>)> {
         MessageType::GameStoryCompleteResp(msg) => Some((1513u32, msg.encode_to_vec())),
         MessageType::GameWeaponSelectReq(msg) => Some((1516u32, msg.encode_to_vec())),
         MessageType::GameWeaponSelectResp(msg) => Some((1517u32, msg.encode_to_vec())),
+        MessageType::GameMainlineQueryReq(msg) => Some((1520u32, msg.encode_to_vec())),
+        MessageType::GameMainlineQueryResp(msg) => Some((1521u32, msg.encode_to_vec())),
+        MessageType::GameMainlineWriteReq(msg) => Some((1522u32, msg.encode_to_vec())),
+        MessageType::GameMainlineWriteResp(msg) => Some((1523u32, msg.encode_to_vec())),
         MessageType::BattleBattleReadyReq(msg) => Some((20010u32, msg.encode_to_vec())),
         MessageType::BattleBattleStartPush(msg) => Some((20011u32, msg.encode_to_vec())),
         MessageType::BattleBattleInputPush(msg) => Some((20012u32, msg.encode_to_vec())),
@@ -1530,6 +1646,10 @@ pub fn encode_message(message: &MessageType) -> Option<(u32, Vec<u8>)> {
         MessageType::TownInternalTownSameScenePlayersResp(msg) => Some((61011u32, msg.encode_to_vec())),
         MessageType::TownInternalTownScenePlayersReq(msg) => Some((61012u32, msg.encode_to_vec())),
         MessageType::TownInternalTownScenePlayersResp(msg) => Some((61013u32, msg.encode_to_vec())),
+        MessageType::TownInternalTownNpcPresenceReq(msg) => Some((61014u32, msg.encode_to_vec())),
+        MessageType::TownInternalTownNpcPresenceResp(msg) => Some((61015u32, msg.encode_to_vec())),
+        MessageType::TownInternalTownEnterStandingSceneReq(msg) => Some((61016u32, msg.encode_to_vec())),
+        MessageType::TownInternalTownEnterStandingSceneResp(msg) => Some((61017u32, msg.encode_to_vec())),
         MessageType::GatewayClientServerStatusReq(msg) => Some((1u32, msg.encode_to_vec())),
         MessageType::GatewayClientServerStatusPush(msg) => Some((2u32, msg.encode_to_vec())),
         MessageType::GatewayClientGatewayErrorResp(msg) => Some((3u32, msg.encode_to_vec())),
@@ -1572,6 +1692,8 @@ pub fn get_message_size(message: &MessageType) -> usize {
         MessageType::GameSelectCharacterResp(msg) => msg.encoded_len(),
         MessageType::GameReadSelectedCharacterReq(msg) => msg.encoded_len(),
         MessageType::GameReadSelectedCharacterResp(msg) => msg.encoded_len(),
+        MessageType::GameFinishPrologueReq(msg) => msg.encoded_len(),
+        MessageType::GameFinishPrologueResp(msg) => msg.encoded_len(),
         MessageType::GameDuelInviteReq(msg) => msg.encoded_len(),
         MessageType::GameDuelInviteResp(msg) => msg.encoded_len(),
         MessageType::GameDuelRespondReq(msg) => msg.encoded_len(),
@@ -1628,6 +1750,10 @@ pub fn get_message_size(message: &MessageType) -> usize {
         MessageType::GameStoryCompleteResp(msg) => msg.encoded_len(),
         MessageType::GameWeaponSelectReq(msg) => msg.encoded_len(),
         MessageType::GameWeaponSelectResp(msg) => msg.encoded_len(),
+        MessageType::GameMainlineQueryReq(msg) => msg.encoded_len(),
+        MessageType::GameMainlineQueryResp(msg) => msg.encoded_len(),
+        MessageType::GameMainlineWriteReq(msg) => msg.encoded_len(),
+        MessageType::GameMainlineWriteResp(msg) => msg.encoded_len(),
         MessageType::BattleBattleReadyReq(msg) => msg.encoded_len(),
         MessageType::BattleBattleStartPush(msg) => msg.encoded_len(),
         MessageType::BattleBattleInputPush(msg) => msg.encoded_len(),
@@ -1663,6 +1789,10 @@ pub fn get_message_size(message: &MessageType) -> usize {
         MessageType::TownInternalTownSameScenePlayersResp(msg) => msg.encoded_len(),
         MessageType::TownInternalTownScenePlayersReq(msg) => msg.encoded_len(),
         MessageType::TownInternalTownScenePlayersResp(msg) => msg.encoded_len(),
+        MessageType::TownInternalTownNpcPresenceReq(msg) => msg.encoded_len(),
+        MessageType::TownInternalTownNpcPresenceResp(msg) => msg.encoded_len(),
+        MessageType::TownInternalTownEnterStandingSceneReq(msg) => msg.encoded_len(),
+        MessageType::TownInternalTownEnterStandingSceneResp(msg) => msg.encoded_len(),
         MessageType::GatewayClientServerStatusReq(msg) => msg.encoded_len(),
         MessageType::GatewayClientServerStatusPush(msg) => msg.encoded_len(),
         MessageType::GatewayClientGatewayErrorResp(msg) => msg.encoded_len(),
@@ -1705,6 +1835,8 @@ pub fn encode_raw_message(message: &MessageType, buf: &mut impl BufMut) {
         MessageType::GameSelectCharacterResp(msg) => msg.encode_raw(buf),
         MessageType::GameReadSelectedCharacterReq(msg) => msg.encode_raw(buf),
         MessageType::GameReadSelectedCharacterResp(msg) => msg.encode_raw(buf),
+        MessageType::GameFinishPrologueReq(msg) => msg.encode_raw(buf),
+        MessageType::GameFinishPrologueResp(msg) => msg.encode_raw(buf),
         MessageType::GameDuelInviteReq(msg) => msg.encode_raw(buf),
         MessageType::GameDuelInviteResp(msg) => msg.encode_raw(buf),
         MessageType::GameDuelRespondReq(msg) => msg.encode_raw(buf),
@@ -1761,6 +1893,10 @@ pub fn encode_raw_message(message: &MessageType, buf: &mut impl BufMut) {
         MessageType::GameStoryCompleteResp(msg) => msg.encode_raw(buf),
         MessageType::GameWeaponSelectReq(msg) => msg.encode_raw(buf),
         MessageType::GameWeaponSelectResp(msg) => msg.encode_raw(buf),
+        MessageType::GameMainlineQueryReq(msg) => msg.encode_raw(buf),
+        MessageType::GameMainlineQueryResp(msg) => msg.encode_raw(buf),
+        MessageType::GameMainlineWriteReq(msg) => msg.encode_raw(buf),
+        MessageType::GameMainlineWriteResp(msg) => msg.encode_raw(buf),
         MessageType::BattleBattleReadyReq(msg) => msg.encode_raw(buf),
         MessageType::BattleBattleStartPush(msg) => msg.encode_raw(buf),
         MessageType::BattleBattleInputPush(msg) => msg.encode_raw(buf),
@@ -1796,6 +1932,10 @@ pub fn encode_raw_message(message: &MessageType, buf: &mut impl BufMut) {
         MessageType::TownInternalTownSameScenePlayersResp(msg) => msg.encode_raw(buf),
         MessageType::TownInternalTownScenePlayersReq(msg) => msg.encode_raw(buf),
         MessageType::TownInternalTownScenePlayersResp(msg) => msg.encode_raw(buf),
+        MessageType::TownInternalTownNpcPresenceReq(msg) => msg.encode_raw(buf),
+        MessageType::TownInternalTownNpcPresenceResp(msg) => msg.encode_raw(buf),
+        MessageType::TownInternalTownEnterStandingSceneReq(msg) => msg.encode_raw(buf),
+        MessageType::TownInternalTownEnterStandingSceneResp(msg) => msg.encode_raw(buf),
         MessageType::GatewayClientServerStatusReq(msg) => msg.encode_raw(buf),
         MessageType::GatewayClientServerStatusPush(msg) => msg.encode_raw(buf),
         MessageType::GatewayClientGatewayErrorResp(msg) => msg.encode_raw(buf),
@@ -1839,6 +1979,8 @@ pub fn serialize_to_json(message: &MessageType) -> serde_json::Result<String> {
         MessageType::GameSelectCharacterResp(msg) => serde_json::to_string(&msg),
         MessageType::GameReadSelectedCharacterReq(msg) => serde_json::to_string(&msg),
         MessageType::GameReadSelectedCharacterResp(msg) => serde_json::to_string(&msg),
+        MessageType::GameFinishPrologueReq(msg) => serde_json::to_string(&msg),
+        MessageType::GameFinishPrologueResp(msg) => serde_json::to_string(&msg),
         MessageType::GameDuelInviteReq(msg) => serde_json::to_string(&msg),
         MessageType::GameDuelInviteResp(msg) => serde_json::to_string(&msg),
         MessageType::GameDuelRespondReq(msg) => serde_json::to_string(&msg),
@@ -1895,6 +2037,10 @@ pub fn serialize_to_json(message: &MessageType) -> serde_json::Result<String> {
         MessageType::GameStoryCompleteResp(msg) => serde_json::to_string(&msg),
         MessageType::GameWeaponSelectReq(msg) => serde_json::to_string(&msg),
         MessageType::GameWeaponSelectResp(msg) => serde_json::to_string(&msg),
+        MessageType::GameMainlineQueryReq(msg) => serde_json::to_string(&msg),
+        MessageType::GameMainlineQueryResp(msg) => serde_json::to_string(&msg),
+        MessageType::GameMainlineWriteReq(msg) => serde_json::to_string(&msg),
+        MessageType::GameMainlineWriteResp(msg) => serde_json::to_string(&msg),
         MessageType::BattleBattleReadyReq(msg) => serde_json::to_string(&msg),
         MessageType::BattleBattleStartPush(msg) => serde_json::to_string(&msg),
         MessageType::BattleBattleInputPush(msg) => serde_json::to_string(&msg),
@@ -1930,6 +2076,10 @@ pub fn serialize_to_json(message: &MessageType) -> serde_json::Result<String> {
         MessageType::TownInternalTownSameScenePlayersResp(msg) => serde_json::to_string(&msg),
         MessageType::TownInternalTownScenePlayersReq(msg) => serde_json::to_string(&msg),
         MessageType::TownInternalTownScenePlayersResp(msg) => serde_json::to_string(&msg),
+        MessageType::TownInternalTownNpcPresenceReq(msg) => serde_json::to_string(&msg),
+        MessageType::TownInternalTownNpcPresenceResp(msg) => serde_json::to_string(&msg),
+        MessageType::TownInternalTownEnterStandingSceneReq(msg) => serde_json::to_string(&msg),
+        MessageType::TownInternalTownEnterStandingSceneResp(msg) => serde_json::to_string(&msg),
         MessageType::GatewayClientServerStatusReq(msg) => serde_json::to_string(&msg),
         MessageType::GatewayClientServerStatusPush(msg) => serde_json::to_string(&msg),
         MessageType::GatewayClientGatewayErrorResp(msg) => serde_json::to_string(&msg),

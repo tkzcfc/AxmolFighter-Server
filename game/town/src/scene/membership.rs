@@ -1,4 +1,4 @@
-use super::{MotionStream, Player, PushBatch, Scene, SceneManager};
+use super::{MotionStream, Player, PositionProvenance, PushBatch, Scene, SceneManager};
 use crate::rules::{AcceptedMovement, SceneKey};
 use crate::spatial_grid::SpatialGrid;
 use protocol::types::TownAppearance;
@@ -13,6 +13,7 @@ pub(super) struct Admission {
     pub(super) game_instance_id: u32,
     pub(super) appearance: TownAppearance,
     pub(super) movement: AcceptedMovement,
+    pub(super) position_provenance: PositionProvenance,
     pub(super) motion: MotionStream,
 }
 
@@ -51,9 +52,10 @@ impl SceneManager {
                     appearance: entry.appearance,
                     motion: entry.motion,
                     movement: entry.movement,
+                    position_provenance: entry.position_provenance,
                     neighbors: HashSet::new(),
                     last_report_at: Instant::now(),
-                    move_budget_px: self.config.budget_cap_px(),
+                    move_budget_px: entry.position_provenance.initial_move_budget(self.config),
                     pending_correction_seq: None,
                 },
             );
@@ -93,6 +95,7 @@ impl SceneManager {
             game_instance_id,
             appearance,
             movement,
+            position_provenance,
             motion,
             ..
         } = entry;
@@ -114,8 +117,9 @@ impl SceneManager {
         player.appearance = appearance;
         player.motion = motion;
         player.movement = movement;
+        player.position_provenance = position_provenance;
         player.last_report_at = Instant::now();
-        player.move_budget_px = self.config.budget_cap_px();
+        player.move_budget_px = position_provenance.initial_move_budget(self.config);
         player.pending_correction_seq = None;
         self.session_players.insert(session_id, player_id);
         scene.resubscribe(player_id, self.aoi, pushes);

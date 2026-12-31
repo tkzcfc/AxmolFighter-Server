@@ -90,6 +90,7 @@ async fn aborted_recovery_snapshots_preclaim_member_attempt() {
                 town_instance_id: 3,
                 enter_id: 1,
                 return_enter_id: 2,
+                standing_return: None,
                 scene: Default::default(),
                 movement: Default::default(),
             })
@@ -224,6 +225,7 @@ async fn aborted_before_member_mark_prevents_late_gateway_route_after_recovery()
             town_instance_id: 3,
             enter_id: 1,
             return_enter_id: 0,
+            standing_return: None,
             scene: scene.clone(),
             movement: Default::default(),
         });
@@ -233,6 +235,7 @@ async fn aborted_before_member_mark_prevents_late_gateway_route_after_recovery()
             slot: slot as i32,
             class_id: 1,
             camp: 2,
+            profession_skill_authorization: Some(Default::default()),
             ..Default::default()
         });
     }
@@ -244,6 +247,7 @@ async fn aborted_before_member_mark_prevents_late_gateway_route_after_recovery()
         let response = delegate
             .start_party_dungeon(
                 PartyEnterDungeonReq {
+                    mainline_departure: None,
                     copy_id: 17,
                     room_id: 20017,
                 },

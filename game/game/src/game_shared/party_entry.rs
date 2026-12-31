@@ -11,6 +11,24 @@ use std::future::{Future, poll_fn};
 use std::time::Duration;
 use tracing::warn;
 
+impl PartyDungeonMemberReturn {
+    pub(super) fn standing_entry_matches(
+        &self,
+        lifecycle: &crate::domain::town::TownServiceLifecycle,
+        selection: crate::account::SelectionRef,
+    ) -> bool {
+        self.standing_return.is_none_or(|anchor| {
+            let binding = anchor.binding();
+            binding.selection == selection
+                && selection.session_id == self.session_id
+                && selection.player_id == self.player_id
+                && binding.instance_id == self.town_instance_id
+                && binding.epoch == lifecycle.epoch
+                && lifecycle.instances.get(&binding.instance_id) != Some(&false)
+        })
+    }
+}
+
 impl PartyDungeonRecord {
     pub(super) fn same_run(&self, run: &Self) -> bool {
         run.battle_id == self.battle_id
@@ -53,8 +71,8 @@ impl PartyDungeonRecord {
             && run
                 .members
                 .iter()
-                .map(|m| (m.player_id, m.session_id))
-                .eq(self.members.iter().map(|m| (m.player_id, m.session_id)))
+                .map(|m| (m.player_id, m.session_id, m.standing_return))
+                .eq(self.members.iter().map(|m| (m.player_id, m.session_id, m.standing_return)))
     }
 }
 
@@ -120,6 +138,7 @@ impl GameShared {
         let id = record.battle_id;
         let instance = record.battle_instance_id;
         let lifecycle = self.domain.battle.battle_service_lifecycle.lock().unwrap();
+        let town = self.domain.town.town_service_lifecycle.lock().unwrap();
         let sessions = self.account.account_sessions.lock().unwrap();
         let authority = self.domain.party.party_authority.lock().unwrap();
         let active = self.domain.battle.active_battles.lock().unwrap();
@@ -154,6 +173,7 @@ impl GameShared {
                     identity.player_id != pid
                         || identity.character_id != member.character_id
                         || selected.character.class_id != member.class_id
+                        || !seat.standing_entry_matches(&town, identity)
                 })
             {
                 return false;
@@ -179,7 +199,6 @@ impl GameShared {
                 return false;
             }
         }
-        drop(selections);
         if let Some(slot) = route_slot {
             let Some(seat) = record.members.get(slot) else {
                 return false;

@@ -1,21 +1,32 @@
 use super::*;
 
-async fn exercise_monotonic_party_return(lose_enter_response: bool, restart_town: bool) {
+async fn exercise_monotonic_party_return(lose_enter_response: bool, restart_town: bool, standing: bool) {
+    use crate::domain::town::StandingTownBinding;
+    use std::num::{NonZeroU32, NonZeroU64};
+    use protocol::town_internal::town_enter_standing_scene_req::Anchor;
+    use protocol::types::{SceneEnterType, TownMovement, TownPlayerInfo};
     use backend_framework::codec::{BackendFrame, encode_frame, try_extract_frame};
     use backend_framework::wire::{BACKEND_CMD_BUSINESS, BACKEND_CMD_CONTROL};
     use bytes::BytesMut;
     use protocol::message_map::{decode_message, encode_message};
 
     let shared = test_shared();
-    add_two_player_party(&shared);
+    if standing {
+        shared.domain.party.party_authority.lock().unwrap()
+            .create("Solo".into(), party_member(100)).unwrap();
+    } else {
+        add_two_player_party(&shared);
+    }
     let party = shared.domain.party.party_for_player(100).unwrap();
     let party = shared.set_party_dungeon(party.party_id, 100, true).unwrap();
     let scene = protocol::types::SceneInfo {
+        r#type: SceneEnterType::Map as i32,
         map_id: 1001,
         ..Default::default()
     };
     let members: Vec<_> = [(100, 7), (200, 8)]
         .into_iter()
+        .take(party.members.len())
         .map(|(player_id, session_id)| {
             shared
                 .account
@@ -35,12 +46,30 @@ async fn exercise_monotonic_party_return(lose_enter_response: bool, restart_town
                     ..Default::default()
                 }),
             );
+            let standing_return = standing.then(|| {
+                let selection = shared.account.ready_selection_ref_for_session(session_id).unwrap();
+                let epoch = shared.domain.town.town_service_epoch();
+                let binding = StandingTownBinding {
+                    selection,
+                    epoch,
+                    instance_id: 3,
+                    scene_id: NonZeroU64::new(501).unwrap(),
+                    accepted_enter_id: NonZeroU64::new(1).unwrap(),
+                    map_id: NonZeroU32::new(1001).unwrap(),
+                };
+                let mut towns = shared.domain.town.town_sessions.lock().unwrap();
+                shared.domain.town.bind_standing_town_locked(&mut towns, binding);
+                let anchor = towns[&session_id].standing_return_anchor(selection, epoch).unwrap();
+                shared.domain.town.clear_town_session_locked(&mut towns, session_id);
+                anchor
+            });
             PartyDungeonMemberReturn {
                 player_id,
                 session_id,
                 town_instance_id: 3,
                 enter_id: 2,
                 return_enter_id: 3,
+                standing_return,
                 scene: scene.clone(),
                 movement: Default::default(),
             }
@@ -77,7 +106,11 @@ async fn exercise_monotonic_party_return(lose_enter_response: bool, restart_town
     let mut lost_final = false;
     let mut confirmed = HashSet::new();
     let mut appearance_updates = 0;
-    tokio::time::timeout(Duration::from_secs(5), async {
+    let mut standing_player = None;
+    let mut rejected_evidence = false;
+    let mut valid_retry = false;
+    let expected_sessions: HashSet<u32> = if standing { [7].into() } else { [7, 8].into() };
+    tokio::time::timeout(Duration::from_secs(7), async {
         loop {
             let data = tokio::select! {
                 biased;
@@ -100,8 +133,23 @@ async fn exercise_monotonic_party_return(lose_enter_response: bool, restart_town
                         MessageType::TownInternalTownScenePlayersReq(req) => {
                             assert!(req.subscribed_only);
                             let present = entered.contains(&req.session_id);
-                            let final_batch = shared.domain.town.session_in_town(7)
-                                && shared.domain.town.session_in_town(8);
+                            let final_batch = expected_sessions.iter().all(|&sid| shared.domain.town.session_in_town(sid));
+                            let mut scene_id = present.then_some(777);
+                            let mut standing_enter_id = (standing && present).then_some(3);
+                            if standing && present && !final_batch {
+                                if !rejected_evidence {
+                                    // Lost ACK: high water is not standing proof. With an ACK,
+                                    // even an otherwise valid snapshot cannot change the scene.
+                                    if lose_enter_response {
+                                        standing_enter_id = Some(4);
+                                    } else {
+                                        scene_id = Some(778);
+                                    }
+                                    rejected_evidence = true;
+                                } else {
+                                    valid_retry = true;
+                                }
+                            }
                             if final_batch {
                                 assert!(
                                     shared
@@ -111,7 +159,7 @@ async fn exercise_monotonic_party_return(lose_enter_response: bool, restart_town
                                         .unwrap()
                                         .in_dungeon()
                                 );
-                                for sid in [7, 8] {
+                                for &sid in &expected_sessions {
                                     assert_ne!(
                                         shared.domain.party.party_dungeon_member_status(71, sid),
                                         PartyDungeonMemberStatus::Returned
@@ -128,7 +176,9 @@ async fn exercise_monotonic_party_return(lose_enter_response: bool, restart_town
                                 code: 0,
                                 scene: present.then(|| scene.clone()),
                                 // Only the post-bind snapshot contains the other member.
-                                players: if final_batch {
+                                players: if standing {
+                                    standing_player.clone().into_iter().collect()
+                                } else if final_batch {
                                     vec![protocol::types::TownPlayerInfo {
                                         player_id: if req.session_id == 7 { 200 } else { 100 },
                                         ..Default::default()
@@ -137,6 +187,8 @@ async fn exercise_monotonic_party_return(lose_enter_response: bool, restart_town
                                     vec![]
                                 },
                                 player_ids: vec![req.player_id],
+                                scene_id,
+                                standing_enter_id,
                                 enter_ids: vec![latest[&req.session_id]],
                                 accepted_enter_ids: vec![
                                     actual_accepted.get(&req.session_id).copied().unwrap_or(0),
@@ -145,7 +197,42 @@ async fn exercise_monotonic_party_return(lose_enter_response: bool, restart_town
                             }
                             .into()
                         }
+                        MessageType::TownInternalTownEnterStandingSceneReq(req) => {
+                            assert!(standing);
+                            assert_eq!((req.player_id, req.session_id, req.enter_id), (100, 7, 3));
+                            assert_eq!(req.anchor, Some(Anchor::DepartedEnterId(1)));
+                            assert_eq!(forward.target_instance_id, 3);
+                            assert!(entered.insert(req.session_id), "trusted return must not be replayed");
+                            // A later, rejected attempt must not change the accepted return ID.
+                            latest.insert(7, 4);
+                            actual_accepted.insert(7, 3);
+                            let own = TownPlayerInfo {
+                                player_id: 100,
+                                motion_seq: 10,
+                                appearance: req.appearance,
+                                movement: Some(TownMovement {
+                                    pos: Some(Default::default()),
+                                    vel: Some(Default::default()),
+                                    ..Default::default()
+                                }),
+                            };
+                            standing_player = Some(own.clone());
+                            if lose_enter_response {
+                                continue;
+                            }
+                            protocol::town_internal::TownEnterStandingSceneResp {
+                                entry: Some(protocol::town_internal::TownEnterSceneResp {
+                                    town_instance_id: 3,
+                                    scene: Some(scene.clone()),
+                                    players: vec![own],
+                                    enter_id: 3,
+                                    ..Default::default()
+                                }),
+                                scene_id: Some(777),
+                            }.into()
+                        }
                         MessageType::TownInternalTownEnterSceneReq(req) => {
+                            assert!(!standing, "trusted returns cannot downgrade to ordinary entry");
                             assert!(entered.insert(req.session_id), "member must enter once");
                             assert!(
                                 req.enter_id > latest[&req.session_id],
@@ -191,6 +278,9 @@ async fn exercise_monotonic_party_return(lose_enter_response: bool, restart_town
                     (inner.serial, response, true)
                 }
                 MessageType::GatewayInternalBindServiceReq(req) => {
+                    if standing && (lose_enter_response || binds.contains_key(&req.session_id)) {
+                        assert!(valid_retry, "invalid evidence must not reach Gateway bind");
+                    }
                     let attempts = binds.entry(req.session_id).or_insert(0);
                     *attempts += 1;
                     if restart_town && req.session_id == 8 && !restarted {
@@ -226,11 +316,11 @@ async fn exercise_monotonic_party_return(lose_enter_response: bool, restart_town
                     )
                 }
                 MessageType::GamePartyDungeonReturnPush(push) => {
-                    assert_eq!(confirmed, HashSet::from([7, 8]));
+                    assert_eq!(confirmed, expected_sessions);
                     assert_eq!(push.players.len(), 1);
                     assert_eq!(
                         push.players[0].player_id,
-                        if frame.session_id == 7 { 200 } else { 100 }
+                        if !standing && frame.session_id == 7 { 200 } else { 100 }
                     );
                     assert_eq!(push.enter_id, actual_accepted[&frame.session_id]);
                     assert_eq!(push.enter_id, if restart_town { 5 } else { 3 });
@@ -284,29 +374,47 @@ async fn exercise_monotonic_party_return(lose_enter_response: bool, restart_town
     })
     .await
     .unwrap();
-    assert_eq!(entered.len(), 2);
+    assert_eq!(entered.len(), expected_sessions.len());
     assert_eq!(binds.get(&7), Some(&2));
-    assert_eq!(binds[&8], if restart_town { 2 } else { 1 });
-    assert_eq!(appearance_updates, if lose_enter_response { 1 } else { 0 });
+    if !standing {
+        assert_eq!(binds[&8], if restart_town { 2 } else { 1 });
+        assert_eq!(shared.domain.town.town_instance_for_session(8), Some(3));
+    } else {
+        let selection = shared.account.ready_selection_ref_for_session(7).unwrap();
+        let epoch = shared.domain.town.town_service_epoch();
+        let state = shared.domain.town.town_sessions.lock().unwrap()[&7];
+        let binding = state.standing(selection, epoch).unwrap();
+        assert_eq!((binding.scene_id.get(), binding.accepted_enter_id.get()), (777, 3));
+    }
+    assert_eq!(appearance_updates, if lose_enter_response && !standing { 1 } else { 0 });
     assert_eq!(shared.domain.town.town_instance_for_session(7), Some(3));
-    assert_eq!(shared.domain.town.town_instance_for_session(8), Some(3));
     let party = shared.domain.party.party_for_player(100).unwrap();
-    assert_eq!(party.members.len(), 2);
+    assert_eq!(party.members.len(), expected_sessions.len());
     assert!(!party.in_dungeon());
-    assert_eq!(pushes.len(), 2);
+    assert_eq!(pushes.len(), expected_sessions.len());
 }
 
 #[tokio::test]
 async fn party_return_retries_binding_without_reentering_and_retains_party() {
-    exercise_monotonic_party_return(false, false).await;
+    exercise_monotonic_party_return(false, false, false).await;
 }
 
 #[tokio::test]
 async fn party_return_recovers_lost_accepted_enter_response_with_same_id() {
-    exercise_monotonic_party_return(true, false).await;
+    exercise_monotonic_party_return(true, false, false).await;
 }
 
 #[tokio::test]
 async fn party_return_rebinds_after_town_restart_and_retries_lost_final_snapshot() {
-    exercise_monotonic_party_return(false, true).await;
+    exercise_monotonic_party_return(false, true, false).await;
+}
+
+#[tokio::test]
+async fn solo_standing_return_pins_new_scene_through_gateway_retry() {
+    exercise_monotonic_party_return(false, false, true).await;
+}
+
+#[tokio::test]
+async fn solo_standing_return_recovers_lost_ack_with_verified_accepted_entry() {
+    exercise_monotonic_party_return(true, false, true).await;
 }

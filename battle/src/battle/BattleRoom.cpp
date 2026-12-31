@@ -3,6 +3,7 @@
 #include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/GameDef.h"
 #include "mugen/conf/PetFollowerRules.h"
+#include "mugen/conf/ProfessionSkillAccess.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/tables/LoadoutTables.h"
 #include "mugen/conf/tables/MapTables.h"
@@ -151,6 +152,28 @@ std::unique_ptr<BattleRoom> BattleRoom::create(IBattleSender& sender, const Batt
     return createAfterModeAndCopyCheck(sender, config, std::move(onEnded), std::move(clock));
 }
 
+std::unique_ptr<BattleRoom> BattleRoom::createIsolated(IBattleSender& sender,
+    const PB::BattleInternal::BattleCreateReq& request, const phase_one::FrozenRun& opening,
+    const phase_one::Runtime& runtime, std::shared_ptr<phase_one::Authority> authority)
+{
+    if (!authority || !phase_one::Originals::matches(request, opening, runtime))
+        return nullptr;
+    const auto config = battleRoomConfigFromRequest(request, kDefaultReconnectGraceSeconds);
+    if (!config)
+        return nullptr;
+    // 建房校验及引导成功后才独占消费；未获本代许可时不发布房间、路由或开战通知。
+    auto room = create(sender, *config);
+    if (!room)
+        return nullptr;
+    const auto claimed = authority->consume(opening);
+    if (!claimed || *claimed != opening)
+        return nullptr;
+    room->m_phaseOneAuthority = std::move(authority);
+    room->m_phaseOne.reset(new phase_one::Originals(*claimed));
+    room->m_phaseOne->observe(room->authority().world());
+    return room;
+}
+
 std::unique_ptr<BattleRoom> BattleRoom::createAfterModeAndCopyCheck(IBattleSender& sender,
                                                                     const BattleRoomConfig& config,
                                                                     EndCallback onEnded, VictoryClock clock)
@@ -214,6 +237,19 @@ std::unique_ptr<BattleRoom> BattleRoom::createAfterModeAndCopyCheck(IBattleSende
                           slot.appearance.class_id(), slot.classId);
             return nullptr;
         }
+        if (slot.appearance.level() != slot.level)
+        {
+            spdlog::error("BattleRoom {}: player slot {} has inconsistent appearance level ({} vs {})",
+                          config.battleId, slot.slot, slot.appearance.level(), slot.level);
+            return nullptr;
+        }
+        const auto& ruleIds = slot.confirmedProfessionSkillRuleIds;
+        if (!ruleIds || !mugen::conf::profession_skill_access::validConfirmedRuleIds(conf, *ruleIds))
+        {
+            spdlog::error("BattleRoom {}: player slot {} missing or invalid profession skill authorization",
+                          config.battleId, slot.slot);
+            return nullptr;
+        }
         if (!mugen::conf::isValidPetFollower(conf, slot.appearance.pet_id()))
         {
             spdlog::error("BattleRoom {}: player slot {} rejected pet follower {}",
@@ -228,6 +264,8 @@ std::unique_ptr<BattleRoom> BattleRoom::createAfterModeAndCopyCheck(IBattleSende
         ps.aiDifficulty = 0;
         ps.isAi         = false;
         ps.professionId = static_cast<mugen::conf::ProfessionId>(slot.professionId);
+        // 共享准入按这份原席身份绑定资格和装配；外观与叶都不是资格来源。
+        ps.confirmedProfessionSkillRuleIds = *ruleIds;
         ps.currentWeaponId = mugen::conf::WeaponId{*slot.currentWeaponId};
         ps.clickRunMode = slot.clickRunModeCode == 1 ? mugen::sim::ClickRunMode::WalkThenRun
                                                      : mugen::sim::ClickRunMode::Run;
@@ -289,9 +327,17 @@ BattleRoom::BattleRoom(IBattleSender& sender, const BattleRoomConfig& config, Vi
 
 BattleRoom::~BattleRoom() = default;
 
+const std::optional<PartyVictoryEvidence>& BattleRoom::partyVictoryEvidence() const
+{
+    static const std::optional<PartyVictoryEvidence> pending;
+    if (m_delivery && !m_delivery->verified(phase_one::Fact::Terminal))
+        return pending;
+    return m_partyVictoryEvidence;
+}
+
 bool BattleRoom::markReady(std::uint32_t sessionId)
 {
-    if (settleExpiredVictory())
+    if ((m_delivery && m_phaseOne->terminal()) || settleExpiredVictory())
         return false;
     auto* slot = findSlot(sessionId);
     if (!slot)
@@ -312,7 +358,7 @@ bool BattleRoom::isVictorySpectator(std::uint32_t slot) const
 
 void BattleRoom::submitInput(std::uint32_t sessionId, const PB::Battle::BattleInputPush& push)
 {
-    if (m_state != State::Running || settleExpiredVictory())
+    if (m_state != State::Running || (m_phaseOne && m_phaseOne->terminal()) || settleExpiredVictory())
         return;
     if (push.battle_id() != m_config.battleId)
         return;
@@ -372,6 +418,9 @@ void BattleRoom::submitInput(std::uint32_t sessionId, const PB::Battle::BattleIn
 void BattleRoom::handleResync(std::uint32_t sessionId, const PB::Battle::BattleResyncReq& req)
 {
     if (m_state != State::Running || settleExpiredVictory())
+        return;
+    // 停帧期间不能用快照越过尚未公布的确认批次，也不能消耗首次锁胜重同步机会。
+    if (m_delivery && m_phaseOne->terminal() && !m_victoryWindow)
         return;
     if (req.battle_id() != m_config.battleId)
         return;
@@ -453,10 +502,16 @@ PartyMemberRemovalCode BattleRoom::removePartyMember(std::uint64_t partyDungeonI
         return slot->departure == cause ? PartyMemberRemovalCode::Accepted : PartyMemberRemovalCode::DepartureConflict;
     if (m_state == State::Ended || m_victoryDue)
         return PartyMemberRemovalCode::BattleEnded;
-    if (m_victoryWindow && cause == Departure::Withdrawn)
+    // 窗口开放前不能通过退队回执 AlreadyLocked 提前公布锁胜。
+    if (m_delivery && m_partyVictoryEvidence && !m_victoryWindow)
+        return PartyMemberRemovalCode::CommandRejected;
+    if (m_partyVictoryEvidence && cause == Departure::Withdrawn)
         return PartyMemberRemovalCode::AlreadyLocked;
-    if (!m_victoryWindow && cause == Departure::Returned)
+    if (!m_partyVictoryEvidence && cause == Departure::Returned)
         return PartyMemberRemovalCode::NotLocked;
+    if (m_phaseOne && cause == Departure::Returned &&
+        (!m_phaseOne->seal() || (m_delivery && !m_delivery->verified(phase_one::Fact::Seal))))
+        return PartyMemberRemovalCode::CommandRejected;
     if (!depart(*slot, cause))
         return PartyMemberRemovalCode::CommandRejected;
 
@@ -468,7 +523,7 @@ PartyMemberRemovalCode BattleRoom::removePartyMember(std::uint64_t partyDungeonI
 bool BattleRoom::depart(Seat& slot, Departure cause)
 {
     // 仅锁胜后的末席不再有下一确认帧。胜前空席仍经原模拟移除或启动超时中止。
-    const bool last = m_victoryWindow && std::none_of(m_seats.begin(), m_seats.end(), [&](const Seat& other) {
+    const bool last = m_partyVictoryEvidence && std::none_of(m_seats.begin(), m_seats.end(), [&](const Seat& other) {
         return &other != &slot && !other.departed();
     });
     const auto slotId = static_cast<std::uint32_t>(slot.original.slot);
@@ -501,7 +556,7 @@ bool BattleRoom::partyMemberDeparted(std::uint32_t sessionId) const
 
 void BattleRoom::handleRevive(std::uint32_t sessionId, const PB::Battle::BattleReviveReq& req)
 {
-    if (m_state != State::Running || m_config.mode != BattleMode::PartyDungeon || settleExpiredVictory() || m_victoryWindow ||
+    if (m_state != State::Running || m_config.mode != BattleMode::PartyDungeon || settleExpiredVictory() || m_partyVictoryEvidence ||
         req.battle_id() != m_config.battleId)
         return;
     const auto* slot = findSlot(sessionId);
@@ -517,6 +572,17 @@ void BattleRoom::handleRevive(std::uint32_t sessionId, const PB::Battle::BattleR
 
 void BattleRoom::setSessionOnline(std::uint32_t sessionId, bool online)
 {
+    if (m_pendingEnd && m_state == State::Ended)
+    {
+        // 终局后只撤销延迟投递资格，不再向停止的世界提交离席命令。
+        auto* seat = findSlot(sessionId);
+        if (!online && seat && !seat->departed())
+        {
+            seat->connected = false;
+            seat->departure = Departure::Disconnected;
+        }
+        return;
+    }
     if (m_config.mode == BattleMode::PartyDungeon && (m_state == State::Ended || settleExpiredVictory()))
         return;
     auto* slot = findSlot(sessionId);
@@ -589,7 +655,7 @@ void BattleRoom::tick(float dt)
         return;
     }
 
-    if (settleExpiredVictory())
+    if (settleExpiredVictory() || (m_phaseOne && m_phaseOne->terminal()))
         return;
 
     // PartyDungeon 断线时已排入成员移除命令，只有 Duel 等待重连。
@@ -598,6 +664,19 @@ void BattleRoom::tick(float dt)
 
     std::vector<ConfirmedFrame> stepped;
     const PveResult pveResult = advanceFixedFrames(dt, stepped);
+    if (m_delivery && m_phaseOne->terminal())
+    {
+        m_finalBatch = std::move(stepped);
+        // 同帧移除最后一席仍可能团体判胜；无人能再请求返城，直接产生收尾。
+        if (m_partyVictoryEvidence)
+        {
+            if (!m_partyVictoryEvidence->seats.front().presentAtLock)
+                end(BattleEndReason::Ko, 0, PveResult::Victory);
+        }
+        else
+            resolveOutcome(pveResult);
+        return;
+    }
     // 客户端必须先收到最终确认帧，才能在 BattleEndPush 到达前推进到结束帧。
     m_broadcasting = true;
     broadcastTickUpdates(stepped);
@@ -689,12 +768,52 @@ PveResult BattleRoom::advanceFixedFrames(float dt, std::vector<ConfirmedFrame>& 
         }
         const auto& confirmed = m_authority->step();
         pveResult = afterConfirmedFrame();
+        if (m_phaseOne)
+        {
+            const auto& world = m_authority->world();
+            m_phaseOne->observe(world);
+            m_phaseOne->decide(*m_phaseOneAuthority, world, m_partyVictoryEvidence ? PveResult::Victory : pveResult,
+                               m_partyVictoryEvidence);
+        }
         stepped.push_back({confirmed.frame, mugen::sim::net::encodeFrameInput(confirmed)});
         ++catchUp;
-        if (m_victoryDue)
+        if (m_victoryDue || (m_phaseOne && m_phaseOne->terminal()))
             break;
     }
     return pveResult;
+}
+
+void BattleRoom::advanceDelivery()
+{
+    using phase_one::Fact;
+    m_delivery->advance();
+    if (m_state == State::Running && m_partyVictoryEvidence && !m_victoryWindow && m_delivery->verified(Fact::Seal))
+    {
+        // Seal 读回必已核实 Terminal。零余量只开放手动返回，不建立旧留场时钟。
+        m_victoryWindow.emplace();
+        m_victoryWindow->set_lock_frame(static_cast<std::uint32_t>(m_partyVictoryEvidence->lockFrame));
+        m_victoryWindow->set_remaining_ms(0);
+        for (auto& seat : m_seats)
+            seat.hasResynced = false;
+        m_broadcasting = true;
+        broadcastTickUpdates(m_finalBatch);
+        m_finalBatch.clear();
+        m_broadcasting = false;
+        settleExpiredVictory();
+    }
+    if (!m_pendingEnd || !m_delivery->verified(Fact::Wrap))
+        return;
+
+    // 原局三份留证均已独立读回，才允许旧生命周期通知。60002 不含审核凭据，亦不确认收件。
+    const auto result = *m_pendingEnd;
+    m_deliveringEnd = true;
+    if (result != PveResult::Victory && !m_finalBatch.empty())
+        broadcastTickUpdates(m_finalBatch);
+    m_finalBatch.clear();
+    pushEnd(result == PveResult::Victory ? BattleEndReason::Ko : BattleEndReason::Abort, 0, result);
+    m_pendingEnd.reset();
+    m_onEnded(battleId());
+    m_deliveringEnd = false;
 }
 
 void BattleRoom::broadcastTickUpdates(const std::vector<ConfirmedFrame>& stepped)
@@ -821,9 +940,21 @@ void BattleRoom::end(BattleEndReason reason, int32_t winnerCamp, PveResult pveRe
     m_state        = State::Ended;
     m_endedSeconds = 0.0f;
     m_deliveringEnd = true;
-    if (m_onEnded)
+    if (m_phaseOne)
+    {
+        // 未开局超时中止没有确认帧；已判胜或失败绝不在通知阶段重建原件。
+        if (!m_phaseOne->terminal() && pveResult == PveResult::Aborted && m_authority->currentFrame() == 0)
+            m_phaseOne->decide(*m_phaseOneAuthority, m_authority->world(), pveResult, m_partyVictoryEvidence);
+        m_phaseOne->stop(*m_phaseOneAuthority, m_authority->currentFrame());
+    }
+    // 取消未发布开局不走旧结算；缺审核或收尾时也不能以旧通知补作证明。
+    if (m_delivery && !m_cancelled && m_phaseOne->wrapUp())
+        m_pendingEnd = pveResult;
+    else if (m_onEnded)
         m_onEnded(battleId());
-    pushEnd(reason, winnerCamp, pveResult);
+    // 受控路径只交付给独立留证服务；不让 20016 或易失 60002 提前宣布战果。
+    if (!m_delivery)
+        pushEnd(reason, winnerCamp, pveResult);
     m_deliveringEnd = false;
     spdlog::info("BattleRoom {} ended reason={} winner_camp={}",
                  m_config.battleId,
@@ -866,7 +997,7 @@ void BattleRoom::pushEnd(BattleEndReason reason, int32_t winnerCamp, PveResult p
     endPush.set_winner_camp(winnerCamp);
     endPush.set_reason(static_cast<std::int32_t>(reason));
     endPush.set_end_frame(endFrame);
-    // 两个出口都按建房原序结算全员，在线状态仅影响客户端投递。
+    // 两个出口都按建房原序结算全员，在线状态仅影响客户端投递；PvE 的 win 表示团体胜负。
     for (const auto& seat : m_seats)
     {
         const auto& p = seat.original;
@@ -894,13 +1025,14 @@ void BattleRoom::pushEnd(BattleEndReason reason, int32_t winnerCamp, PveResult p
     for (const auto& seat : m_seats)
         if (seat.departure == Departure::Withdrawn)
             result.add_withdrawn_player_ids(seat.original.playerId);
+    // 个人资格的交付另取 partyVictoryEvidence()，不复用 players.win 或 withdrawn_player_ids。
     m_sender.sendResult(result);
 }
 
 // 时钟不可用或倒退都不能重新计时。确认帧尚在批内时先标记，待广播后统一收尾。
 bool BattleRoom::refreshVictoryWindow()
 {
-    if (!m_victoryWindow || m_victoryDue)
+    if (m_delivery || !m_victoryWindow || m_victoryDue)
         return m_victoryDue;
     const auto now = m_victoryClock();
     std::uint32_t remaining = 0;
@@ -935,10 +1067,24 @@ PveResult BattleRoom::afterConfirmedFrame()
         return PveResult::None;
 
     const auto& world = m_authority->world();
-    if (!m_victoryWindow && mugen::sim::view::isFinalVictoryLocked(world))
+    if (!m_partyVictoryEvidence && mugen::sim::view::isFinalVictoryLocked(world))
     {
+        PartyVictoryEvidence evidence{m_authority->currentFrame(), {}};
+        evidence.seats.reserve(m_seats.size());
+        // 此帧的移除命令已经生效；槽位存在即在席，不以存活或连线状态判断。
+        const auto& slots = world.ecs().singleton<mugen::sim::PlayerSlots>().entities;
+        for (const auto& seat : m_seats)
+        {
+            const auto& p = seat.original;
+            evidence.seats.push_back({p.playerId, p.characterId, p.slot,
+                                      slots.contains(static_cast<std::uint32_t>(p.slot))});
+        }
+        m_partyVictoryEvidence.emplace(std::move(evidence));
+        // 隔离路径在该确认帧停止模拟，封账后才可主动返城，不启动旧留场计时。
+        if (m_phaseOne)
+            return PveResult::None;
         m_victoryWindow.emplace();
-        m_victoryWindow->set_lock_frame(static_cast<std::uint32_t>(m_authority->currentFrame()));
+        m_victoryWindow->set_lock_frame(static_cast<std::uint32_t>(m_partyVictoryEvidence->lockFrame));
         m_victoryWindow->set_remaining_ms(game::VictoryDeadline::kDurationMs);
     }
     if (m_victoryWindow)

@@ -493,6 +493,12 @@ pub struct TownScenePlayersResp {
     /// Current accepted entry id for each player, or 0 when absent from Town.
     #[prost(uint64, repeated, tag = "7")]
     pub accepted_enter_ids: ::prost::alloc::vec::Vec<u64>,
+    /// 仅查询本人在场时返回，同锁读取的非零运行时场景号；不是 map_id，不转发给客户端。
+    #[prost(uint64, optional, tag = "8")]
+    pub scene_id: ::core::option::Option<u64>,
+    /// 仅本人当前站位来自可信锚时返回本人已接受的入场号，不是最近消耗的尝试号。
+    #[prost(uint64, optional, tag = "9")]
+    pub standing_enter_id: ::core::option::Option<u64>,
 }
 /// Nested message and enum types in `TownScenePlayersResp`.
 pub mod town_scene_players_resp {
@@ -534,6 +540,347 @@ pub mod town_scene_players_resp {
                 "Id" => Some(Self::Id),
                 _ => None,
             }
+        }
+    }
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct TownNpcPresenceReq {
+    /// 只接受当前、具体 Game 实例；Town 用会话、玩家及来源查实际场景实例，不按 map_id 查人。
+    #[prost(uint32, tag = "1")]
+    pub session_id: u32,
+    #[prost(int64, tag = "2")]
+    pub player_id: i64,
+    /// 当前已接受的入场号，不是最近消耗的尝试号。
+    #[prost(uint64, tag = "3")]
+    pub accepted_enter_id: u64,
+    #[prost(uint32, tag = "4")]
+    pub map_id: u32,
+    #[prost(int32, tag = "5")]
+    pub slot: i32,
+    #[prost(int32, tag = "6")]
+    pub npc_id: i32,
+    /// Game 已校验的规则半宽，正数像素，含边界；不来自客户端。Town 独立解析点位并核当前可信站位。
+    #[prost(uint32, tag = "7")]
+    pub half_x_px: u32,
+    #[prost(uint32, tag = "8")]
+    pub half_z_px: u32,
+}
+/// Nested message and enum types in `TownNpcPresenceReq`.
+pub mod town_npc_presence_req {
+    #[cfg_attr(
+        feature = "serde-serialize",
+        derive(serde::Serialize, serde::Deserialize)
+    )]
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
+    #[repr(i32)]
+    pub enum MsgId {
+        None = 0,
+        Id = 61014,
+    }
+    impl MsgId {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                MsgId::None => "None",
+                MsgId::Id => "Id",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "None" => Some(Self::None),
+                "Id" => Some(Self::Id),
+                _ => None,
+            }
+        }
+    }
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct TownNpcPresenceResp {
+    /// 0、未知值、缺失 scene_id 或标识不匹配均不能证明资格。
+    #[prost(enumeration = "TownNpcPresenceResult", tag = "1")]
+    pub result: i32,
+    /// 仅 Eligible 和已核实的 OutOfRange 返回非零值：与判定在同一锁内从当前已接受的入场查得，不是 map_id。
+    #[prost(uint64, optional, tag = "2")]
+    pub scene_id: ::core::option::Option<u64>,
+    /// 回显原查询的入场号，包括拒绝。Game 还须匹配 RPC 来源及原绑定，拒绝迟到结果。
+    #[prost(uint64, tag = "3")]
+    pub accepted_enter_id: u64,
+}
+/// Nested message and enum types in `TownNpcPresenceResp`.
+pub mod town_npc_presence_resp {
+    #[cfg_attr(
+        feature = "serde-serialize",
+        derive(serde::Serialize, serde::Deserialize)
+    )]
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
+    #[repr(i32)]
+    pub enum MsgId {
+        None = 0,
+        Id = 61015,
+    }
+    impl MsgId {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                MsgId::None => "None",
+                MsgId::Id => "Id",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "None" => Some(Self::None),
+                "Id" => Some(Self::Id),
+                _ => None,
+            }
+        }
+    }
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct TownStandingMapSpawn {}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct TownEnterStandingSceneReq {
+    #[prost(uint32, tag = "1")]
+    pub session_id: u32,
+    #[prost(int64, tag = "2")]
+    pub player_id: i64,
+    /// 新入场尝试号，同一会话必须严格递增。
+    #[prost(uint64, tag = "3")]
+    pub enter_id: u64,
+    #[prost(uint32, tag = "4")]
+    pub map_id: u32,
+    /// Game 从已确认的角色数据构造，不接客户端位置、朝向或速度。
+    #[prost(message, optional, tag = "5")]
+    pub appearance: ::core::option::Option<super::types::TownAppearance>,
+    #[prost(oneof = "town_enter_standing_scene_req::Anchor", tags = "6, 7")]
+    pub anchor: ::core::option::Option<town_enter_standing_scene_req::Anchor>,
+}
+/// Nested message and enum types in `TownEnterStandingSceneReq`.
+pub mod town_enter_standing_scene_req {
+    #[cfg_attr(
+        feature = "serde-serialize",
+        derive(serde::Serialize, serde::Deserialize)
+    )]
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
+    #[repr(i32)]
+    pub enum MsgId {
+        None = 0,
+        Id = 61016,
+    }
+    impl MsgId {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                MsgId::None => "None",
+                MsgId::Id => "Id",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "None" => Some(Self::None),
+                "Id" => Some(Self::Id),
+                _ => None,
+            }
+        }
+    }
+    #[cfg_attr(
+        feature = "serde-serialize",
+        derive(serde::Serialize, serde::Deserialize)
+    )]
+    #[allow(clippy::derive_partial_eq_without_eq)]
+    #[derive(Clone, PartialEq, ::prost::Oneof)]
+    pub enum Anchor {
+        /// 采用 Town 校验后的本地图配置出生锚。
+        #[prost(message, tag = "6")]
+        MapSpawn(super::TownStandingMapSpawn),
+        /// 精确匹配已离场的原已接受入场号、会话、玩家、Game 实例和地图的可信锚；不回退到出生锚。
+        #[prost(uint64, tag = "7")]
+        DepartedEnterId(u64),
+    }
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct TownEnterStandingSceneResp {
+    /// 必填。沿用入场结果载荷与 enter_id 回显；外层消息号为 61017，不以 61001 发送。
+    #[prost(message, optional, tag = "1")]
+    pub entry: ::core::option::Option<TownEnterSceneResp>,
+    /// 仅成功必填：与入场在同一锁内取得的实际内部场景 id，作用域是响应的 Town 实例。
+    /// Game 用它及 entry.enter_id 建立绑定，后续 NPC 核验必须匹配两者；不转发给客户端。
+    #[prost(uint64, optional, tag = "2")]
+    pub scene_id: ::core::option::Option<u64>,
+}
+/// Nested message and enum types in `TownEnterStandingSceneResp`.
+pub mod town_enter_standing_scene_resp {
+    #[cfg_attr(
+        feature = "serde-serialize",
+        derive(serde::Serialize, serde::Deserialize)
+    )]
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
+    #[repr(i32)]
+    pub enum MsgId {
+        None = 0,
+        Id = 61017,
+    }
+    impl MsgId {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                MsgId::None => "None",
+                MsgId::Id => "Id",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "None" => Some(Self::None),
+                "Id" => Some(Self::Id),
+                _ => None,
+            }
+        }
+    }
+}
+#[cfg_attr(feature = "serde-serialize", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum TownNpcPresenceResult {
+    Unspecified = 0,
+    Eligible = 1,
+    UnauthorizedGame = 2,
+    StaleGameSource = 3,
+    NotInTown = 4,
+    SessionPlayerMismatch = 5,
+    WrongGameInstance = 6,
+    StaleEntry = 7,
+    WrongScene = 8,
+    NpcPlacementMismatch = 9,
+    UnverifiedPosition = 10,
+    OutOfRange = 11,
+    InvalidRequest = 12,
+}
+impl TownNpcPresenceResult {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            TownNpcPresenceResult::Unspecified => "TOWN_NPC_PRESENCE_RESULT_UNSPECIFIED",
+            TownNpcPresenceResult::Eligible => "TOWN_NPC_PRESENCE_RESULT_ELIGIBLE",
+            TownNpcPresenceResult::UnauthorizedGame => {
+                "TOWN_NPC_PRESENCE_RESULT_UNAUTHORIZED_GAME"
+            }
+            TownNpcPresenceResult::StaleGameSource => {
+                "TOWN_NPC_PRESENCE_RESULT_STALE_GAME_SOURCE"
+            }
+            TownNpcPresenceResult::NotInTown => "TOWN_NPC_PRESENCE_RESULT_NOT_IN_TOWN",
+            TownNpcPresenceResult::SessionPlayerMismatch => {
+                "TOWN_NPC_PRESENCE_RESULT_SESSION_PLAYER_MISMATCH"
+            }
+            TownNpcPresenceResult::WrongGameInstance => {
+                "TOWN_NPC_PRESENCE_RESULT_WRONG_GAME_INSTANCE"
+            }
+            TownNpcPresenceResult::StaleEntry => "TOWN_NPC_PRESENCE_RESULT_STALE_ENTRY",
+            TownNpcPresenceResult::WrongScene => "TOWN_NPC_PRESENCE_RESULT_WRONG_SCENE",
+            TownNpcPresenceResult::NpcPlacementMismatch => {
+                "TOWN_NPC_PRESENCE_RESULT_NPC_PLACEMENT_MISMATCH"
+            }
+            TownNpcPresenceResult::UnverifiedPosition => {
+                "TOWN_NPC_PRESENCE_RESULT_UNVERIFIED_POSITION"
+            }
+            TownNpcPresenceResult::OutOfRange => "TOWN_NPC_PRESENCE_RESULT_OUT_OF_RANGE",
+            TownNpcPresenceResult::InvalidRequest => {
+                "TOWN_NPC_PRESENCE_RESULT_INVALID_REQUEST"
+            }
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "TOWN_NPC_PRESENCE_RESULT_UNSPECIFIED" => Some(Self::Unspecified),
+            "TOWN_NPC_PRESENCE_RESULT_ELIGIBLE" => Some(Self::Eligible),
+            "TOWN_NPC_PRESENCE_RESULT_UNAUTHORIZED_GAME" => Some(Self::UnauthorizedGame),
+            "TOWN_NPC_PRESENCE_RESULT_STALE_GAME_SOURCE" => Some(Self::StaleGameSource),
+            "TOWN_NPC_PRESENCE_RESULT_NOT_IN_TOWN" => Some(Self::NotInTown),
+            "TOWN_NPC_PRESENCE_RESULT_SESSION_PLAYER_MISMATCH" => {
+                Some(Self::SessionPlayerMismatch)
+            }
+            "TOWN_NPC_PRESENCE_RESULT_WRONG_GAME_INSTANCE" => {
+                Some(Self::WrongGameInstance)
+            }
+            "TOWN_NPC_PRESENCE_RESULT_STALE_ENTRY" => Some(Self::StaleEntry),
+            "TOWN_NPC_PRESENCE_RESULT_WRONG_SCENE" => Some(Self::WrongScene),
+            "TOWN_NPC_PRESENCE_RESULT_NPC_PLACEMENT_MISMATCH" => {
+                Some(Self::NpcPlacementMismatch)
+            }
+            "TOWN_NPC_PRESENCE_RESULT_UNVERIFIED_POSITION" => {
+                Some(Self::UnverifiedPosition)
+            }
+            "TOWN_NPC_PRESENCE_RESULT_OUT_OF_RANGE" => Some(Self::OutOfRange),
+            "TOWN_NPC_PRESENCE_RESULT_INVALID_REQUEST" => Some(Self::InvalidRequest),
+            _ => None,
         }
     }
 }

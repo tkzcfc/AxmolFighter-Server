@@ -156,3 +156,133 @@ message BattleRemovePartyMemberResp {
     // 回显副本离席意图，重试须与首次受理原因一致。
     PB.Types.PartyDepartureIntent intent = 6;
 }
+
+// [隔离阶段一：一人队开局及 Battle 原件] 仅内部数据载荷，不注册消息号或路由。
+// 以下标量的 optional 用于检验存在性，除明确可缺的审核读数外，所在记录出现就须显式给值。
+// 缺字段、未知枚举或缺 oneof 分支不能按默认值解释；记录号和代次均为正，只作精确匹配。
+// 载荷不证明来源、准入消费、持久提交或交接成功，不能代替独立权威读回、关权或释放凭据。
+
+enum PhaseOneDifficulty {
+    PHASE_ONE_DIFFICULTY_UNSPECIFIED = 0;
+    PHASE_ONE_DIFFICULTY_NORMAL = 1;
+}
+
+// 仅引用同角色、同发布版本的前驱关权和释放事实，不包含前局结果。
+message PhaseOnePriorRelease {
+    optional uint32 battle_id = 1;
+    optional uint64 party_dungeon_id = 2;
+    optional int64 character_id = 3;
+    optional bytes release_fingerprint = 4;
+    optional uint64 release_version = 5;
+    optional uint64 occupancy_generation = 6;
+    optional uint64 close_record = 7;
+    optional uint64 release_record = 8;
+}
+
+// 一份完整、不可变的准入原件。Battle 来源是原生产实例，不是交接中继；
+// 发布指纹及实测输入摘要各为 32 字节且不得全零，须独立核对部署、输入与获准目标。
+message PhaseOneFrozenRun {
+    optional uint32 battle_id = 1;
+    optional uint64 party_dungeon_id = 2;
+    optional uint32 battle_service = 3;
+    optional int32 battle_instance = 4; // 非负，实例 0 必须显式存在。
+    optional int32 copy_id = 5;
+    optional PhaseOneDifficulty difficulty = 6;
+    optional bytes release_fingerprint = 7;
+    optional uint64 release_version = 8;
+    optional uint64 run_generation = 9;
+    optional int64 player_id = 10;
+    optional int64 character_id = 11;
+    optional int32 slot = 12; // 唯一原席，显式 0。
+    optional uint64 occupancy_generation = 13;
+    optional int32 first_room = 14;
+    optional uint64 seed = 15;
+    optional bytes inputs_digest = 16;
+    optional uint64 admission_record = 17;
+    oneof history {
+        // 已确认首次准入的正记录号，不是查不到前驱。
+        uint64 first_admission_record = 18;
+        PhaseOnePriorRelease prior_release = 19;
+    }
+    // 初始 BattlePlayerSpec 的完整原始 bytes，保留可选字段存在性和所有重复字段顺序。
+    // 不得用当前角色、运行时槽位或重新排序的列表重建。
+    optional bytes player_spec = 20;
+}
+
+// 已核准的隔离开局，两个子消息均必填。create 只是同一次建房的业务数据，不分派 60000。
+// 必须逐项匹配 run、PartyDungeon、唯一原席（含会话、阵营）和原 spec 字节。
+message PhaseOneOpening {
+    PhaseOneFrozenRun run = 1;
+    BattleCreateReq create = 2;
+    // 既有 Create 标量没有 presence，隔离交接须显式确认 false 且与 create.pvp 相符。
+    optional bool pvp = 3;
+}
+
+message PhaseOneVictorySeat {
+    optional int64 player_id = 1;
+    optional int64 character_id = 2;
+    optional int32 slot = 3;
+    // 锁胜帧已确认移除后仍在席，死亡不等于离席。false 也是原件，不得省略。
+    optional bool present_at_lock = 4;
+}
+
+message PhaseOneVictory {
+    optional uint64 lock_frame = 1; // 必须等于正的 decision_frame，不是窗口结束帧。
+    // 按原建房顺序完整保留，首期恰好一席；不删除失去资格的原席。
+    repeated PhaseOneVictorySeat seats = 2;
+}
+
+message PhaseOneFailure {}
+message PhaseOneAborted {}
+
+message PhaseOneTerminal {
+    optional uint64 decision_frame = 1; // 首次权威裁决帧；仅中止允许显式 0。
+    oneof outcome {
+        PhaseOneVictory victory = 2;
+        PhaseOneFailure failure = 3;
+        PhaseOneAborted aborted = 4;
+    }
+}
+
+// 独立 Z 审核覆盖全部可达生成、拾取路径和在途清账，不能根据本地观察或静默补零。
+// 三组集合均按正 id 严格升序编码，解码先检查再转集合；rooms 含首房，goods 非空且须与
+// verified_local_goods 完全一致。三项经济读数缺失即未知，只有三项显式为零才能支持封账。
+message PhaseOneZeroReadback {
+    optional uint64 frame = 1;
+    repeated int32 rooms = 2;
+    repeated int32 goods = 3;
+    optional uint64 generation_audit_record = 4;
+    optional uint64 pickup_audit_record = 5;
+    optional uint64 authority_record = 6;
+    optional uint64 economic_generated = 7;
+    optional uint64 economic_in_flight = 8;
+    optional uint64 final_entry = 9;
+    repeated int32 verified_local_goods = 10;
+}
+
+// 指向同一 run 的唯一原席及占用代次。首期封账帧等于裁决和审核帧；
+// 末笔显式为零，authority_record 必须与独立审核原件一致。
+message PhaseOneSeatSeal {
+    optional uint64 frame = 1;
+    optional uint64 final_entry = 2;
+    optional uint64 authority_record = 3;
+}
+
+message PhaseOneGroupWrapUp {
+    optional uint64 frame = 1; // 实际停止帧，不早于封账帧，可同帧。
+    optional uint64 authority_record = 2;
+}
+
+// 仅隔离留证适配器使用。run 必填且只传一次；其余四项各自可缺，缺失只表示没有该原件。
+// 压平前须核对 terminal.run、zero.reviewed.terminal、seal 的完整绑定和原席（含占用代次）、
+// wrap_up 的完整 terminal 和 seal 与本组原件逐项相等。解码时各项只绑定本组同一份原件，
+// 不得跨组拼接、补造缺项或用当前状态替换。独立读回须核对准入原件、生产者及各自留存记录。
+// 终局不等待封账或收尾。Game 仅可经正式交接接收完整终局或独立个人封账；
+// 关权查询及占用释放不得返回本载荷、胜负、帧或资格，也不得将本载荷当作 ACK 或 60002。
+message PhaseOneOriginals {
+    PhaseOneFrozenRun run = 1;
+    PhaseOneTerminal terminal = 2;
+    PhaseOneZeroReadback zero = 3;
+    PhaseOneSeatSeal seal = 4;
+    PhaseOneGroupWrapUp wrap_up = 5;
+}

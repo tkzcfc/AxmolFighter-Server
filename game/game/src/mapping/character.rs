@@ -1,12 +1,14 @@
 use std::collections::HashSet;
 
 use crate::account::SelectedCharacter;
+use crate::player::character::prologue::PrologueMark;
 use crate::repository::character::{BAG_SLOT, CharacterRow, EQUIPMENT_SLOT_COUNT, SummaryRow};
+use crate::repository::skills;
 use crate::tables::ResFashionId;
 use protocol::types::{CharacterInfo, DefaultSkin, FashionInfo, TownAppearance, TownFashionItem};
 use protocol::types::{CharacterSnapshot, CharacterSummary, InventoryInfo};
 
-use crate::tables::{CharacterClassId, GameTables, ProfessionId};
+use crate::tables::{CharacterClassId, GameTables, ProfessionId, TransferCompletionKey, TransferQualification};
 use crate::values::CharacterProgress;
 
 /// 城镇和联网战斗共用展示外观，战斗属性由其他字段提供。
@@ -180,11 +182,19 @@ pub(crate) fn character_snapshot(
     row: CharacterRow,
     progress: CharacterProgress,
     inventory: InventoryInfo,
+    prologue: PrologueMark,
+    confirmed_completions: &HashSet<TransferCompletionKey>,
 ) -> Result<CharacterSnapshot, sqlx::Error> {
     let base = row.summary;
     validate_base(tables, player_id, &base)?;
-    crate::repository::skills::validate_slots(tables, &progress.skill_slots)
-        .map_err(|e| sqlx::Error::Protocol(format!("character {}: {}", base.id, e.message())))?;
+    let who = TransferQualification {
+        base_class: CharacterClassId(base.class_id),
+        current_profession: ProfessionId(base.profession_id),
+        level: base.level,
+        confirmed_completions,
+    };
+    tables.validate_authorized_character_loadout(&who, &progress.skill_slots, base.current_weapon_id)
+        .map_err(|e| sqlx::Error::Protocol(format!("invalid loadout for character {}: {e:#}", base.id)))?;
     let invalid =
         |domain: &str| sqlx::Error::Protocol(format!("invalid {domain} for character {}", base.id));
     let mut pets = HashSet::new();
@@ -248,6 +258,8 @@ pub(crate) fn character_snapshot(
             active_pet_id: Some(row.active_pet_id),
         }),
         inventory: Some(inventory),
+        prologue: Some(prologue.into()),
+        profession_skill_authorization: Some(skills::confirmed_authorization(tables, &who)),
     })
 }
 
@@ -309,6 +321,8 @@ mod tests {
                     }],
                     ..Default::default()
                 },
+                prologue: PrologueMark::NotApplicable,
+                profession_skill_authorization: Default::default(),
             };
             let original = character.clone();
             let appearance = appearance_from_character(&tables, &character).unwrap();
@@ -362,6 +376,8 @@ mod tests {
                 ],
                 ..Default::default()
             },
+            prologue: PrologueMark::NotApplicable,
+            profession_skill_authorization: Default::default(),
         };
         let original = character.clone();
         assert_eq!(
@@ -503,6 +519,39 @@ mod roster_tests {
     }
 
     #[test]
+    fn snapshot_only_grants_the_confirmed_current_branch() {
+        let tables = crate::tables::tests::repository_profession_tables();
+        let target = ProfessionId(11);
+        let build = |level, profession: ProfessionId, slots, keys: &HashSet<TransferCompletionKey>| {
+            character_snapshot(
+                &tables,
+                9,
+                CharacterRow {
+                    summary: SummaryRow { profession_id: profession.0, level, ..row(1) },
+                    exp: 0,
+                    gold: 0,
+                    active_pet_id: 0,
+                },
+                CharacterProgress { skill_slots: slots, ..Default::default() },
+                InventoryInfo::default(),
+                PrologueMark::NotApplicable,
+                keys,
+            )
+        };
+        let slots = tables.default_hotbar_full(target).unwrap();
+        assert!(build(100, target, slots.clone(), &HashSet::new()).is_err());
+        let keys = HashSet::from([tables.profession_skill_completion_key(target).unwrap().clone()]);
+        assert!(build(1, target, slots.clone(), &keys).is_err());
+        assert!(build(100, ProfessionId(12), slots.clone(), &keys).is_err());
+        let authorized = build(100, target, slots, &keys).unwrap();
+        assert!(!authorized.profession_skill_authorization.unwrap().confirmed_rule_ids.is_empty());
+        let base = ProfessionId(1);
+        let base_slots = tables.default_hotbar_full(base).unwrap();
+        let no_grant = build(100, base, base_slots, &keys).unwrap();
+        assert!(no_grant.profession_skill_authorization.unwrap().confirmed_rule_ids.is_empty());
+    }
+
+    #[test]
     fn snapshot_requires_complete_slots_and_matching_owner_without_repairing_saved_progress() {
         let tables = crate::tables::tests::sixteen_slot_tables();
         let mut slots = tables.complete_hotbar(&[]);
@@ -522,6 +571,8 @@ mod roster_tests {
                     story_seen,
                 },
                 InventoryInfo::default(),
+                PrologueMark::NotApplicable,
+                &HashSet::new(),
             )
         };
         let unknown = PetInfo {
@@ -566,6 +617,8 @@ mod roster_tests {
                     ..Default::default()
                 },
                 inventory,
+                PrologueMark::NotApplicable,
+                &HashSet::new(),
             )
         };
         let worn = FashionInfo {
@@ -675,6 +728,8 @@ mod roster_tests {
                             equipments,
                             ..Default::default()
                         },
+                        PrologueMark::NotApplicable,
+                        &HashSet::new(),
                     )
                     .unwrap(),
                 );

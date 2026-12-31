@@ -72,6 +72,42 @@ extern BattleRemovePartyMemberRespDefaultTypeInternal _BattleRemovePartyMemberRe
 class BattleResultReq;
 struct BattleResultReqDefaultTypeInternal;
 extern BattleResultReqDefaultTypeInternal _BattleResultReq_default_instance_;
+class PhaseOneAborted;
+struct PhaseOneAbortedDefaultTypeInternal;
+extern PhaseOneAbortedDefaultTypeInternal _PhaseOneAborted_default_instance_;
+class PhaseOneFailure;
+struct PhaseOneFailureDefaultTypeInternal;
+extern PhaseOneFailureDefaultTypeInternal _PhaseOneFailure_default_instance_;
+class PhaseOneFrozenRun;
+struct PhaseOneFrozenRunDefaultTypeInternal;
+extern PhaseOneFrozenRunDefaultTypeInternal _PhaseOneFrozenRun_default_instance_;
+class PhaseOneGroupWrapUp;
+struct PhaseOneGroupWrapUpDefaultTypeInternal;
+extern PhaseOneGroupWrapUpDefaultTypeInternal _PhaseOneGroupWrapUp_default_instance_;
+class PhaseOneOpening;
+struct PhaseOneOpeningDefaultTypeInternal;
+extern PhaseOneOpeningDefaultTypeInternal _PhaseOneOpening_default_instance_;
+class PhaseOneOriginals;
+struct PhaseOneOriginalsDefaultTypeInternal;
+extern PhaseOneOriginalsDefaultTypeInternal _PhaseOneOriginals_default_instance_;
+class PhaseOnePriorRelease;
+struct PhaseOnePriorReleaseDefaultTypeInternal;
+extern PhaseOnePriorReleaseDefaultTypeInternal _PhaseOnePriorRelease_default_instance_;
+class PhaseOneSeatSeal;
+struct PhaseOneSeatSealDefaultTypeInternal;
+extern PhaseOneSeatSealDefaultTypeInternal _PhaseOneSeatSeal_default_instance_;
+class PhaseOneTerminal;
+struct PhaseOneTerminalDefaultTypeInternal;
+extern PhaseOneTerminalDefaultTypeInternal _PhaseOneTerminal_default_instance_;
+class PhaseOneVictory;
+struct PhaseOneVictoryDefaultTypeInternal;
+extern PhaseOneVictoryDefaultTypeInternal _PhaseOneVictory_default_instance_;
+class PhaseOneVictorySeat;
+struct PhaseOneVictorySeatDefaultTypeInternal;
+extern PhaseOneVictorySeatDefaultTypeInternal _PhaseOneVictorySeat_default_instance_;
+class PhaseOneZeroReadback;
+struct PhaseOneZeroReadbackDefaultTypeInternal;
+extern PhaseOneZeroReadbackDefaultTypeInternal _PhaseOneZeroReadback_default_instance_;
 }  // namespace BattleInternal
 }  // namespace PB
 PROTOBUF_NAMESPACE_OPEN
@@ -84,6 +120,18 @@ template<> ::PB::BattleInternal::BattleRejoinResp* Arena::CreateMaybeMessage<::P
 template<> ::PB::BattleInternal::BattleRemovePartyMemberReq* Arena::CreateMaybeMessage<::PB::BattleInternal::BattleRemovePartyMemberReq>(Arena*);
 template<> ::PB::BattleInternal::BattleRemovePartyMemberResp* Arena::CreateMaybeMessage<::PB::BattleInternal::BattleRemovePartyMemberResp>(Arena*);
 template<> ::PB::BattleInternal::BattleResultReq* Arena::CreateMaybeMessage<::PB::BattleInternal::BattleResultReq>(Arena*);
+template<> ::PB::BattleInternal::PhaseOneAborted* Arena::CreateMaybeMessage<::PB::BattleInternal::PhaseOneAborted>(Arena*);
+template<> ::PB::BattleInternal::PhaseOneFailure* Arena::CreateMaybeMessage<::PB::BattleInternal::PhaseOneFailure>(Arena*);
+template<> ::PB::BattleInternal::PhaseOneFrozenRun* Arena::CreateMaybeMessage<::PB::BattleInternal::PhaseOneFrozenRun>(Arena*);
+template<> ::PB::BattleInternal::PhaseOneGroupWrapUp* Arena::CreateMaybeMessage<::PB::BattleInternal::PhaseOneGroupWrapUp>(Arena*);
+template<> ::PB::BattleInternal::PhaseOneOpening* Arena::CreateMaybeMessage<::PB::BattleInternal::PhaseOneOpening>(Arena*);
+template<> ::PB::BattleInternal::PhaseOneOriginals* Arena::CreateMaybeMessage<::PB::BattleInternal::PhaseOneOriginals>(Arena*);
+template<> ::PB::BattleInternal::PhaseOnePriorRelease* Arena::CreateMaybeMessage<::PB::BattleInternal::PhaseOnePriorRelease>(Arena*);
+template<> ::PB::BattleInternal::PhaseOneSeatSeal* Arena::CreateMaybeMessage<::PB::BattleInternal::PhaseOneSeatSeal>(Arena*);
+template<> ::PB::BattleInternal::PhaseOneTerminal* Arena::CreateMaybeMessage<::PB::BattleInternal::PhaseOneTerminal>(Arena*);
+template<> ::PB::BattleInternal::PhaseOneVictory* Arena::CreateMaybeMessage<::PB::BattleInternal::PhaseOneVictory>(Arena*);
+template<> ::PB::BattleInternal::PhaseOneVictorySeat* Arena::CreateMaybeMessage<::PB::BattleInternal::PhaseOneVictorySeat>(Arena*);
+template<> ::PB::BattleInternal::PhaseOneZeroReadback* Arena::CreateMaybeMessage<::PB::BattleInternal::PhaseOneZeroReadback>(Arena*);
 PROTOBUF_NAMESPACE_CLOSE
 namespace PB {
 namespace BattleInternal {
@@ -321,6 +369,27 @@ inline const std::string& PveResult_Name(T enum_t_value) {
 }
 bool PveResult_Parse(
     ::PROTOBUF_NAMESPACE_ID::ConstStringParam name, PveResult* value);
+enum PhaseOneDifficulty : int {
+  PHASE_ONE_DIFFICULTY_UNSPECIFIED = 0,
+  PHASE_ONE_DIFFICULTY_NORMAL = 1,
+  PhaseOneDifficulty_INT_MIN_SENTINEL_DO_NOT_USE_ = std::numeric_limits<int32_t>::min(),
+  PhaseOneDifficulty_INT_MAX_SENTINEL_DO_NOT_USE_ = std::numeric_limits<int32_t>::max()
+};
+bool PhaseOneDifficulty_IsValid(int value);
+constexpr PhaseOneDifficulty PhaseOneDifficulty_MIN = PHASE_ONE_DIFFICULTY_UNSPECIFIED;
+constexpr PhaseOneDifficulty PhaseOneDifficulty_MAX = PHASE_ONE_DIFFICULTY_NORMAL;
+constexpr int PhaseOneDifficulty_ARRAYSIZE = PhaseOneDifficulty_MAX + 1;
+
+const std::string& PhaseOneDifficulty_Name(PhaseOneDifficulty value);
+template<typename T>
+inline const std::string& PhaseOneDifficulty_Name(T enum_t_value) {
+  static_assert(::std::is_same<T, PhaseOneDifficulty>::value ||
+    ::std::is_integral<T>::value,
+    "Incorrect type passed to function PhaseOneDifficulty_Name.");
+  return PhaseOneDifficulty_Name(static_cast<PhaseOneDifficulty>(enum_t_value));
+}
+bool PhaseOneDifficulty_Parse(
+    ::PROTOBUF_NAMESPACE_ID::ConstStringParam name, PhaseOneDifficulty* value);
 // ===================================================================
 
 class BattleCreateReq final :
@@ -2108,6 +2177,2504 @@ class BattleRemovePartyMemberResp final :
   union { Impl_ _impl_; };
   friend struct ::TableStruct_game_5fbattle_2eproto;
 };
+// -------------------------------------------------------------------
+
+class PhaseOnePriorRelease final :
+    public ::PROTOBUF_NAMESPACE_ID::MessageLite /* @@protoc_insertion_point(class_definition:PB.BattleInternal.PhaseOnePriorRelease) */ {
+ public:
+  inline PhaseOnePriorRelease() : PhaseOnePriorRelease(nullptr) {}
+  ~PhaseOnePriorRelease() override;
+  explicit PROTOBUF_CONSTEXPR PhaseOnePriorRelease(::PROTOBUF_NAMESPACE_ID::internal::ConstantInitialized);
+
+  PhaseOnePriorRelease(const PhaseOnePriorRelease& from);
+  PhaseOnePriorRelease(PhaseOnePriorRelease&& from) noexcept
+    : PhaseOnePriorRelease() {
+    *this = ::std::move(from);
+  }
+
+  inline PhaseOnePriorRelease& operator=(const PhaseOnePriorRelease& from) {
+    CopyFrom(from);
+    return *this;
+  }
+  inline PhaseOnePriorRelease& operator=(PhaseOnePriorRelease&& from) noexcept {
+    if (this == &from) return *this;
+    if (GetOwningArena() == from.GetOwningArena()
+  #ifdef PROTOBUF_FORCE_COPY_IN_MOVE
+        && GetOwningArena() != nullptr
+  #endif  // !PROTOBUF_FORCE_COPY_IN_MOVE
+    ) {
+      InternalSwap(&from);
+    } else {
+      CopyFrom(from);
+    }
+    return *this;
+  }
+
+  static const PhaseOnePriorRelease& default_instance() {
+    return *internal_default_instance();
+  }
+  static inline const PhaseOnePriorRelease* internal_default_instance() {
+    return reinterpret_cast<const PhaseOnePriorRelease*>(
+               &_PhaseOnePriorRelease_default_instance_);
+  }
+  static constexpr int kIndexInFileMessages =
+    9;
+
+  friend void swap(PhaseOnePriorRelease& a, PhaseOnePriorRelease& b) {
+    a.Swap(&b);
+  }
+  inline void Swap(PhaseOnePriorRelease* other) {
+    if (other == this) return;
+  #ifdef PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() != nullptr &&
+        GetOwningArena() == other->GetOwningArena()) {
+   #else  // PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() == other->GetOwningArena()) {
+  #endif  // !PROTOBUF_FORCE_COPY_IN_SWAP
+      InternalSwap(other);
+    } else {
+      ::PROTOBUF_NAMESPACE_ID::internal::GenericSwap(this, other);
+    }
+  }
+  void UnsafeArenaSwap(PhaseOnePriorRelease* other) {
+    if (other == this) return;
+    GOOGLE_DCHECK(GetOwningArena() == other->GetOwningArena());
+    InternalSwap(other);
+  }
+
+  // implements Message ----------------------------------------------
+
+  PhaseOnePriorRelease* New(::PROTOBUF_NAMESPACE_ID::Arena* arena = nullptr) const final {
+    return CreateMaybeMessage<PhaseOnePriorRelease>(arena);
+  }
+  void CheckTypeAndMergeFrom(const ::PROTOBUF_NAMESPACE_ID::MessageLite& from)  final;
+  void CopyFrom(const PhaseOnePriorRelease& from);
+  void MergeFrom(const PhaseOnePriorRelease& from);
+  PROTOBUF_ATTRIBUTE_REINITIALIZES void Clear() final;
+  bool IsInitialized() const final;
+
+  size_t ByteSizeLong() const final;
+  const char* _InternalParse(const char* ptr, ::PROTOBUF_NAMESPACE_ID::internal::ParseContext* ctx) final;
+  uint8_t* _InternalSerialize(
+      uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const final;
+  int GetCachedSize() const final { return _impl_._cached_size_.Get(); }
+
+  private:
+  void SharedCtor(::PROTOBUF_NAMESPACE_ID::Arena* arena, bool is_message_owned);
+  void SharedDtor();
+  void SetCachedSize(int size) const;
+  void InternalSwap(PhaseOnePriorRelease* other);
+
+  private:
+  friend class ::PROTOBUF_NAMESPACE_ID::internal::AnyMetadata;
+  static ::PROTOBUF_NAMESPACE_ID::StringPiece FullMessageName() {
+    return "PB.BattleInternal.PhaseOnePriorRelease";
+  }
+  protected:
+  explicit PhaseOnePriorRelease(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                       bool is_message_owned = false);
+  public:
+
+  std::string GetTypeName() const final;
+
+  // nested types ----------------------------------------------------
+
+  // accessors -------------------------------------------------------
+
+  enum : int {
+    kReleaseFingerprintFieldNumber = 4,
+    kPartyDungeonIdFieldNumber = 2,
+    kCharacterIdFieldNumber = 3,
+    kReleaseVersionFieldNumber = 5,
+    kOccupancyGenerationFieldNumber = 6,
+    kCloseRecordFieldNumber = 7,
+    kReleaseRecordFieldNumber = 8,
+    kBattleIdFieldNumber = 1,
+  };
+  // optional bytes release_fingerprint = 4;
+  bool has_release_fingerprint() const;
+  private:
+  bool _internal_has_release_fingerprint() const;
+  public:
+  void clear_release_fingerprint();
+  const std::string& release_fingerprint() const;
+  template <typename ArgT0 = const std::string&, typename... ArgT>
+  void set_release_fingerprint(ArgT0&& arg0, ArgT... args);
+  std::string* mutable_release_fingerprint();
+  PROTOBUF_NODISCARD std::string* release_release_fingerprint();
+  void set_allocated_release_fingerprint(std::string* release_fingerprint);
+  private:
+  const std::string& _internal_release_fingerprint() const;
+  inline PROTOBUF_ALWAYS_INLINE void _internal_set_release_fingerprint(const std::string& value);
+  std::string* _internal_mutable_release_fingerprint();
+  public:
+
+  // optional uint64 party_dungeon_id = 2;
+  bool has_party_dungeon_id() const;
+  private:
+  bool _internal_has_party_dungeon_id() const;
+  public:
+  void clear_party_dungeon_id();
+  uint64_t party_dungeon_id() const;
+  void set_party_dungeon_id(uint64_t value);
+  private:
+  uint64_t _internal_party_dungeon_id() const;
+  void _internal_set_party_dungeon_id(uint64_t value);
+  public:
+
+  // optional int64 character_id = 3;
+  bool has_character_id() const;
+  private:
+  bool _internal_has_character_id() const;
+  public:
+  void clear_character_id();
+  int64_t character_id() const;
+  void set_character_id(int64_t value);
+  private:
+  int64_t _internal_character_id() const;
+  void _internal_set_character_id(int64_t value);
+  public:
+
+  // optional uint64 release_version = 5;
+  bool has_release_version() const;
+  private:
+  bool _internal_has_release_version() const;
+  public:
+  void clear_release_version();
+  uint64_t release_version() const;
+  void set_release_version(uint64_t value);
+  private:
+  uint64_t _internal_release_version() const;
+  void _internal_set_release_version(uint64_t value);
+  public:
+
+  // optional uint64 occupancy_generation = 6;
+  bool has_occupancy_generation() const;
+  private:
+  bool _internal_has_occupancy_generation() const;
+  public:
+  void clear_occupancy_generation();
+  uint64_t occupancy_generation() const;
+  void set_occupancy_generation(uint64_t value);
+  private:
+  uint64_t _internal_occupancy_generation() const;
+  void _internal_set_occupancy_generation(uint64_t value);
+  public:
+
+  // optional uint64 close_record = 7;
+  bool has_close_record() const;
+  private:
+  bool _internal_has_close_record() const;
+  public:
+  void clear_close_record();
+  uint64_t close_record() const;
+  void set_close_record(uint64_t value);
+  private:
+  uint64_t _internal_close_record() const;
+  void _internal_set_close_record(uint64_t value);
+  public:
+
+  // optional uint64 release_record = 8;
+  bool has_release_record() const;
+  private:
+  bool _internal_has_release_record() const;
+  public:
+  void clear_release_record();
+  uint64_t release_record() const;
+  void set_release_record(uint64_t value);
+  private:
+  uint64_t _internal_release_record() const;
+  void _internal_set_release_record(uint64_t value);
+  public:
+
+  // optional uint32 battle_id = 1;
+  bool has_battle_id() const;
+  private:
+  bool _internal_has_battle_id() const;
+  public:
+  void clear_battle_id();
+  uint32_t battle_id() const;
+  void set_battle_id(uint32_t value);
+  private:
+  uint32_t _internal_battle_id() const;
+  void _internal_set_battle_id(uint32_t value);
+  public:
+
+  // @@protoc_insertion_point(class_scope:PB.BattleInternal.PhaseOnePriorRelease)
+ private:
+  class _Internal;
+
+  template <typename T> friend class ::PROTOBUF_NAMESPACE_ID::Arena::InternalHelper;
+  typedef void InternalArenaConstructable_;
+  typedef void DestructorSkippable_;
+  struct Impl_ {
+    ::PROTOBUF_NAMESPACE_ID::internal::HasBits<1> _has_bits_;
+    mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
+    ::PROTOBUF_NAMESPACE_ID::internal::ArenaStringPtr release_fingerprint_;
+    uint64_t party_dungeon_id_;
+    int64_t character_id_;
+    uint64_t release_version_;
+    uint64_t occupancy_generation_;
+    uint64_t close_record_;
+    uint64_t release_record_;
+    uint32_t battle_id_;
+  };
+  union { Impl_ _impl_; };
+  friend struct ::TableStruct_game_5fbattle_2eproto;
+};
+// -------------------------------------------------------------------
+
+class PhaseOneFrozenRun final :
+    public ::PROTOBUF_NAMESPACE_ID::MessageLite /* @@protoc_insertion_point(class_definition:PB.BattleInternal.PhaseOneFrozenRun) */ {
+ public:
+  inline PhaseOneFrozenRun() : PhaseOneFrozenRun(nullptr) {}
+  ~PhaseOneFrozenRun() override;
+  explicit PROTOBUF_CONSTEXPR PhaseOneFrozenRun(::PROTOBUF_NAMESPACE_ID::internal::ConstantInitialized);
+
+  PhaseOneFrozenRun(const PhaseOneFrozenRun& from);
+  PhaseOneFrozenRun(PhaseOneFrozenRun&& from) noexcept
+    : PhaseOneFrozenRun() {
+    *this = ::std::move(from);
+  }
+
+  inline PhaseOneFrozenRun& operator=(const PhaseOneFrozenRun& from) {
+    CopyFrom(from);
+    return *this;
+  }
+  inline PhaseOneFrozenRun& operator=(PhaseOneFrozenRun&& from) noexcept {
+    if (this == &from) return *this;
+    if (GetOwningArena() == from.GetOwningArena()
+  #ifdef PROTOBUF_FORCE_COPY_IN_MOVE
+        && GetOwningArena() != nullptr
+  #endif  // !PROTOBUF_FORCE_COPY_IN_MOVE
+    ) {
+      InternalSwap(&from);
+    } else {
+      CopyFrom(from);
+    }
+    return *this;
+  }
+
+  static const PhaseOneFrozenRun& default_instance() {
+    return *internal_default_instance();
+  }
+  enum HistoryCase {
+    kFirstAdmissionRecord = 18,
+    kPriorRelease = 19,
+    HISTORY_NOT_SET = 0,
+  };
+
+  static inline const PhaseOneFrozenRun* internal_default_instance() {
+    return reinterpret_cast<const PhaseOneFrozenRun*>(
+               &_PhaseOneFrozenRun_default_instance_);
+  }
+  static constexpr int kIndexInFileMessages =
+    10;
+
+  friend void swap(PhaseOneFrozenRun& a, PhaseOneFrozenRun& b) {
+    a.Swap(&b);
+  }
+  inline void Swap(PhaseOneFrozenRun* other) {
+    if (other == this) return;
+  #ifdef PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() != nullptr &&
+        GetOwningArena() == other->GetOwningArena()) {
+   #else  // PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() == other->GetOwningArena()) {
+  #endif  // !PROTOBUF_FORCE_COPY_IN_SWAP
+      InternalSwap(other);
+    } else {
+      ::PROTOBUF_NAMESPACE_ID::internal::GenericSwap(this, other);
+    }
+  }
+  void UnsafeArenaSwap(PhaseOneFrozenRun* other) {
+    if (other == this) return;
+    GOOGLE_DCHECK(GetOwningArena() == other->GetOwningArena());
+    InternalSwap(other);
+  }
+
+  // implements Message ----------------------------------------------
+
+  PhaseOneFrozenRun* New(::PROTOBUF_NAMESPACE_ID::Arena* arena = nullptr) const final {
+    return CreateMaybeMessage<PhaseOneFrozenRun>(arena);
+  }
+  void CheckTypeAndMergeFrom(const ::PROTOBUF_NAMESPACE_ID::MessageLite& from)  final;
+  void CopyFrom(const PhaseOneFrozenRun& from);
+  void MergeFrom(const PhaseOneFrozenRun& from);
+  PROTOBUF_ATTRIBUTE_REINITIALIZES void Clear() final;
+  bool IsInitialized() const final;
+
+  size_t ByteSizeLong() const final;
+  const char* _InternalParse(const char* ptr, ::PROTOBUF_NAMESPACE_ID::internal::ParseContext* ctx) final;
+  uint8_t* _InternalSerialize(
+      uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const final;
+  int GetCachedSize() const final { return _impl_._cached_size_.Get(); }
+
+  private:
+  void SharedCtor(::PROTOBUF_NAMESPACE_ID::Arena* arena, bool is_message_owned);
+  void SharedDtor();
+  void SetCachedSize(int size) const;
+  void InternalSwap(PhaseOneFrozenRun* other);
+
+  private:
+  friend class ::PROTOBUF_NAMESPACE_ID::internal::AnyMetadata;
+  static ::PROTOBUF_NAMESPACE_ID::StringPiece FullMessageName() {
+    return "PB.BattleInternal.PhaseOneFrozenRun";
+  }
+  protected:
+  explicit PhaseOneFrozenRun(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                       bool is_message_owned = false);
+  public:
+
+  std::string GetTypeName() const final;
+
+  // nested types ----------------------------------------------------
+
+  // accessors -------------------------------------------------------
+
+  enum : int {
+    kReleaseFingerprintFieldNumber = 7,
+    kInputsDigestFieldNumber = 16,
+    kPlayerSpecFieldNumber = 20,
+    kPartyDungeonIdFieldNumber = 2,
+    kBattleIdFieldNumber = 1,
+    kBattleServiceFieldNumber = 3,
+    kBattleInstanceFieldNumber = 4,
+    kCopyIdFieldNumber = 5,
+    kReleaseVersionFieldNumber = 8,
+    kRunGenerationFieldNumber = 9,
+    kDifficultyFieldNumber = 6,
+    kSlotFieldNumber = 12,
+    kPlayerIdFieldNumber = 10,
+    kCharacterIdFieldNumber = 11,
+    kOccupancyGenerationFieldNumber = 13,
+    kSeedFieldNumber = 15,
+    kAdmissionRecordFieldNumber = 17,
+    kFirstRoomFieldNumber = 14,
+    kFirstAdmissionRecordFieldNumber = 18,
+    kPriorReleaseFieldNumber = 19,
+  };
+  // optional bytes release_fingerprint = 7;
+  bool has_release_fingerprint() const;
+  private:
+  bool _internal_has_release_fingerprint() const;
+  public:
+  void clear_release_fingerprint();
+  const std::string& release_fingerprint() const;
+  template <typename ArgT0 = const std::string&, typename... ArgT>
+  void set_release_fingerprint(ArgT0&& arg0, ArgT... args);
+  std::string* mutable_release_fingerprint();
+  PROTOBUF_NODISCARD std::string* release_release_fingerprint();
+  void set_allocated_release_fingerprint(std::string* release_fingerprint);
+  private:
+  const std::string& _internal_release_fingerprint() const;
+  inline PROTOBUF_ALWAYS_INLINE void _internal_set_release_fingerprint(const std::string& value);
+  std::string* _internal_mutable_release_fingerprint();
+  public:
+
+  // optional bytes inputs_digest = 16;
+  bool has_inputs_digest() const;
+  private:
+  bool _internal_has_inputs_digest() const;
+  public:
+  void clear_inputs_digest();
+  const std::string& inputs_digest() const;
+  template <typename ArgT0 = const std::string&, typename... ArgT>
+  void set_inputs_digest(ArgT0&& arg0, ArgT... args);
+  std::string* mutable_inputs_digest();
+  PROTOBUF_NODISCARD std::string* release_inputs_digest();
+  void set_allocated_inputs_digest(std::string* inputs_digest);
+  private:
+  const std::string& _internal_inputs_digest() const;
+  inline PROTOBUF_ALWAYS_INLINE void _internal_set_inputs_digest(const std::string& value);
+  std::string* _internal_mutable_inputs_digest();
+  public:
+
+  // optional bytes player_spec = 20;
+  bool has_player_spec() const;
+  private:
+  bool _internal_has_player_spec() const;
+  public:
+  void clear_player_spec();
+  const std::string& player_spec() const;
+  template <typename ArgT0 = const std::string&, typename... ArgT>
+  void set_player_spec(ArgT0&& arg0, ArgT... args);
+  std::string* mutable_player_spec();
+  PROTOBUF_NODISCARD std::string* release_player_spec();
+  void set_allocated_player_spec(std::string* player_spec);
+  private:
+  const std::string& _internal_player_spec() const;
+  inline PROTOBUF_ALWAYS_INLINE void _internal_set_player_spec(const std::string& value);
+  std::string* _internal_mutable_player_spec();
+  public:
+
+  // optional uint64 party_dungeon_id = 2;
+  bool has_party_dungeon_id() const;
+  private:
+  bool _internal_has_party_dungeon_id() const;
+  public:
+  void clear_party_dungeon_id();
+  uint64_t party_dungeon_id() const;
+  void set_party_dungeon_id(uint64_t value);
+  private:
+  uint64_t _internal_party_dungeon_id() const;
+  void _internal_set_party_dungeon_id(uint64_t value);
+  public:
+
+  // optional uint32 battle_id = 1;
+  bool has_battle_id() const;
+  private:
+  bool _internal_has_battle_id() const;
+  public:
+  void clear_battle_id();
+  uint32_t battle_id() const;
+  void set_battle_id(uint32_t value);
+  private:
+  uint32_t _internal_battle_id() const;
+  void _internal_set_battle_id(uint32_t value);
+  public:
+
+  // optional uint32 battle_service = 3;
+  bool has_battle_service() const;
+  private:
+  bool _internal_has_battle_service() const;
+  public:
+  void clear_battle_service();
+  uint32_t battle_service() const;
+  void set_battle_service(uint32_t value);
+  private:
+  uint32_t _internal_battle_service() const;
+  void _internal_set_battle_service(uint32_t value);
+  public:
+
+  // optional int32 battle_instance = 4;
+  bool has_battle_instance() const;
+  private:
+  bool _internal_has_battle_instance() const;
+  public:
+  void clear_battle_instance();
+  int32_t battle_instance() const;
+  void set_battle_instance(int32_t value);
+  private:
+  int32_t _internal_battle_instance() const;
+  void _internal_set_battle_instance(int32_t value);
+  public:
+
+  // optional int32 copy_id = 5;
+  bool has_copy_id() const;
+  private:
+  bool _internal_has_copy_id() const;
+  public:
+  void clear_copy_id();
+  int32_t copy_id() const;
+  void set_copy_id(int32_t value);
+  private:
+  int32_t _internal_copy_id() const;
+  void _internal_set_copy_id(int32_t value);
+  public:
+
+  // optional uint64 release_version = 8;
+  bool has_release_version() const;
+  private:
+  bool _internal_has_release_version() const;
+  public:
+  void clear_release_version();
+  uint64_t release_version() const;
+  void set_release_version(uint64_t value);
+  private:
+  uint64_t _internal_release_version() const;
+  void _internal_set_release_version(uint64_t value);
+  public:
+
+  // optional uint64 run_generation = 9;
+  bool has_run_generation() const;
+  private:
+  bool _internal_has_run_generation() const;
+  public:
+  void clear_run_generation();
+  uint64_t run_generation() const;
+  void set_run_generation(uint64_t value);
+  private:
+  uint64_t _internal_run_generation() const;
+  void _internal_set_run_generation(uint64_t value);
+  public:
+
+  // optional .PB.BattleInternal.PhaseOneDifficulty difficulty = 6;
+  bool has_difficulty() const;
+  private:
+  bool _internal_has_difficulty() const;
+  public:
+  void clear_difficulty();
+  ::PB::BattleInternal::PhaseOneDifficulty difficulty() const;
+  void set_difficulty(::PB::BattleInternal::PhaseOneDifficulty value);
+  private:
+  ::PB::BattleInternal::PhaseOneDifficulty _internal_difficulty() const;
+  void _internal_set_difficulty(::PB::BattleInternal::PhaseOneDifficulty value);
+  public:
+
+  // optional int32 slot = 12;
+  bool has_slot() const;
+  private:
+  bool _internal_has_slot() const;
+  public:
+  void clear_slot();
+  int32_t slot() const;
+  void set_slot(int32_t value);
+  private:
+  int32_t _internal_slot() const;
+  void _internal_set_slot(int32_t value);
+  public:
+
+  // optional int64 player_id = 10;
+  bool has_player_id() const;
+  private:
+  bool _internal_has_player_id() const;
+  public:
+  void clear_player_id();
+  int64_t player_id() const;
+  void set_player_id(int64_t value);
+  private:
+  int64_t _internal_player_id() const;
+  void _internal_set_player_id(int64_t value);
+  public:
+
+  // optional int64 character_id = 11;
+  bool has_character_id() const;
+  private:
+  bool _internal_has_character_id() const;
+  public:
+  void clear_character_id();
+  int64_t character_id() const;
+  void set_character_id(int64_t value);
+  private:
+  int64_t _internal_character_id() const;
+  void _internal_set_character_id(int64_t value);
+  public:
+
+  // optional uint64 occupancy_generation = 13;
+  bool has_occupancy_generation() const;
+  private:
+  bool _internal_has_occupancy_generation() const;
+  public:
+  void clear_occupancy_generation();
+  uint64_t occupancy_generation() const;
+  void set_occupancy_generation(uint64_t value);
+  private:
+  uint64_t _internal_occupancy_generation() const;
+  void _internal_set_occupancy_generation(uint64_t value);
+  public:
+
+  // optional uint64 seed = 15;
+  bool has_seed() const;
+  private:
+  bool _internal_has_seed() const;
+  public:
+  void clear_seed();
+  uint64_t seed() const;
+  void set_seed(uint64_t value);
+  private:
+  uint64_t _internal_seed() const;
+  void _internal_set_seed(uint64_t value);
+  public:
+
+  // optional uint64 admission_record = 17;
+  bool has_admission_record() const;
+  private:
+  bool _internal_has_admission_record() const;
+  public:
+  void clear_admission_record();
+  uint64_t admission_record() const;
+  void set_admission_record(uint64_t value);
+  private:
+  uint64_t _internal_admission_record() const;
+  void _internal_set_admission_record(uint64_t value);
+  public:
+
+  // optional int32 first_room = 14;
+  bool has_first_room() const;
+  private:
+  bool _internal_has_first_room() const;
+  public:
+  void clear_first_room();
+  int32_t first_room() const;
+  void set_first_room(int32_t value);
+  private:
+  int32_t _internal_first_room() const;
+  void _internal_set_first_room(int32_t value);
+  public:
+
+  // uint64 first_admission_record = 18;
+  bool has_first_admission_record() const;
+  private:
+  bool _internal_has_first_admission_record() const;
+  public:
+  void clear_first_admission_record();
+  uint64_t first_admission_record() const;
+  void set_first_admission_record(uint64_t value);
+  private:
+  uint64_t _internal_first_admission_record() const;
+  void _internal_set_first_admission_record(uint64_t value);
+  public:
+
+  // .PB.BattleInternal.PhaseOnePriorRelease prior_release = 19;
+  bool has_prior_release() const;
+  private:
+  bool _internal_has_prior_release() const;
+  public:
+  void clear_prior_release();
+  const ::PB::BattleInternal::PhaseOnePriorRelease& prior_release() const;
+  PROTOBUF_NODISCARD ::PB::BattleInternal::PhaseOnePriorRelease* release_prior_release();
+  ::PB::BattleInternal::PhaseOnePriorRelease* mutable_prior_release();
+  void set_allocated_prior_release(::PB::BattleInternal::PhaseOnePriorRelease* prior_release);
+  private:
+  const ::PB::BattleInternal::PhaseOnePriorRelease& _internal_prior_release() const;
+  ::PB::BattleInternal::PhaseOnePriorRelease* _internal_mutable_prior_release();
+  public:
+  void unsafe_arena_set_allocated_prior_release(
+      ::PB::BattleInternal::PhaseOnePriorRelease* prior_release);
+  ::PB::BattleInternal::PhaseOnePriorRelease* unsafe_arena_release_prior_release();
+
+  void clear_history();
+  HistoryCase history_case() const;
+  // @@protoc_insertion_point(class_scope:PB.BattleInternal.PhaseOneFrozenRun)
+ private:
+  class _Internal;
+  void set_has_first_admission_record();
+  void set_has_prior_release();
+
+  inline bool has_history() const;
+  inline void clear_has_history();
+
+  template <typename T> friend class ::PROTOBUF_NAMESPACE_ID::Arena::InternalHelper;
+  typedef void InternalArenaConstructable_;
+  typedef void DestructorSkippable_;
+  struct Impl_ {
+    ::PROTOBUF_NAMESPACE_ID::internal::HasBits<1> _has_bits_;
+    mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
+    ::PROTOBUF_NAMESPACE_ID::internal::ArenaStringPtr release_fingerprint_;
+    ::PROTOBUF_NAMESPACE_ID::internal::ArenaStringPtr inputs_digest_;
+    ::PROTOBUF_NAMESPACE_ID::internal::ArenaStringPtr player_spec_;
+    uint64_t party_dungeon_id_;
+    uint32_t battle_id_;
+    uint32_t battle_service_;
+    int32_t battle_instance_;
+    int32_t copy_id_;
+    uint64_t release_version_;
+    uint64_t run_generation_;
+    int difficulty_;
+    int32_t slot_;
+    int64_t player_id_;
+    int64_t character_id_;
+    uint64_t occupancy_generation_;
+    uint64_t seed_;
+    uint64_t admission_record_;
+    int32_t first_room_;
+    union HistoryUnion {
+      constexpr HistoryUnion() : _constinit_{} {}
+        ::PROTOBUF_NAMESPACE_ID::internal::ConstantInitialized _constinit_;
+      uint64_t first_admission_record_;
+      ::PB::BattleInternal::PhaseOnePriorRelease* prior_release_;
+    } history_;
+    uint32_t _oneof_case_[1];
+
+  };
+  union { Impl_ _impl_; };
+  friend struct ::TableStruct_game_5fbattle_2eproto;
+};
+// -------------------------------------------------------------------
+
+class PhaseOneOpening final :
+    public ::PROTOBUF_NAMESPACE_ID::MessageLite /* @@protoc_insertion_point(class_definition:PB.BattleInternal.PhaseOneOpening) */ {
+ public:
+  inline PhaseOneOpening() : PhaseOneOpening(nullptr) {}
+  ~PhaseOneOpening() override;
+  explicit PROTOBUF_CONSTEXPR PhaseOneOpening(::PROTOBUF_NAMESPACE_ID::internal::ConstantInitialized);
+
+  PhaseOneOpening(const PhaseOneOpening& from);
+  PhaseOneOpening(PhaseOneOpening&& from) noexcept
+    : PhaseOneOpening() {
+    *this = ::std::move(from);
+  }
+
+  inline PhaseOneOpening& operator=(const PhaseOneOpening& from) {
+    CopyFrom(from);
+    return *this;
+  }
+  inline PhaseOneOpening& operator=(PhaseOneOpening&& from) noexcept {
+    if (this == &from) return *this;
+    if (GetOwningArena() == from.GetOwningArena()
+  #ifdef PROTOBUF_FORCE_COPY_IN_MOVE
+        && GetOwningArena() != nullptr
+  #endif  // !PROTOBUF_FORCE_COPY_IN_MOVE
+    ) {
+      InternalSwap(&from);
+    } else {
+      CopyFrom(from);
+    }
+    return *this;
+  }
+
+  static const PhaseOneOpening& default_instance() {
+    return *internal_default_instance();
+  }
+  static inline const PhaseOneOpening* internal_default_instance() {
+    return reinterpret_cast<const PhaseOneOpening*>(
+               &_PhaseOneOpening_default_instance_);
+  }
+  static constexpr int kIndexInFileMessages =
+    11;
+
+  friend void swap(PhaseOneOpening& a, PhaseOneOpening& b) {
+    a.Swap(&b);
+  }
+  inline void Swap(PhaseOneOpening* other) {
+    if (other == this) return;
+  #ifdef PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() != nullptr &&
+        GetOwningArena() == other->GetOwningArena()) {
+   #else  // PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() == other->GetOwningArena()) {
+  #endif  // !PROTOBUF_FORCE_COPY_IN_SWAP
+      InternalSwap(other);
+    } else {
+      ::PROTOBUF_NAMESPACE_ID::internal::GenericSwap(this, other);
+    }
+  }
+  void UnsafeArenaSwap(PhaseOneOpening* other) {
+    if (other == this) return;
+    GOOGLE_DCHECK(GetOwningArena() == other->GetOwningArena());
+    InternalSwap(other);
+  }
+
+  // implements Message ----------------------------------------------
+
+  PhaseOneOpening* New(::PROTOBUF_NAMESPACE_ID::Arena* arena = nullptr) const final {
+    return CreateMaybeMessage<PhaseOneOpening>(arena);
+  }
+  void CheckTypeAndMergeFrom(const ::PROTOBUF_NAMESPACE_ID::MessageLite& from)  final;
+  void CopyFrom(const PhaseOneOpening& from);
+  void MergeFrom(const PhaseOneOpening& from);
+  PROTOBUF_ATTRIBUTE_REINITIALIZES void Clear() final;
+  bool IsInitialized() const final;
+
+  size_t ByteSizeLong() const final;
+  const char* _InternalParse(const char* ptr, ::PROTOBUF_NAMESPACE_ID::internal::ParseContext* ctx) final;
+  uint8_t* _InternalSerialize(
+      uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const final;
+  int GetCachedSize() const final { return _impl_._cached_size_.Get(); }
+
+  private:
+  void SharedCtor(::PROTOBUF_NAMESPACE_ID::Arena* arena, bool is_message_owned);
+  void SharedDtor();
+  void SetCachedSize(int size) const;
+  void InternalSwap(PhaseOneOpening* other);
+
+  private:
+  friend class ::PROTOBUF_NAMESPACE_ID::internal::AnyMetadata;
+  static ::PROTOBUF_NAMESPACE_ID::StringPiece FullMessageName() {
+    return "PB.BattleInternal.PhaseOneOpening";
+  }
+  protected:
+  explicit PhaseOneOpening(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                       bool is_message_owned = false);
+  public:
+
+  std::string GetTypeName() const final;
+
+  // nested types ----------------------------------------------------
+
+  // accessors -------------------------------------------------------
+
+  enum : int {
+    kRunFieldNumber = 1,
+    kCreateFieldNumber = 2,
+    kPvpFieldNumber = 3,
+  };
+  // .PB.BattleInternal.PhaseOneFrozenRun run = 1;
+  bool has_run() const;
+  private:
+  bool _internal_has_run() const;
+  public:
+  void clear_run();
+  const ::PB::BattleInternal::PhaseOneFrozenRun& run() const;
+  PROTOBUF_NODISCARD ::PB::BattleInternal::PhaseOneFrozenRun* release_run();
+  ::PB::BattleInternal::PhaseOneFrozenRun* mutable_run();
+  void set_allocated_run(::PB::BattleInternal::PhaseOneFrozenRun* run);
+  private:
+  const ::PB::BattleInternal::PhaseOneFrozenRun& _internal_run() const;
+  ::PB::BattleInternal::PhaseOneFrozenRun* _internal_mutable_run();
+  public:
+  void unsafe_arena_set_allocated_run(
+      ::PB::BattleInternal::PhaseOneFrozenRun* run);
+  ::PB::BattleInternal::PhaseOneFrozenRun* unsafe_arena_release_run();
+
+  // .PB.BattleInternal.BattleCreateReq create = 2;
+  bool has_create() const;
+  private:
+  bool _internal_has_create() const;
+  public:
+  void clear_create();
+  const ::PB::BattleInternal::BattleCreateReq& create() const;
+  PROTOBUF_NODISCARD ::PB::BattleInternal::BattleCreateReq* release_create();
+  ::PB::BattleInternal::BattleCreateReq* mutable_create();
+  void set_allocated_create(::PB::BattleInternal::BattleCreateReq* create);
+  private:
+  const ::PB::BattleInternal::BattleCreateReq& _internal_create() const;
+  ::PB::BattleInternal::BattleCreateReq* _internal_mutable_create();
+  public:
+  void unsafe_arena_set_allocated_create(
+      ::PB::BattleInternal::BattleCreateReq* create);
+  ::PB::BattleInternal::BattleCreateReq* unsafe_arena_release_create();
+
+  // optional bool pvp = 3;
+  bool has_pvp() const;
+  private:
+  bool _internal_has_pvp() const;
+  public:
+  void clear_pvp();
+  bool pvp() const;
+  void set_pvp(bool value);
+  private:
+  bool _internal_pvp() const;
+  void _internal_set_pvp(bool value);
+  public:
+
+  // @@protoc_insertion_point(class_scope:PB.BattleInternal.PhaseOneOpening)
+ private:
+  class _Internal;
+
+  template <typename T> friend class ::PROTOBUF_NAMESPACE_ID::Arena::InternalHelper;
+  typedef void InternalArenaConstructable_;
+  typedef void DestructorSkippable_;
+  struct Impl_ {
+    ::PROTOBUF_NAMESPACE_ID::internal::HasBits<1> _has_bits_;
+    mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
+    ::PB::BattleInternal::PhaseOneFrozenRun* run_;
+    ::PB::BattleInternal::BattleCreateReq* create_;
+    bool pvp_;
+  };
+  union { Impl_ _impl_; };
+  friend struct ::TableStruct_game_5fbattle_2eproto;
+};
+// -------------------------------------------------------------------
+
+class PhaseOneVictorySeat final :
+    public ::PROTOBUF_NAMESPACE_ID::MessageLite /* @@protoc_insertion_point(class_definition:PB.BattleInternal.PhaseOneVictorySeat) */ {
+ public:
+  inline PhaseOneVictorySeat() : PhaseOneVictorySeat(nullptr) {}
+  ~PhaseOneVictorySeat() override;
+  explicit PROTOBUF_CONSTEXPR PhaseOneVictorySeat(::PROTOBUF_NAMESPACE_ID::internal::ConstantInitialized);
+
+  PhaseOneVictorySeat(const PhaseOneVictorySeat& from);
+  PhaseOneVictorySeat(PhaseOneVictorySeat&& from) noexcept
+    : PhaseOneVictorySeat() {
+    *this = ::std::move(from);
+  }
+
+  inline PhaseOneVictorySeat& operator=(const PhaseOneVictorySeat& from) {
+    CopyFrom(from);
+    return *this;
+  }
+  inline PhaseOneVictorySeat& operator=(PhaseOneVictorySeat&& from) noexcept {
+    if (this == &from) return *this;
+    if (GetOwningArena() == from.GetOwningArena()
+  #ifdef PROTOBUF_FORCE_COPY_IN_MOVE
+        && GetOwningArena() != nullptr
+  #endif  // !PROTOBUF_FORCE_COPY_IN_MOVE
+    ) {
+      InternalSwap(&from);
+    } else {
+      CopyFrom(from);
+    }
+    return *this;
+  }
+
+  static const PhaseOneVictorySeat& default_instance() {
+    return *internal_default_instance();
+  }
+  static inline const PhaseOneVictorySeat* internal_default_instance() {
+    return reinterpret_cast<const PhaseOneVictorySeat*>(
+               &_PhaseOneVictorySeat_default_instance_);
+  }
+  static constexpr int kIndexInFileMessages =
+    12;
+
+  friend void swap(PhaseOneVictorySeat& a, PhaseOneVictorySeat& b) {
+    a.Swap(&b);
+  }
+  inline void Swap(PhaseOneVictorySeat* other) {
+    if (other == this) return;
+  #ifdef PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() != nullptr &&
+        GetOwningArena() == other->GetOwningArena()) {
+   #else  // PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() == other->GetOwningArena()) {
+  #endif  // !PROTOBUF_FORCE_COPY_IN_SWAP
+      InternalSwap(other);
+    } else {
+      ::PROTOBUF_NAMESPACE_ID::internal::GenericSwap(this, other);
+    }
+  }
+  void UnsafeArenaSwap(PhaseOneVictorySeat* other) {
+    if (other == this) return;
+    GOOGLE_DCHECK(GetOwningArena() == other->GetOwningArena());
+    InternalSwap(other);
+  }
+
+  // implements Message ----------------------------------------------
+
+  PhaseOneVictorySeat* New(::PROTOBUF_NAMESPACE_ID::Arena* arena = nullptr) const final {
+    return CreateMaybeMessage<PhaseOneVictorySeat>(arena);
+  }
+  void CheckTypeAndMergeFrom(const ::PROTOBUF_NAMESPACE_ID::MessageLite& from)  final;
+  void CopyFrom(const PhaseOneVictorySeat& from);
+  void MergeFrom(const PhaseOneVictorySeat& from);
+  PROTOBUF_ATTRIBUTE_REINITIALIZES void Clear() final;
+  bool IsInitialized() const final;
+
+  size_t ByteSizeLong() const final;
+  const char* _InternalParse(const char* ptr, ::PROTOBUF_NAMESPACE_ID::internal::ParseContext* ctx) final;
+  uint8_t* _InternalSerialize(
+      uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const final;
+  int GetCachedSize() const final { return _impl_._cached_size_.Get(); }
+
+  private:
+  void SharedCtor(::PROTOBUF_NAMESPACE_ID::Arena* arena, bool is_message_owned);
+  void SharedDtor();
+  void SetCachedSize(int size) const;
+  void InternalSwap(PhaseOneVictorySeat* other);
+
+  private:
+  friend class ::PROTOBUF_NAMESPACE_ID::internal::AnyMetadata;
+  static ::PROTOBUF_NAMESPACE_ID::StringPiece FullMessageName() {
+    return "PB.BattleInternal.PhaseOneVictorySeat";
+  }
+  protected:
+  explicit PhaseOneVictorySeat(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                       bool is_message_owned = false);
+  public:
+
+  std::string GetTypeName() const final;
+
+  // nested types ----------------------------------------------------
+
+  // accessors -------------------------------------------------------
+
+  enum : int {
+    kPlayerIdFieldNumber = 1,
+    kCharacterIdFieldNumber = 2,
+    kSlotFieldNumber = 3,
+    kPresentAtLockFieldNumber = 4,
+  };
+  // optional int64 player_id = 1;
+  bool has_player_id() const;
+  private:
+  bool _internal_has_player_id() const;
+  public:
+  void clear_player_id();
+  int64_t player_id() const;
+  void set_player_id(int64_t value);
+  private:
+  int64_t _internal_player_id() const;
+  void _internal_set_player_id(int64_t value);
+  public:
+
+  // optional int64 character_id = 2;
+  bool has_character_id() const;
+  private:
+  bool _internal_has_character_id() const;
+  public:
+  void clear_character_id();
+  int64_t character_id() const;
+  void set_character_id(int64_t value);
+  private:
+  int64_t _internal_character_id() const;
+  void _internal_set_character_id(int64_t value);
+  public:
+
+  // optional int32 slot = 3;
+  bool has_slot() const;
+  private:
+  bool _internal_has_slot() const;
+  public:
+  void clear_slot();
+  int32_t slot() const;
+  void set_slot(int32_t value);
+  private:
+  int32_t _internal_slot() const;
+  void _internal_set_slot(int32_t value);
+  public:
+
+  // optional bool present_at_lock = 4;
+  bool has_present_at_lock() const;
+  private:
+  bool _internal_has_present_at_lock() const;
+  public:
+  void clear_present_at_lock();
+  bool present_at_lock() const;
+  void set_present_at_lock(bool value);
+  private:
+  bool _internal_present_at_lock() const;
+  void _internal_set_present_at_lock(bool value);
+  public:
+
+  // @@protoc_insertion_point(class_scope:PB.BattleInternal.PhaseOneVictorySeat)
+ private:
+  class _Internal;
+
+  template <typename T> friend class ::PROTOBUF_NAMESPACE_ID::Arena::InternalHelper;
+  typedef void InternalArenaConstructable_;
+  typedef void DestructorSkippable_;
+  struct Impl_ {
+    ::PROTOBUF_NAMESPACE_ID::internal::HasBits<1> _has_bits_;
+    mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
+    int64_t player_id_;
+    int64_t character_id_;
+    int32_t slot_;
+    bool present_at_lock_;
+  };
+  union { Impl_ _impl_; };
+  friend struct ::TableStruct_game_5fbattle_2eproto;
+};
+// -------------------------------------------------------------------
+
+class PhaseOneVictory final :
+    public ::PROTOBUF_NAMESPACE_ID::MessageLite /* @@protoc_insertion_point(class_definition:PB.BattleInternal.PhaseOneVictory) */ {
+ public:
+  inline PhaseOneVictory() : PhaseOneVictory(nullptr) {}
+  ~PhaseOneVictory() override;
+  explicit PROTOBUF_CONSTEXPR PhaseOneVictory(::PROTOBUF_NAMESPACE_ID::internal::ConstantInitialized);
+
+  PhaseOneVictory(const PhaseOneVictory& from);
+  PhaseOneVictory(PhaseOneVictory&& from) noexcept
+    : PhaseOneVictory() {
+    *this = ::std::move(from);
+  }
+
+  inline PhaseOneVictory& operator=(const PhaseOneVictory& from) {
+    CopyFrom(from);
+    return *this;
+  }
+  inline PhaseOneVictory& operator=(PhaseOneVictory&& from) noexcept {
+    if (this == &from) return *this;
+    if (GetOwningArena() == from.GetOwningArena()
+  #ifdef PROTOBUF_FORCE_COPY_IN_MOVE
+        && GetOwningArena() != nullptr
+  #endif  // !PROTOBUF_FORCE_COPY_IN_MOVE
+    ) {
+      InternalSwap(&from);
+    } else {
+      CopyFrom(from);
+    }
+    return *this;
+  }
+
+  static const PhaseOneVictory& default_instance() {
+    return *internal_default_instance();
+  }
+  static inline const PhaseOneVictory* internal_default_instance() {
+    return reinterpret_cast<const PhaseOneVictory*>(
+               &_PhaseOneVictory_default_instance_);
+  }
+  static constexpr int kIndexInFileMessages =
+    13;
+
+  friend void swap(PhaseOneVictory& a, PhaseOneVictory& b) {
+    a.Swap(&b);
+  }
+  inline void Swap(PhaseOneVictory* other) {
+    if (other == this) return;
+  #ifdef PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() != nullptr &&
+        GetOwningArena() == other->GetOwningArena()) {
+   #else  // PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() == other->GetOwningArena()) {
+  #endif  // !PROTOBUF_FORCE_COPY_IN_SWAP
+      InternalSwap(other);
+    } else {
+      ::PROTOBUF_NAMESPACE_ID::internal::GenericSwap(this, other);
+    }
+  }
+  void UnsafeArenaSwap(PhaseOneVictory* other) {
+    if (other == this) return;
+    GOOGLE_DCHECK(GetOwningArena() == other->GetOwningArena());
+    InternalSwap(other);
+  }
+
+  // implements Message ----------------------------------------------
+
+  PhaseOneVictory* New(::PROTOBUF_NAMESPACE_ID::Arena* arena = nullptr) const final {
+    return CreateMaybeMessage<PhaseOneVictory>(arena);
+  }
+  void CheckTypeAndMergeFrom(const ::PROTOBUF_NAMESPACE_ID::MessageLite& from)  final;
+  void CopyFrom(const PhaseOneVictory& from);
+  void MergeFrom(const PhaseOneVictory& from);
+  PROTOBUF_ATTRIBUTE_REINITIALIZES void Clear() final;
+  bool IsInitialized() const final;
+
+  size_t ByteSizeLong() const final;
+  const char* _InternalParse(const char* ptr, ::PROTOBUF_NAMESPACE_ID::internal::ParseContext* ctx) final;
+  uint8_t* _InternalSerialize(
+      uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const final;
+  int GetCachedSize() const final { return _impl_._cached_size_.Get(); }
+
+  private:
+  void SharedCtor(::PROTOBUF_NAMESPACE_ID::Arena* arena, bool is_message_owned);
+  void SharedDtor();
+  void SetCachedSize(int size) const;
+  void InternalSwap(PhaseOneVictory* other);
+
+  private:
+  friend class ::PROTOBUF_NAMESPACE_ID::internal::AnyMetadata;
+  static ::PROTOBUF_NAMESPACE_ID::StringPiece FullMessageName() {
+    return "PB.BattleInternal.PhaseOneVictory";
+  }
+  protected:
+  explicit PhaseOneVictory(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                       bool is_message_owned = false);
+  public:
+
+  std::string GetTypeName() const final;
+
+  // nested types ----------------------------------------------------
+
+  // accessors -------------------------------------------------------
+
+  enum : int {
+    kSeatsFieldNumber = 2,
+    kLockFrameFieldNumber = 1,
+  };
+  // repeated .PB.BattleInternal.PhaseOneVictorySeat seats = 2;
+  int seats_size() const;
+  private:
+  int _internal_seats_size() const;
+  public:
+  void clear_seats();
+  ::PB::BattleInternal::PhaseOneVictorySeat* mutable_seats(int index);
+  ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::BattleInternal::PhaseOneVictorySeat >*
+      mutable_seats();
+  private:
+  const ::PB::BattleInternal::PhaseOneVictorySeat& _internal_seats(int index) const;
+  ::PB::BattleInternal::PhaseOneVictorySeat* _internal_add_seats();
+  public:
+  const ::PB::BattleInternal::PhaseOneVictorySeat& seats(int index) const;
+  ::PB::BattleInternal::PhaseOneVictorySeat* add_seats();
+  const ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::BattleInternal::PhaseOneVictorySeat >&
+      seats() const;
+
+  // optional uint64 lock_frame = 1;
+  bool has_lock_frame() const;
+  private:
+  bool _internal_has_lock_frame() const;
+  public:
+  void clear_lock_frame();
+  uint64_t lock_frame() const;
+  void set_lock_frame(uint64_t value);
+  private:
+  uint64_t _internal_lock_frame() const;
+  void _internal_set_lock_frame(uint64_t value);
+  public:
+
+  // @@protoc_insertion_point(class_scope:PB.BattleInternal.PhaseOneVictory)
+ private:
+  class _Internal;
+
+  template <typename T> friend class ::PROTOBUF_NAMESPACE_ID::Arena::InternalHelper;
+  typedef void InternalArenaConstructable_;
+  typedef void DestructorSkippable_;
+  struct Impl_ {
+    ::PROTOBUF_NAMESPACE_ID::internal::HasBits<1> _has_bits_;
+    mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
+    ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::BattleInternal::PhaseOneVictorySeat > seats_;
+    uint64_t lock_frame_;
+  };
+  union { Impl_ _impl_; };
+  friend struct ::TableStruct_game_5fbattle_2eproto;
+};
+// -------------------------------------------------------------------
+
+class PhaseOneFailure final :
+    public ::PROTOBUF_NAMESPACE_ID::MessageLite /* @@protoc_insertion_point(class_definition:PB.BattleInternal.PhaseOneFailure) */ {
+ public:
+  inline PhaseOneFailure() : PhaseOneFailure(nullptr) {}
+  ~PhaseOneFailure() override;
+  explicit PROTOBUF_CONSTEXPR PhaseOneFailure(::PROTOBUF_NAMESPACE_ID::internal::ConstantInitialized);
+
+  PhaseOneFailure(const PhaseOneFailure& from);
+  PhaseOneFailure(PhaseOneFailure&& from) noexcept
+    : PhaseOneFailure() {
+    *this = ::std::move(from);
+  }
+
+  inline PhaseOneFailure& operator=(const PhaseOneFailure& from) {
+    CopyFrom(from);
+    return *this;
+  }
+  inline PhaseOneFailure& operator=(PhaseOneFailure&& from) noexcept {
+    if (this == &from) return *this;
+    if (GetOwningArena() == from.GetOwningArena()
+  #ifdef PROTOBUF_FORCE_COPY_IN_MOVE
+        && GetOwningArena() != nullptr
+  #endif  // !PROTOBUF_FORCE_COPY_IN_MOVE
+    ) {
+      InternalSwap(&from);
+    } else {
+      CopyFrom(from);
+    }
+    return *this;
+  }
+
+  static const PhaseOneFailure& default_instance() {
+    return *internal_default_instance();
+  }
+  static inline const PhaseOneFailure* internal_default_instance() {
+    return reinterpret_cast<const PhaseOneFailure*>(
+               &_PhaseOneFailure_default_instance_);
+  }
+  static constexpr int kIndexInFileMessages =
+    14;
+
+  friend void swap(PhaseOneFailure& a, PhaseOneFailure& b) {
+    a.Swap(&b);
+  }
+  inline void Swap(PhaseOneFailure* other) {
+    if (other == this) return;
+  #ifdef PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() != nullptr &&
+        GetOwningArena() == other->GetOwningArena()) {
+   #else  // PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() == other->GetOwningArena()) {
+  #endif  // !PROTOBUF_FORCE_COPY_IN_SWAP
+      InternalSwap(other);
+    } else {
+      ::PROTOBUF_NAMESPACE_ID::internal::GenericSwap(this, other);
+    }
+  }
+  void UnsafeArenaSwap(PhaseOneFailure* other) {
+    if (other == this) return;
+    GOOGLE_DCHECK(GetOwningArena() == other->GetOwningArena());
+    InternalSwap(other);
+  }
+
+  // implements Message ----------------------------------------------
+
+  PhaseOneFailure* New(::PROTOBUF_NAMESPACE_ID::Arena* arena = nullptr) const final {
+    return CreateMaybeMessage<PhaseOneFailure>(arena);
+  }
+  void CheckTypeAndMergeFrom(const ::PROTOBUF_NAMESPACE_ID::MessageLite& from)  final;
+  void CopyFrom(const PhaseOneFailure& from);
+  void MergeFrom(const PhaseOneFailure& from);
+  PROTOBUF_ATTRIBUTE_REINITIALIZES void Clear() final;
+  bool IsInitialized() const final;
+
+  size_t ByteSizeLong() const final;
+  const char* _InternalParse(const char* ptr, ::PROTOBUF_NAMESPACE_ID::internal::ParseContext* ctx) final;
+  uint8_t* _InternalSerialize(
+      uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const final;
+  int GetCachedSize() const final { return _impl_._cached_size_.Get(); }
+
+  private:
+  void SharedCtor(::PROTOBUF_NAMESPACE_ID::Arena* arena, bool is_message_owned);
+  void SharedDtor();
+  void SetCachedSize(int size) const;
+  void InternalSwap(PhaseOneFailure* other);
+
+  private:
+  friend class ::PROTOBUF_NAMESPACE_ID::internal::AnyMetadata;
+  static ::PROTOBUF_NAMESPACE_ID::StringPiece FullMessageName() {
+    return "PB.BattleInternal.PhaseOneFailure";
+  }
+  protected:
+  explicit PhaseOneFailure(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                       bool is_message_owned = false);
+  public:
+
+  std::string GetTypeName() const final;
+
+  // nested types ----------------------------------------------------
+
+  // accessors -------------------------------------------------------
+
+  // @@protoc_insertion_point(class_scope:PB.BattleInternal.PhaseOneFailure)
+ private:
+  class _Internal;
+
+  template <typename T> friend class ::PROTOBUF_NAMESPACE_ID::Arena::InternalHelper;
+  typedef void InternalArenaConstructable_;
+  typedef void DestructorSkippable_;
+  struct Impl_ {
+    mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
+  };
+  union { Impl_ _impl_; };
+  friend struct ::TableStruct_game_5fbattle_2eproto;
+};
+// -------------------------------------------------------------------
+
+class PhaseOneAborted final :
+    public ::PROTOBUF_NAMESPACE_ID::MessageLite /* @@protoc_insertion_point(class_definition:PB.BattleInternal.PhaseOneAborted) */ {
+ public:
+  inline PhaseOneAborted() : PhaseOneAborted(nullptr) {}
+  ~PhaseOneAborted() override;
+  explicit PROTOBUF_CONSTEXPR PhaseOneAborted(::PROTOBUF_NAMESPACE_ID::internal::ConstantInitialized);
+
+  PhaseOneAborted(const PhaseOneAborted& from);
+  PhaseOneAborted(PhaseOneAborted&& from) noexcept
+    : PhaseOneAborted() {
+    *this = ::std::move(from);
+  }
+
+  inline PhaseOneAborted& operator=(const PhaseOneAborted& from) {
+    CopyFrom(from);
+    return *this;
+  }
+  inline PhaseOneAborted& operator=(PhaseOneAborted&& from) noexcept {
+    if (this == &from) return *this;
+    if (GetOwningArena() == from.GetOwningArena()
+  #ifdef PROTOBUF_FORCE_COPY_IN_MOVE
+        && GetOwningArena() != nullptr
+  #endif  // !PROTOBUF_FORCE_COPY_IN_MOVE
+    ) {
+      InternalSwap(&from);
+    } else {
+      CopyFrom(from);
+    }
+    return *this;
+  }
+
+  static const PhaseOneAborted& default_instance() {
+    return *internal_default_instance();
+  }
+  static inline const PhaseOneAborted* internal_default_instance() {
+    return reinterpret_cast<const PhaseOneAborted*>(
+               &_PhaseOneAborted_default_instance_);
+  }
+  static constexpr int kIndexInFileMessages =
+    15;
+
+  friend void swap(PhaseOneAborted& a, PhaseOneAborted& b) {
+    a.Swap(&b);
+  }
+  inline void Swap(PhaseOneAborted* other) {
+    if (other == this) return;
+  #ifdef PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() != nullptr &&
+        GetOwningArena() == other->GetOwningArena()) {
+   #else  // PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() == other->GetOwningArena()) {
+  #endif  // !PROTOBUF_FORCE_COPY_IN_SWAP
+      InternalSwap(other);
+    } else {
+      ::PROTOBUF_NAMESPACE_ID::internal::GenericSwap(this, other);
+    }
+  }
+  void UnsafeArenaSwap(PhaseOneAborted* other) {
+    if (other == this) return;
+    GOOGLE_DCHECK(GetOwningArena() == other->GetOwningArena());
+    InternalSwap(other);
+  }
+
+  // implements Message ----------------------------------------------
+
+  PhaseOneAborted* New(::PROTOBUF_NAMESPACE_ID::Arena* arena = nullptr) const final {
+    return CreateMaybeMessage<PhaseOneAborted>(arena);
+  }
+  void CheckTypeAndMergeFrom(const ::PROTOBUF_NAMESPACE_ID::MessageLite& from)  final;
+  void CopyFrom(const PhaseOneAborted& from);
+  void MergeFrom(const PhaseOneAborted& from);
+  PROTOBUF_ATTRIBUTE_REINITIALIZES void Clear() final;
+  bool IsInitialized() const final;
+
+  size_t ByteSizeLong() const final;
+  const char* _InternalParse(const char* ptr, ::PROTOBUF_NAMESPACE_ID::internal::ParseContext* ctx) final;
+  uint8_t* _InternalSerialize(
+      uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const final;
+  int GetCachedSize() const final { return _impl_._cached_size_.Get(); }
+
+  private:
+  void SharedCtor(::PROTOBUF_NAMESPACE_ID::Arena* arena, bool is_message_owned);
+  void SharedDtor();
+  void SetCachedSize(int size) const;
+  void InternalSwap(PhaseOneAborted* other);
+
+  private:
+  friend class ::PROTOBUF_NAMESPACE_ID::internal::AnyMetadata;
+  static ::PROTOBUF_NAMESPACE_ID::StringPiece FullMessageName() {
+    return "PB.BattleInternal.PhaseOneAborted";
+  }
+  protected:
+  explicit PhaseOneAborted(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                       bool is_message_owned = false);
+  public:
+
+  std::string GetTypeName() const final;
+
+  // nested types ----------------------------------------------------
+
+  // accessors -------------------------------------------------------
+
+  // @@protoc_insertion_point(class_scope:PB.BattleInternal.PhaseOneAborted)
+ private:
+  class _Internal;
+
+  template <typename T> friend class ::PROTOBUF_NAMESPACE_ID::Arena::InternalHelper;
+  typedef void InternalArenaConstructable_;
+  typedef void DestructorSkippable_;
+  struct Impl_ {
+    mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
+  };
+  union { Impl_ _impl_; };
+  friend struct ::TableStruct_game_5fbattle_2eproto;
+};
+// -------------------------------------------------------------------
+
+class PhaseOneTerminal final :
+    public ::PROTOBUF_NAMESPACE_ID::MessageLite /* @@protoc_insertion_point(class_definition:PB.BattleInternal.PhaseOneTerminal) */ {
+ public:
+  inline PhaseOneTerminal() : PhaseOneTerminal(nullptr) {}
+  ~PhaseOneTerminal() override;
+  explicit PROTOBUF_CONSTEXPR PhaseOneTerminal(::PROTOBUF_NAMESPACE_ID::internal::ConstantInitialized);
+
+  PhaseOneTerminal(const PhaseOneTerminal& from);
+  PhaseOneTerminal(PhaseOneTerminal&& from) noexcept
+    : PhaseOneTerminal() {
+    *this = ::std::move(from);
+  }
+
+  inline PhaseOneTerminal& operator=(const PhaseOneTerminal& from) {
+    CopyFrom(from);
+    return *this;
+  }
+  inline PhaseOneTerminal& operator=(PhaseOneTerminal&& from) noexcept {
+    if (this == &from) return *this;
+    if (GetOwningArena() == from.GetOwningArena()
+  #ifdef PROTOBUF_FORCE_COPY_IN_MOVE
+        && GetOwningArena() != nullptr
+  #endif  // !PROTOBUF_FORCE_COPY_IN_MOVE
+    ) {
+      InternalSwap(&from);
+    } else {
+      CopyFrom(from);
+    }
+    return *this;
+  }
+
+  static const PhaseOneTerminal& default_instance() {
+    return *internal_default_instance();
+  }
+  enum OutcomeCase {
+    kVictory = 2,
+    kFailure = 3,
+    kAborted = 4,
+    OUTCOME_NOT_SET = 0,
+  };
+
+  static inline const PhaseOneTerminal* internal_default_instance() {
+    return reinterpret_cast<const PhaseOneTerminal*>(
+               &_PhaseOneTerminal_default_instance_);
+  }
+  static constexpr int kIndexInFileMessages =
+    16;
+
+  friend void swap(PhaseOneTerminal& a, PhaseOneTerminal& b) {
+    a.Swap(&b);
+  }
+  inline void Swap(PhaseOneTerminal* other) {
+    if (other == this) return;
+  #ifdef PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() != nullptr &&
+        GetOwningArena() == other->GetOwningArena()) {
+   #else  // PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() == other->GetOwningArena()) {
+  #endif  // !PROTOBUF_FORCE_COPY_IN_SWAP
+      InternalSwap(other);
+    } else {
+      ::PROTOBUF_NAMESPACE_ID::internal::GenericSwap(this, other);
+    }
+  }
+  void UnsafeArenaSwap(PhaseOneTerminal* other) {
+    if (other == this) return;
+    GOOGLE_DCHECK(GetOwningArena() == other->GetOwningArena());
+    InternalSwap(other);
+  }
+
+  // implements Message ----------------------------------------------
+
+  PhaseOneTerminal* New(::PROTOBUF_NAMESPACE_ID::Arena* arena = nullptr) const final {
+    return CreateMaybeMessage<PhaseOneTerminal>(arena);
+  }
+  void CheckTypeAndMergeFrom(const ::PROTOBUF_NAMESPACE_ID::MessageLite& from)  final;
+  void CopyFrom(const PhaseOneTerminal& from);
+  void MergeFrom(const PhaseOneTerminal& from);
+  PROTOBUF_ATTRIBUTE_REINITIALIZES void Clear() final;
+  bool IsInitialized() const final;
+
+  size_t ByteSizeLong() const final;
+  const char* _InternalParse(const char* ptr, ::PROTOBUF_NAMESPACE_ID::internal::ParseContext* ctx) final;
+  uint8_t* _InternalSerialize(
+      uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const final;
+  int GetCachedSize() const final { return _impl_._cached_size_.Get(); }
+
+  private:
+  void SharedCtor(::PROTOBUF_NAMESPACE_ID::Arena* arena, bool is_message_owned);
+  void SharedDtor();
+  void SetCachedSize(int size) const;
+  void InternalSwap(PhaseOneTerminal* other);
+
+  private:
+  friend class ::PROTOBUF_NAMESPACE_ID::internal::AnyMetadata;
+  static ::PROTOBUF_NAMESPACE_ID::StringPiece FullMessageName() {
+    return "PB.BattleInternal.PhaseOneTerminal";
+  }
+  protected:
+  explicit PhaseOneTerminal(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                       bool is_message_owned = false);
+  public:
+
+  std::string GetTypeName() const final;
+
+  // nested types ----------------------------------------------------
+
+  // accessors -------------------------------------------------------
+
+  enum : int {
+    kDecisionFrameFieldNumber = 1,
+    kVictoryFieldNumber = 2,
+    kFailureFieldNumber = 3,
+    kAbortedFieldNumber = 4,
+  };
+  // optional uint64 decision_frame = 1;
+  bool has_decision_frame() const;
+  private:
+  bool _internal_has_decision_frame() const;
+  public:
+  void clear_decision_frame();
+  uint64_t decision_frame() const;
+  void set_decision_frame(uint64_t value);
+  private:
+  uint64_t _internal_decision_frame() const;
+  void _internal_set_decision_frame(uint64_t value);
+  public:
+
+  // .PB.BattleInternal.PhaseOneVictory victory = 2;
+  bool has_victory() const;
+  private:
+  bool _internal_has_victory() const;
+  public:
+  void clear_victory();
+  const ::PB::BattleInternal::PhaseOneVictory& victory() const;
+  PROTOBUF_NODISCARD ::PB::BattleInternal::PhaseOneVictory* release_victory();
+  ::PB::BattleInternal::PhaseOneVictory* mutable_victory();
+  void set_allocated_victory(::PB::BattleInternal::PhaseOneVictory* victory);
+  private:
+  const ::PB::BattleInternal::PhaseOneVictory& _internal_victory() const;
+  ::PB::BattleInternal::PhaseOneVictory* _internal_mutable_victory();
+  public:
+  void unsafe_arena_set_allocated_victory(
+      ::PB::BattleInternal::PhaseOneVictory* victory);
+  ::PB::BattleInternal::PhaseOneVictory* unsafe_arena_release_victory();
+
+  // .PB.BattleInternal.PhaseOneFailure failure = 3;
+  bool has_failure() const;
+  private:
+  bool _internal_has_failure() const;
+  public:
+  void clear_failure();
+  const ::PB::BattleInternal::PhaseOneFailure& failure() const;
+  PROTOBUF_NODISCARD ::PB::BattleInternal::PhaseOneFailure* release_failure();
+  ::PB::BattleInternal::PhaseOneFailure* mutable_failure();
+  void set_allocated_failure(::PB::BattleInternal::PhaseOneFailure* failure);
+  private:
+  const ::PB::BattleInternal::PhaseOneFailure& _internal_failure() const;
+  ::PB::BattleInternal::PhaseOneFailure* _internal_mutable_failure();
+  public:
+  void unsafe_arena_set_allocated_failure(
+      ::PB::BattleInternal::PhaseOneFailure* failure);
+  ::PB::BattleInternal::PhaseOneFailure* unsafe_arena_release_failure();
+
+  // .PB.BattleInternal.PhaseOneAborted aborted = 4;
+  bool has_aborted() const;
+  private:
+  bool _internal_has_aborted() const;
+  public:
+  void clear_aborted();
+  const ::PB::BattleInternal::PhaseOneAborted& aborted() const;
+  PROTOBUF_NODISCARD ::PB::BattleInternal::PhaseOneAborted* release_aborted();
+  ::PB::BattleInternal::PhaseOneAborted* mutable_aborted();
+  void set_allocated_aborted(::PB::BattleInternal::PhaseOneAborted* aborted);
+  private:
+  const ::PB::BattleInternal::PhaseOneAborted& _internal_aborted() const;
+  ::PB::BattleInternal::PhaseOneAborted* _internal_mutable_aborted();
+  public:
+  void unsafe_arena_set_allocated_aborted(
+      ::PB::BattleInternal::PhaseOneAborted* aborted);
+  ::PB::BattleInternal::PhaseOneAborted* unsafe_arena_release_aborted();
+
+  void clear_outcome();
+  OutcomeCase outcome_case() const;
+  // @@protoc_insertion_point(class_scope:PB.BattleInternal.PhaseOneTerminal)
+ private:
+  class _Internal;
+  void set_has_victory();
+  void set_has_failure();
+  void set_has_aborted();
+
+  inline bool has_outcome() const;
+  inline void clear_has_outcome();
+
+  template <typename T> friend class ::PROTOBUF_NAMESPACE_ID::Arena::InternalHelper;
+  typedef void InternalArenaConstructable_;
+  typedef void DestructorSkippable_;
+  struct Impl_ {
+    ::PROTOBUF_NAMESPACE_ID::internal::HasBits<1> _has_bits_;
+    mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
+    uint64_t decision_frame_;
+    union OutcomeUnion {
+      constexpr OutcomeUnion() : _constinit_{} {}
+        ::PROTOBUF_NAMESPACE_ID::internal::ConstantInitialized _constinit_;
+      ::PB::BattleInternal::PhaseOneVictory* victory_;
+      ::PB::BattleInternal::PhaseOneFailure* failure_;
+      ::PB::BattleInternal::PhaseOneAborted* aborted_;
+    } outcome_;
+    uint32_t _oneof_case_[1];
+
+  };
+  union { Impl_ _impl_; };
+  friend struct ::TableStruct_game_5fbattle_2eproto;
+};
+// -------------------------------------------------------------------
+
+class PhaseOneZeroReadback final :
+    public ::PROTOBUF_NAMESPACE_ID::MessageLite /* @@protoc_insertion_point(class_definition:PB.BattleInternal.PhaseOneZeroReadback) */ {
+ public:
+  inline PhaseOneZeroReadback() : PhaseOneZeroReadback(nullptr) {}
+  ~PhaseOneZeroReadback() override;
+  explicit PROTOBUF_CONSTEXPR PhaseOneZeroReadback(::PROTOBUF_NAMESPACE_ID::internal::ConstantInitialized);
+
+  PhaseOneZeroReadback(const PhaseOneZeroReadback& from);
+  PhaseOneZeroReadback(PhaseOneZeroReadback&& from) noexcept
+    : PhaseOneZeroReadback() {
+    *this = ::std::move(from);
+  }
+
+  inline PhaseOneZeroReadback& operator=(const PhaseOneZeroReadback& from) {
+    CopyFrom(from);
+    return *this;
+  }
+  inline PhaseOneZeroReadback& operator=(PhaseOneZeroReadback&& from) noexcept {
+    if (this == &from) return *this;
+    if (GetOwningArena() == from.GetOwningArena()
+  #ifdef PROTOBUF_FORCE_COPY_IN_MOVE
+        && GetOwningArena() != nullptr
+  #endif  // !PROTOBUF_FORCE_COPY_IN_MOVE
+    ) {
+      InternalSwap(&from);
+    } else {
+      CopyFrom(from);
+    }
+    return *this;
+  }
+
+  static const PhaseOneZeroReadback& default_instance() {
+    return *internal_default_instance();
+  }
+  static inline const PhaseOneZeroReadback* internal_default_instance() {
+    return reinterpret_cast<const PhaseOneZeroReadback*>(
+               &_PhaseOneZeroReadback_default_instance_);
+  }
+  static constexpr int kIndexInFileMessages =
+    17;
+
+  friend void swap(PhaseOneZeroReadback& a, PhaseOneZeroReadback& b) {
+    a.Swap(&b);
+  }
+  inline void Swap(PhaseOneZeroReadback* other) {
+    if (other == this) return;
+  #ifdef PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() != nullptr &&
+        GetOwningArena() == other->GetOwningArena()) {
+   #else  // PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() == other->GetOwningArena()) {
+  #endif  // !PROTOBUF_FORCE_COPY_IN_SWAP
+      InternalSwap(other);
+    } else {
+      ::PROTOBUF_NAMESPACE_ID::internal::GenericSwap(this, other);
+    }
+  }
+  void UnsafeArenaSwap(PhaseOneZeroReadback* other) {
+    if (other == this) return;
+    GOOGLE_DCHECK(GetOwningArena() == other->GetOwningArena());
+    InternalSwap(other);
+  }
+
+  // implements Message ----------------------------------------------
+
+  PhaseOneZeroReadback* New(::PROTOBUF_NAMESPACE_ID::Arena* arena = nullptr) const final {
+    return CreateMaybeMessage<PhaseOneZeroReadback>(arena);
+  }
+  void CheckTypeAndMergeFrom(const ::PROTOBUF_NAMESPACE_ID::MessageLite& from)  final;
+  void CopyFrom(const PhaseOneZeroReadback& from);
+  void MergeFrom(const PhaseOneZeroReadback& from);
+  PROTOBUF_ATTRIBUTE_REINITIALIZES void Clear() final;
+  bool IsInitialized() const final;
+
+  size_t ByteSizeLong() const final;
+  const char* _InternalParse(const char* ptr, ::PROTOBUF_NAMESPACE_ID::internal::ParseContext* ctx) final;
+  uint8_t* _InternalSerialize(
+      uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const final;
+  int GetCachedSize() const final { return _impl_._cached_size_.Get(); }
+
+  private:
+  void SharedCtor(::PROTOBUF_NAMESPACE_ID::Arena* arena, bool is_message_owned);
+  void SharedDtor();
+  void SetCachedSize(int size) const;
+  void InternalSwap(PhaseOneZeroReadback* other);
+
+  private:
+  friend class ::PROTOBUF_NAMESPACE_ID::internal::AnyMetadata;
+  static ::PROTOBUF_NAMESPACE_ID::StringPiece FullMessageName() {
+    return "PB.BattleInternal.PhaseOneZeroReadback";
+  }
+  protected:
+  explicit PhaseOneZeroReadback(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                       bool is_message_owned = false);
+  public:
+
+  std::string GetTypeName() const final;
+
+  // nested types ----------------------------------------------------
+
+  // accessors -------------------------------------------------------
+
+  enum : int {
+    kRoomsFieldNumber = 2,
+    kGoodsFieldNumber = 3,
+    kVerifiedLocalGoodsFieldNumber = 10,
+    kFrameFieldNumber = 1,
+    kGenerationAuditRecordFieldNumber = 4,
+    kPickupAuditRecordFieldNumber = 5,
+    kAuthorityRecordFieldNumber = 6,
+    kEconomicGeneratedFieldNumber = 7,
+    kEconomicInFlightFieldNumber = 8,
+    kFinalEntryFieldNumber = 9,
+  };
+  // repeated int32 rooms = 2;
+  int rooms_size() const;
+  private:
+  int _internal_rooms_size() const;
+  public:
+  void clear_rooms();
+  private:
+  int32_t _internal_rooms(int index) const;
+  const ::PROTOBUF_NAMESPACE_ID::RepeatedField< int32_t >&
+      _internal_rooms() const;
+  void _internal_add_rooms(int32_t value);
+  ::PROTOBUF_NAMESPACE_ID::RepeatedField< int32_t >*
+      _internal_mutable_rooms();
+  public:
+  int32_t rooms(int index) const;
+  void set_rooms(int index, int32_t value);
+  void add_rooms(int32_t value);
+  const ::PROTOBUF_NAMESPACE_ID::RepeatedField< int32_t >&
+      rooms() const;
+  ::PROTOBUF_NAMESPACE_ID::RepeatedField< int32_t >*
+      mutable_rooms();
+
+  // repeated int32 goods = 3;
+  int goods_size() const;
+  private:
+  int _internal_goods_size() const;
+  public:
+  void clear_goods();
+  private:
+  int32_t _internal_goods(int index) const;
+  const ::PROTOBUF_NAMESPACE_ID::RepeatedField< int32_t >&
+      _internal_goods() const;
+  void _internal_add_goods(int32_t value);
+  ::PROTOBUF_NAMESPACE_ID::RepeatedField< int32_t >*
+      _internal_mutable_goods();
+  public:
+  int32_t goods(int index) const;
+  void set_goods(int index, int32_t value);
+  void add_goods(int32_t value);
+  const ::PROTOBUF_NAMESPACE_ID::RepeatedField< int32_t >&
+      goods() const;
+  ::PROTOBUF_NAMESPACE_ID::RepeatedField< int32_t >*
+      mutable_goods();
+
+  // repeated int32 verified_local_goods = 10;
+  int verified_local_goods_size() const;
+  private:
+  int _internal_verified_local_goods_size() const;
+  public:
+  void clear_verified_local_goods();
+  private:
+  int32_t _internal_verified_local_goods(int index) const;
+  const ::PROTOBUF_NAMESPACE_ID::RepeatedField< int32_t >&
+      _internal_verified_local_goods() const;
+  void _internal_add_verified_local_goods(int32_t value);
+  ::PROTOBUF_NAMESPACE_ID::RepeatedField< int32_t >*
+      _internal_mutable_verified_local_goods();
+  public:
+  int32_t verified_local_goods(int index) const;
+  void set_verified_local_goods(int index, int32_t value);
+  void add_verified_local_goods(int32_t value);
+  const ::PROTOBUF_NAMESPACE_ID::RepeatedField< int32_t >&
+      verified_local_goods() const;
+  ::PROTOBUF_NAMESPACE_ID::RepeatedField< int32_t >*
+      mutable_verified_local_goods();
+
+  // optional uint64 frame = 1;
+  bool has_frame() const;
+  private:
+  bool _internal_has_frame() const;
+  public:
+  void clear_frame();
+  uint64_t frame() const;
+  void set_frame(uint64_t value);
+  private:
+  uint64_t _internal_frame() const;
+  void _internal_set_frame(uint64_t value);
+  public:
+
+  // optional uint64 generation_audit_record = 4;
+  bool has_generation_audit_record() const;
+  private:
+  bool _internal_has_generation_audit_record() const;
+  public:
+  void clear_generation_audit_record();
+  uint64_t generation_audit_record() const;
+  void set_generation_audit_record(uint64_t value);
+  private:
+  uint64_t _internal_generation_audit_record() const;
+  void _internal_set_generation_audit_record(uint64_t value);
+  public:
+
+  // optional uint64 pickup_audit_record = 5;
+  bool has_pickup_audit_record() const;
+  private:
+  bool _internal_has_pickup_audit_record() const;
+  public:
+  void clear_pickup_audit_record();
+  uint64_t pickup_audit_record() const;
+  void set_pickup_audit_record(uint64_t value);
+  private:
+  uint64_t _internal_pickup_audit_record() const;
+  void _internal_set_pickup_audit_record(uint64_t value);
+  public:
+
+  // optional uint64 authority_record = 6;
+  bool has_authority_record() const;
+  private:
+  bool _internal_has_authority_record() const;
+  public:
+  void clear_authority_record();
+  uint64_t authority_record() const;
+  void set_authority_record(uint64_t value);
+  private:
+  uint64_t _internal_authority_record() const;
+  void _internal_set_authority_record(uint64_t value);
+  public:
+
+  // optional uint64 economic_generated = 7;
+  bool has_economic_generated() const;
+  private:
+  bool _internal_has_economic_generated() const;
+  public:
+  void clear_economic_generated();
+  uint64_t economic_generated() const;
+  void set_economic_generated(uint64_t value);
+  private:
+  uint64_t _internal_economic_generated() const;
+  void _internal_set_economic_generated(uint64_t value);
+  public:
+
+  // optional uint64 economic_in_flight = 8;
+  bool has_economic_in_flight() const;
+  private:
+  bool _internal_has_economic_in_flight() const;
+  public:
+  void clear_economic_in_flight();
+  uint64_t economic_in_flight() const;
+  void set_economic_in_flight(uint64_t value);
+  private:
+  uint64_t _internal_economic_in_flight() const;
+  void _internal_set_economic_in_flight(uint64_t value);
+  public:
+
+  // optional uint64 final_entry = 9;
+  bool has_final_entry() const;
+  private:
+  bool _internal_has_final_entry() const;
+  public:
+  void clear_final_entry();
+  uint64_t final_entry() const;
+  void set_final_entry(uint64_t value);
+  private:
+  uint64_t _internal_final_entry() const;
+  void _internal_set_final_entry(uint64_t value);
+  public:
+
+  // @@protoc_insertion_point(class_scope:PB.BattleInternal.PhaseOneZeroReadback)
+ private:
+  class _Internal;
+
+  template <typename T> friend class ::PROTOBUF_NAMESPACE_ID::Arena::InternalHelper;
+  typedef void InternalArenaConstructable_;
+  typedef void DestructorSkippable_;
+  struct Impl_ {
+    ::PROTOBUF_NAMESPACE_ID::internal::HasBits<1> _has_bits_;
+    mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
+    ::PROTOBUF_NAMESPACE_ID::RepeatedField< int32_t > rooms_;
+    mutable std::atomic<int> _rooms_cached_byte_size_;
+    ::PROTOBUF_NAMESPACE_ID::RepeatedField< int32_t > goods_;
+    mutable std::atomic<int> _goods_cached_byte_size_;
+    ::PROTOBUF_NAMESPACE_ID::RepeatedField< int32_t > verified_local_goods_;
+    mutable std::atomic<int> _verified_local_goods_cached_byte_size_;
+    uint64_t frame_;
+    uint64_t generation_audit_record_;
+    uint64_t pickup_audit_record_;
+    uint64_t authority_record_;
+    uint64_t economic_generated_;
+    uint64_t economic_in_flight_;
+    uint64_t final_entry_;
+  };
+  union { Impl_ _impl_; };
+  friend struct ::TableStruct_game_5fbattle_2eproto;
+};
+// -------------------------------------------------------------------
+
+class PhaseOneSeatSeal final :
+    public ::PROTOBUF_NAMESPACE_ID::MessageLite /* @@protoc_insertion_point(class_definition:PB.BattleInternal.PhaseOneSeatSeal) */ {
+ public:
+  inline PhaseOneSeatSeal() : PhaseOneSeatSeal(nullptr) {}
+  ~PhaseOneSeatSeal() override;
+  explicit PROTOBUF_CONSTEXPR PhaseOneSeatSeal(::PROTOBUF_NAMESPACE_ID::internal::ConstantInitialized);
+
+  PhaseOneSeatSeal(const PhaseOneSeatSeal& from);
+  PhaseOneSeatSeal(PhaseOneSeatSeal&& from) noexcept
+    : PhaseOneSeatSeal() {
+    *this = ::std::move(from);
+  }
+
+  inline PhaseOneSeatSeal& operator=(const PhaseOneSeatSeal& from) {
+    CopyFrom(from);
+    return *this;
+  }
+  inline PhaseOneSeatSeal& operator=(PhaseOneSeatSeal&& from) noexcept {
+    if (this == &from) return *this;
+    if (GetOwningArena() == from.GetOwningArena()
+  #ifdef PROTOBUF_FORCE_COPY_IN_MOVE
+        && GetOwningArena() != nullptr
+  #endif  // !PROTOBUF_FORCE_COPY_IN_MOVE
+    ) {
+      InternalSwap(&from);
+    } else {
+      CopyFrom(from);
+    }
+    return *this;
+  }
+
+  static const PhaseOneSeatSeal& default_instance() {
+    return *internal_default_instance();
+  }
+  static inline const PhaseOneSeatSeal* internal_default_instance() {
+    return reinterpret_cast<const PhaseOneSeatSeal*>(
+               &_PhaseOneSeatSeal_default_instance_);
+  }
+  static constexpr int kIndexInFileMessages =
+    18;
+
+  friend void swap(PhaseOneSeatSeal& a, PhaseOneSeatSeal& b) {
+    a.Swap(&b);
+  }
+  inline void Swap(PhaseOneSeatSeal* other) {
+    if (other == this) return;
+  #ifdef PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() != nullptr &&
+        GetOwningArena() == other->GetOwningArena()) {
+   #else  // PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() == other->GetOwningArena()) {
+  #endif  // !PROTOBUF_FORCE_COPY_IN_SWAP
+      InternalSwap(other);
+    } else {
+      ::PROTOBUF_NAMESPACE_ID::internal::GenericSwap(this, other);
+    }
+  }
+  void UnsafeArenaSwap(PhaseOneSeatSeal* other) {
+    if (other == this) return;
+    GOOGLE_DCHECK(GetOwningArena() == other->GetOwningArena());
+    InternalSwap(other);
+  }
+
+  // implements Message ----------------------------------------------
+
+  PhaseOneSeatSeal* New(::PROTOBUF_NAMESPACE_ID::Arena* arena = nullptr) const final {
+    return CreateMaybeMessage<PhaseOneSeatSeal>(arena);
+  }
+  void CheckTypeAndMergeFrom(const ::PROTOBUF_NAMESPACE_ID::MessageLite& from)  final;
+  void CopyFrom(const PhaseOneSeatSeal& from);
+  void MergeFrom(const PhaseOneSeatSeal& from);
+  PROTOBUF_ATTRIBUTE_REINITIALIZES void Clear() final;
+  bool IsInitialized() const final;
+
+  size_t ByteSizeLong() const final;
+  const char* _InternalParse(const char* ptr, ::PROTOBUF_NAMESPACE_ID::internal::ParseContext* ctx) final;
+  uint8_t* _InternalSerialize(
+      uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const final;
+  int GetCachedSize() const final { return _impl_._cached_size_.Get(); }
+
+  private:
+  void SharedCtor(::PROTOBUF_NAMESPACE_ID::Arena* arena, bool is_message_owned);
+  void SharedDtor();
+  void SetCachedSize(int size) const;
+  void InternalSwap(PhaseOneSeatSeal* other);
+
+  private:
+  friend class ::PROTOBUF_NAMESPACE_ID::internal::AnyMetadata;
+  static ::PROTOBUF_NAMESPACE_ID::StringPiece FullMessageName() {
+    return "PB.BattleInternal.PhaseOneSeatSeal";
+  }
+  protected:
+  explicit PhaseOneSeatSeal(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                       bool is_message_owned = false);
+  public:
+
+  std::string GetTypeName() const final;
+
+  // nested types ----------------------------------------------------
+
+  // accessors -------------------------------------------------------
+
+  enum : int {
+    kFrameFieldNumber = 1,
+    kFinalEntryFieldNumber = 2,
+    kAuthorityRecordFieldNumber = 3,
+  };
+  // optional uint64 frame = 1;
+  bool has_frame() const;
+  private:
+  bool _internal_has_frame() const;
+  public:
+  void clear_frame();
+  uint64_t frame() const;
+  void set_frame(uint64_t value);
+  private:
+  uint64_t _internal_frame() const;
+  void _internal_set_frame(uint64_t value);
+  public:
+
+  // optional uint64 final_entry = 2;
+  bool has_final_entry() const;
+  private:
+  bool _internal_has_final_entry() const;
+  public:
+  void clear_final_entry();
+  uint64_t final_entry() const;
+  void set_final_entry(uint64_t value);
+  private:
+  uint64_t _internal_final_entry() const;
+  void _internal_set_final_entry(uint64_t value);
+  public:
+
+  // optional uint64 authority_record = 3;
+  bool has_authority_record() const;
+  private:
+  bool _internal_has_authority_record() const;
+  public:
+  void clear_authority_record();
+  uint64_t authority_record() const;
+  void set_authority_record(uint64_t value);
+  private:
+  uint64_t _internal_authority_record() const;
+  void _internal_set_authority_record(uint64_t value);
+  public:
+
+  // @@protoc_insertion_point(class_scope:PB.BattleInternal.PhaseOneSeatSeal)
+ private:
+  class _Internal;
+
+  template <typename T> friend class ::PROTOBUF_NAMESPACE_ID::Arena::InternalHelper;
+  typedef void InternalArenaConstructable_;
+  typedef void DestructorSkippable_;
+  struct Impl_ {
+    ::PROTOBUF_NAMESPACE_ID::internal::HasBits<1> _has_bits_;
+    mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
+    uint64_t frame_;
+    uint64_t final_entry_;
+    uint64_t authority_record_;
+  };
+  union { Impl_ _impl_; };
+  friend struct ::TableStruct_game_5fbattle_2eproto;
+};
+// -------------------------------------------------------------------
+
+class PhaseOneGroupWrapUp final :
+    public ::PROTOBUF_NAMESPACE_ID::MessageLite /* @@protoc_insertion_point(class_definition:PB.BattleInternal.PhaseOneGroupWrapUp) */ {
+ public:
+  inline PhaseOneGroupWrapUp() : PhaseOneGroupWrapUp(nullptr) {}
+  ~PhaseOneGroupWrapUp() override;
+  explicit PROTOBUF_CONSTEXPR PhaseOneGroupWrapUp(::PROTOBUF_NAMESPACE_ID::internal::ConstantInitialized);
+
+  PhaseOneGroupWrapUp(const PhaseOneGroupWrapUp& from);
+  PhaseOneGroupWrapUp(PhaseOneGroupWrapUp&& from) noexcept
+    : PhaseOneGroupWrapUp() {
+    *this = ::std::move(from);
+  }
+
+  inline PhaseOneGroupWrapUp& operator=(const PhaseOneGroupWrapUp& from) {
+    CopyFrom(from);
+    return *this;
+  }
+  inline PhaseOneGroupWrapUp& operator=(PhaseOneGroupWrapUp&& from) noexcept {
+    if (this == &from) return *this;
+    if (GetOwningArena() == from.GetOwningArena()
+  #ifdef PROTOBUF_FORCE_COPY_IN_MOVE
+        && GetOwningArena() != nullptr
+  #endif  // !PROTOBUF_FORCE_COPY_IN_MOVE
+    ) {
+      InternalSwap(&from);
+    } else {
+      CopyFrom(from);
+    }
+    return *this;
+  }
+
+  static const PhaseOneGroupWrapUp& default_instance() {
+    return *internal_default_instance();
+  }
+  static inline const PhaseOneGroupWrapUp* internal_default_instance() {
+    return reinterpret_cast<const PhaseOneGroupWrapUp*>(
+               &_PhaseOneGroupWrapUp_default_instance_);
+  }
+  static constexpr int kIndexInFileMessages =
+    19;
+
+  friend void swap(PhaseOneGroupWrapUp& a, PhaseOneGroupWrapUp& b) {
+    a.Swap(&b);
+  }
+  inline void Swap(PhaseOneGroupWrapUp* other) {
+    if (other == this) return;
+  #ifdef PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() != nullptr &&
+        GetOwningArena() == other->GetOwningArena()) {
+   #else  // PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() == other->GetOwningArena()) {
+  #endif  // !PROTOBUF_FORCE_COPY_IN_SWAP
+      InternalSwap(other);
+    } else {
+      ::PROTOBUF_NAMESPACE_ID::internal::GenericSwap(this, other);
+    }
+  }
+  void UnsafeArenaSwap(PhaseOneGroupWrapUp* other) {
+    if (other == this) return;
+    GOOGLE_DCHECK(GetOwningArena() == other->GetOwningArena());
+    InternalSwap(other);
+  }
+
+  // implements Message ----------------------------------------------
+
+  PhaseOneGroupWrapUp* New(::PROTOBUF_NAMESPACE_ID::Arena* arena = nullptr) const final {
+    return CreateMaybeMessage<PhaseOneGroupWrapUp>(arena);
+  }
+  void CheckTypeAndMergeFrom(const ::PROTOBUF_NAMESPACE_ID::MessageLite& from)  final;
+  void CopyFrom(const PhaseOneGroupWrapUp& from);
+  void MergeFrom(const PhaseOneGroupWrapUp& from);
+  PROTOBUF_ATTRIBUTE_REINITIALIZES void Clear() final;
+  bool IsInitialized() const final;
+
+  size_t ByteSizeLong() const final;
+  const char* _InternalParse(const char* ptr, ::PROTOBUF_NAMESPACE_ID::internal::ParseContext* ctx) final;
+  uint8_t* _InternalSerialize(
+      uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const final;
+  int GetCachedSize() const final { return _impl_._cached_size_.Get(); }
+
+  private:
+  void SharedCtor(::PROTOBUF_NAMESPACE_ID::Arena* arena, bool is_message_owned);
+  void SharedDtor();
+  void SetCachedSize(int size) const;
+  void InternalSwap(PhaseOneGroupWrapUp* other);
+
+  private:
+  friend class ::PROTOBUF_NAMESPACE_ID::internal::AnyMetadata;
+  static ::PROTOBUF_NAMESPACE_ID::StringPiece FullMessageName() {
+    return "PB.BattleInternal.PhaseOneGroupWrapUp";
+  }
+  protected:
+  explicit PhaseOneGroupWrapUp(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                       bool is_message_owned = false);
+  public:
+
+  std::string GetTypeName() const final;
+
+  // nested types ----------------------------------------------------
+
+  // accessors -------------------------------------------------------
+
+  enum : int {
+    kFrameFieldNumber = 1,
+    kAuthorityRecordFieldNumber = 2,
+  };
+  // optional uint64 frame = 1;
+  bool has_frame() const;
+  private:
+  bool _internal_has_frame() const;
+  public:
+  void clear_frame();
+  uint64_t frame() const;
+  void set_frame(uint64_t value);
+  private:
+  uint64_t _internal_frame() const;
+  void _internal_set_frame(uint64_t value);
+  public:
+
+  // optional uint64 authority_record = 2;
+  bool has_authority_record() const;
+  private:
+  bool _internal_has_authority_record() const;
+  public:
+  void clear_authority_record();
+  uint64_t authority_record() const;
+  void set_authority_record(uint64_t value);
+  private:
+  uint64_t _internal_authority_record() const;
+  void _internal_set_authority_record(uint64_t value);
+  public:
+
+  // @@protoc_insertion_point(class_scope:PB.BattleInternal.PhaseOneGroupWrapUp)
+ private:
+  class _Internal;
+
+  template <typename T> friend class ::PROTOBUF_NAMESPACE_ID::Arena::InternalHelper;
+  typedef void InternalArenaConstructable_;
+  typedef void DestructorSkippable_;
+  struct Impl_ {
+    ::PROTOBUF_NAMESPACE_ID::internal::HasBits<1> _has_bits_;
+    mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
+    uint64_t frame_;
+    uint64_t authority_record_;
+  };
+  union { Impl_ _impl_; };
+  friend struct ::TableStruct_game_5fbattle_2eproto;
+};
+// -------------------------------------------------------------------
+
+class PhaseOneOriginals final :
+    public ::PROTOBUF_NAMESPACE_ID::MessageLite /* @@protoc_insertion_point(class_definition:PB.BattleInternal.PhaseOneOriginals) */ {
+ public:
+  inline PhaseOneOriginals() : PhaseOneOriginals(nullptr) {}
+  ~PhaseOneOriginals() override;
+  explicit PROTOBUF_CONSTEXPR PhaseOneOriginals(::PROTOBUF_NAMESPACE_ID::internal::ConstantInitialized);
+
+  PhaseOneOriginals(const PhaseOneOriginals& from);
+  PhaseOneOriginals(PhaseOneOriginals&& from) noexcept
+    : PhaseOneOriginals() {
+    *this = ::std::move(from);
+  }
+
+  inline PhaseOneOriginals& operator=(const PhaseOneOriginals& from) {
+    CopyFrom(from);
+    return *this;
+  }
+  inline PhaseOneOriginals& operator=(PhaseOneOriginals&& from) noexcept {
+    if (this == &from) return *this;
+    if (GetOwningArena() == from.GetOwningArena()
+  #ifdef PROTOBUF_FORCE_COPY_IN_MOVE
+        && GetOwningArena() != nullptr
+  #endif  // !PROTOBUF_FORCE_COPY_IN_MOVE
+    ) {
+      InternalSwap(&from);
+    } else {
+      CopyFrom(from);
+    }
+    return *this;
+  }
+
+  static const PhaseOneOriginals& default_instance() {
+    return *internal_default_instance();
+  }
+  static inline const PhaseOneOriginals* internal_default_instance() {
+    return reinterpret_cast<const PhaseOneOriginals*>(
+               &_PhaseOneOriginals_default_instance_);
+  }
+  static constexpr int kIndexInFileMessages =
+    20;
+
+  friend void swap(PhaseOneOriginals& a, PhaseOneOriginals& b) {
+    a.Swap(&b);
+  }
+  inline void Swap(PhaseOneOriginals* other) {
+    if (other == this) return;
+  #ifdef PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() != nullptr &&
+        GetOwningArena() == other->GetOwningArena()) {
+   #else  // PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() == other->GetOwningArena()) {
+  #endif  // !PROTOBUF_FORCE_COPY_IN_SWAP
+      InternalSwap(other);
+    } else {
+      ::PROTOBUF_NAMESPACE_ID::internal::GenericSwap(this, other);
+    }
+  }
+  void UnsafeArenaSwap(PhaseOneOriginals* other) {
+    if (other == this) return;
+    GOOGLE_DCHECK(GetOwningArena() == other->GetOwningArena());
+    InternalSwap(other);
+  }
+
+  // implements Message ----------------------------------------------
+
+  PhaseOneOriginals* New(::PROTOBUF_NAMESPACE_ID::Arena* arena = nullptr) const final {
+    return CreateMaybeMessage<PhaseOneOriginals>(arena);
+  }
+  void CheckTypeAndMergeFrom(const ::PROTOBUF_NAMESPACE_ID::MessageLite& from)  final;
+  void CopyFrom(const PhaseOneOriginals& from);
+  void MergeFrom(const PhaseOneOriginals& from);
+  PROTOBUF_ATTRIBUTE_REINITIALIZES void Clear() final;
+  bool IsInitialized() const final;
+
+  size_t ByteSizeLong() const final;
+  const char* _InternalParse(const char* ptr, ::PROTOBUF_NAMESPACE_ID::internal::ParseContext* ctx) final;
+  uint8_t* _InternalSerialize(
+      uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const final;
+  int GetCachedSize() const final { return _impl_._cached_size_.Get(); }
+
+  private:
+  void SharedCtor(::PROTOBUF_NAMESPACE_ID::Arena* arena, bool is_message_owned);
+  void SharedDtor();
+  void SetCachedSize(int size) const;
+  void InternalSwap(PhaseOneOriginals* other);
+
+  private:
+  friend class ::PROTOBUF_NAMESPACE_ID::internal::AnyMetadata;
+  static ::PROTOBUF_NAMESPACE_ID::StringPiece FullMessageName() {
+    return "PB.BattleInternal.PhaseOneOriginals";
+  }
+  protected:
+  explicit PhaseOneOriginals(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                       bool is_message_owned = false);
+  public:
+
+  std::string GetTypeName() const final;
+
+  // nested types ----------------------------------------------------
+
+  // accessors -------------------------------------------------------
+
+  enum : int {
+    kRunFieldNumber = 1,
+    kTerminalFieldNumber = 2,
+    kZeroFieldNumber = 3,
+    kSealFieldNumber = 4,
+    kWrapUpFieldNumber = 5,
+  };
+  // .PB.BattleInternal.PhaseOneFrozenRun run = 1;
+  bool has_run() const;
+  private:
+  bool _internal_has_run() const;
+  public:
+  void clear_run();
+  const ::PB::BattleInternal::PhaseOneFrozenRun& run() const;
+  PROTOBUF_NODISCARD ::PB::BattleInternal::PhaseOneFrozenRun* release_run();
+  ::PB::BattleInternal::PhaseOneFrozenRun* mutable_run();
+  void set_allocated_run(::PB::BattleInternal::PhaseOneFrozenRun* run);
+  private:
+  const ::PB::BattleInternal::PhaseOneFrozenRun& _internal_run() const;
+  ::PB::BattleInternal::PhaseOneFrozenRun* _internal_mutable_run();
+  public:
+  void unsafe_arena_set_allocated_run(
+      ::PB::BattleInternal::PhaseOneFrozenRun* run);
+  ::PB::BattleInternal::PhaseOneFrozenRun* unsafe_arena_release_run();
+
+  // .PB.BattleInternal.PhaseOneTerminal terminal = 2;
+  bool has_terminal() const;
+  private:
+  bool _internal_has_terminal() const;
+  public:
+  void clear_terminal();
+  const ::PB::BattleInternal::PhaseOneTerminal& terminal() const;
+  PROTOBUF_NODISCARD ::PB::BattleInternal::PhaseOneTerminal* release_terminal();
+  ::PB::BattleInternal::PhaseOneTerminal* mutable_terminal();
+  void set_allocated_terminal(::PB::BattleInternal::PhaseOneTerminal* terminal);
+  private:
+  const ::PB::BattleInternal::PhaseOneTerminal& _internal_terminal() const;
+  ::PB::BattleInternal::PhaseOneTerminal* _internal_mutable_terminal();
+  public:
+  void unsafe_arena_set_allocated_terminal(
+      ::PB::BattleInternal::PhaseOneTerminal* terminal);
+  ::PB::BattleInternal::PhaseOneTerminal* unsafe_arena_release_terminal();
+
+  // .PB.BattleInternal.PhaseOneZeroReadback zero = 3;
+  bool has_zero() const;
+  private:
+  bool _internal_has_zero() const;
+  public:
+  void clear_zero();
+  const ::PB::BattleInternal::PhaseOneZeroReadback& zero() const;
+  PROTOBUF_NODISCARD ::PB::BattleInternal::PhaseOneZeroReadback* release_zero();
+  ::PB::BattleInternal::PhaseOneZeroReadback* mutable_zero();
+  void set_allocated_zero(::PB::BattleInternal::PhaseOneZeroReadback* zero);
+  private:
+  const ::PB::BattleInternal::PhaseOneZeroReadback& _internal_zero() const;
+  ::PB::BattleInternal::PhaseOneZeroReadback* _internal_mutable_zero();
+  public:
+  void unsafe_arena_set_allocated_zero(
+      ::PB::BattleInternal::PhaseOneZeroReadback* zero);
+  ::PB::BattleInternal::PhaseOneZeroReadback* unsafe_arena_release_zero();
+
+  // .PB.BattleInternal.PhaseOneSeatSeal seal = 4;
+  bool has_seal() const;
+  private:
+  bool _internal_has_seal() const;
+  public:
+  void clear_seal();
+  const ::PB::BattleInternal::PhaseOneSeatSeal& seal() const;
+  PROTOBUF_NODISCARD ::PB::BattleInternal::PhaseOneSeatSeal* release_seal();
+  ::PB::BattleInternal::PhaseOneSeatSeal* mutable_seal();
+  void set_allocated_seal(::PB::BattleInternal::PhaseOneSeatSeal* seal);
+  private:
+  const ::PB::BattleInternal::PhaseOneSeatSeal& _internal_seal() const;
+  ::PB::BattleInternal::PhaseOneSeatSeal* _internal_mutable_seal();
+  public:
+  void unsafe_arena_set_allocated_seal(
+      ::PB::BattleInternal::PhaseOneSeatSeal* seal);
+  ::PB::BattleInternal::PhaseOneSeatSeal* unsafe_arena_release_seal();
+
+  // .PB.BattleInternal.PhaseOneGroupWrapUp wrap_up = 5;
+  bool has_wrap_up() const;
+  private:
+  bool _internal_has_wrap_up() const;
+  public:
+  void clear_wrap_up();
+  const ::PB::BattleInternal::PhaseOneGroupWrapUp& wrap_up() const;
+  PROTOBUF_NODISCARD ::PB::BattleInternal::PhaseOneGroupWrapUp* release_wrap_up();
+  ::PB::BattleInternal::PhaseOneGroupWrapUp* mutable_wrap_up();
+  void set_allocated_wrap_up(::PB::BattleInternal::PhaseOneGroupWrapUp* wrap_up);
+  private:
+  const ::PB::BattleInternal::PhaseOneGroupWrapUp& _internal_wrap_up() const;
+  ::PB::BattleInternal::PhaseOneGroupWrapUp* _internal_mutable_wrap_up();
+  public:
+  void unsafe_arena_set_allocated_wrap_up(
+      ::PB::BattleInternal::PhaseOneGroupWrapUp* wrap_up);
+  ::PB::BattleInternal::PhaseOneGroupWrapUp* unsafe_arena_release_wrap_up();
+
+  // @@protoc_insertion_point(class_scope:PB.BattleInternal.PhaseOneOriginals)
+ private:
+  class _Internal;
+
+  template <typename T> friend class ::PROTOBUF_NAMESPACE_ID::Arena::InternalHelper;
+  typedef void InternalArenaConstructable_;
+  typedef void DestructorSkippable_;
+  struct Impl_ {
+    ::PB::BattleInternal::PhaseOneFrozenRun* run_;
+    ::PB::BattleInternal::PhaseOneTerminal* terminal_;
+    ::PB::BattleInternal::PhaseOneZeroReadback* zero_;
+    ::PB::BattleInternal::PhaseOneSeatSeal* seal_;
+    ::PB::BattleInternal::PhaseOneGroupWrapUp* wrap_up_;
+    mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
+  };
+  union { Impl_ _impl_; };
+  friend struct ::TableStruct_game_5fbattle_2eproto;
+};
 // ===================================================================
 
 
@@ -3072,9 +5639,2664 @@ inline void BattleRemovePartyMemberResp::set_intent(::PB::Types::PartyDepartureI
   // @@protoc_insertion_point(field_set:PB.BattleInternal.BattleRemovePartyMemberResp.intent)
 }
 
+// -------------------------------------------------------------------
+
+// PhaseOnePriorRelease
+
+// optional uint32 battle_id = 1;
+inline bool PhaseOnePriorRelease::_internal_has_battle_id() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000080u) != 0;
+  return value;
+}
+inline bool PhaseOnePriorRelease::has_battle_id() const {
+  return _internal_has_battle_id();
+}
+inline void PhaseOnePriorRelease::clear_battle_id() {
+  _impl_.battle_id_ = 0u;
+  _impl_._has_bits_[0] &= ~0x00000080u;
+}
+inline uint32_t PhaseOnePriorRelease::_internal_battle_id() const {
+  return _impl_.battle_id_;
+}
+inline uint32_t PhaseOnePriorRelease::battle_id() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOnePriorRelease.battle_id)
+  return _internal_battle_id();
+}
+inline void PhaseOnePriorRelease::_internal_set_battle_id(uint32_t value) {
+  _impl_._has_bits_[0] |= 0x00000080u;
+  _impl_.battle_id_ = value;
+}
+inline void PhaseOnePriorRelease::set_battle_id(uint32_t value) {
+  _internal_set_battle_id(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOnePriorRelease.battle_id)
+}
+
+// optional uint64 party_dungeon_id = 2;
+inline bool PhaseOnePriorRelease::_internal_has_party_dungeon_id() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000002u) != 0;
+  return value;
+}
+inline bool PhaseOnePriorRelease::has_party_dungeon_id() const {
+  return _internal_has_party_dungeon_id();
+}
+inline void PhaseOnePriorRelease::clear_party_dungeon_id() {
+  _impl_.party_dungeon_id_ = uint64_t{0u};
+  _impl_._has_bits_[0] &= ~0x00000002u;
+}
+inline uint64_t PhaseOnePriorRelease::_internal_party_dungeon_id() const {
+  return _impl_.party_dungeon_id_;
+}
+inline uint64_t PhaseOnePriorRelease::party_dungeon_id() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOnePriorRelease.party_dungeon_id)
+  return _internal_party_dungeon_id();
+}
+inline void PhaseOnePriorRelease::_internal_set_party_dungeon_id(uint64_t value) {
+  _impl_._has_bits_[0] |= 0x00000002u;
+  _impl_.party_dungeon_id_ = value;
+}
+inline void PhaseOnePriorRelease::set_party_dungeon_id(uint64_t value) {
+  _internal_set_party_dungeon_id(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOnePriorRelease.party_dungeon_id)
+}
+
+// optional int64 character_id = 3;
+inline bool PhaseOnePriorRelease::_internal_has_character_id() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000004u) != 0;
+  return value;
+}
+inline bool PhaseOnePriorRelease::has_character_id() const {
+  return _internal_has_character_id();
+}
+inline void PhaseOnePriorRelease::clear_character_id() {
+  _impl_.character_id_ = int64_t{0};
+  _impl_._has_bits_[0] &= ~0x00000004u;
+}
+inline int64_t PhaseOnePriorRelease::_internal_character_id() const {
+  return _impl_.character_id_;
+}
+inline int64_t PhaseOnePriorRelease::character_id() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOnePriorRelease.character_id)
+  return _internal_character_id();
+}
+inline void PhaseOnePriorRelease::_internal_set_character_id(int64_t value) {
+  _impl_._has_bits_[0] |= 0x00000004u;
+  _impl_.character_id_ = value;
+}
+inline void PhaseOnePriorRelease::set_character_id(int64_t value) {
+  _internal_set_character_id(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOnePriorRelease.character_id)
+}
+
+// optional bytes release_fingerprint = 4;
+inline bool PhaseOnePriorRelease::_internal_has_release_fingerprint() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000001u) != 0;
+  return value;
+}
+inline bool PhaseOnePriorRelease::has_release_fingerprint() const {
+  return _internal_has_release_fingerprint();
+}
+inline void PhaseOnePriorRelease::clear_release_fingerprint() {
+  _impl_.release_fingerprint_.ClearToEmpty();
+  _impl_._has_bits_[0] &= ~0x00000001u;
+}
+inline const std::string& PhaseOnePriorRelease::release_fingerprint() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOnePriorRelease.release_fingerprint)
+  return _internal_release_fingerprint();
+}
+template <typename ArgT0, typename... ArgT>
+inline PROTOBUF_ALWAYS_INLINE
+void PhaseOnePriorRelease::set_release_fingerprint(ArgT0&& arg0, ArgT... args) {
+ _impl_._has_bits_[0] |= 0x00000001u;
+ _impl_.release_fingerprint_.SetBytes(static_cast<ArgT0 &&>(arg0), args..., GetArenaForAllocation());
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOnePriorRelease.release_fingerprint)
+}
+inline std::string* PhaseOnePriorRelease::mutable_release_fingerprint() {
+  std::string* _s = _internal_mutable_release_fingerprint();
+  // @@protoc_insertion_point(field_mutable:PB.BattleInternal.PhaseOnePriorRelease.release_fingerprint)
+  return _s;
+}
+inline const std::string& PhaseOnePriorRelease::_internal_release_fingerprint() const {
+  return _impl_.release_fingerprint_.Get();
+}
+inline void PhaseOnePriorRelease::_internal_set_release_fingerprint(const std::string& value) {
+  _impl_._has_bits_[0] |= 0x00000001u;
+  _impl_.release_fingerprint_.Set(value, GetArenaForAllocation());
+}
+inline std::string* PhaseOnePriorRelease::_internal_mutable_release_fingerprint() {
+  _impl_._has_bits_[0] |= 0x00000001u;
+  return _impl_.release_fingerprint_.Mutable(GetArenaForAllocation());
+}
+inline std::string* PhaseOnePriorRelease::release_release_fingerprint() {
+  // @@protoc_insertion_point(field_release:PB.BattleInternal.PhaseOnePriorRelease.release_fingerprint)
+  if (!_internal_has_release_fingerprint()) {
+    return nullptr;
+  }
+  _impl_._has_bits_[0] &= ~0x00000001u;
+  auto* p = _impl_.release_fingerprint_.Release();
+#ifdef PROTOBUF_FORCE_COPY_DEFAULT_STRING
+  if (_impl_.release_fingerprint_.IsDefault()) {
+    _impl_.release_fingerprint_.Set("", GetArenaForAllocation());
+  }
+#endif // PROTOBUF_FORCE_COPY_DEFAULT_STRING
+  return p;
+}
+inline void PhaseOnePriorRelease::set_allocated_release_fingerprint(std::string* release_fingerprint) {
+  if (release_fingerprint != nullptr) {
+    _impl_._has_bits_[0] |= 0x00000001u;
+  } else {
+    _impl_._has_bits_[0] &= ~0x00000001u;
+  }
+  _impl_.release_fingerprint_.SetAllocated(release_fingerprint, GetArenaForAllocation());
+#ifdef PROTOBUF_FORCE_COPY_DEFAULT_STRING
+  if (_impl_.release_fingerprint_.IsDefault()) {
+    _impl_.release_fingerprint_.Set("", GetArenaForAllocation());
+  }
+#endif // PROTOBUF_FORCE_COPY_DEFAULT_STRING
+  // @@protoc_insertion_point(field_set_allocated:PB.BattleInternal.PhaseOnePriorRelease.release_fingerprint)
+}
+
+// optional uint64 release_version = 5;
+inline bool PhaseOnePriorRelease::_internal_has_release_version() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000008u) != 0;
+  return value;
+}
+inline bool PhaseOnePriorRelease::has_release_version() const {
+  return _internal_has_release_version();
+}
+inline void PhaseOnePriorRelease::clear_release_version() {
+  _impl_.release_version_ = uint64_t{0u};
+  _impl_._has_bits_[0] &= ~0x00000008u;
+}
+inline uint64_t PhaseOnePriorRelease::_internal_release_version() const {
+  return _impl_.release_version_;
+}
+inline uint64_t PhaseOnePriorRelease::release_version() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOnePriorRelease.release_version)
+  return _internal_release_version();
+}
+inline void PhaseOnePriorRelease::_internal_set_release_version(uint64_t value) {
+  _impl_._has_bits_[0] |= 0x00000008u;
+  _impl_.release_version_ = value;
+}
+inline void PhaseOnePriorRelease::set_release_version(uint64_t value) {
+  _internal_set_release_version(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOnePriorRelease.release_version)
+}
+
+// optional uint64 occupancy_generation = 6;
+inline bool PhaseOnePriorRelease::_internal_has_occupancy_generation() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000010u) != 0;
+  return value;
+}
+inline bool PhaseOnePriorRelease::has_occupancy_generation() const {
+  return _internal_has_occupancy_generation();
+}
+inline void PhaseOnePriorRelease::clear_occupancy_generation() {
+  _impl_.occupancy_generation_ = uint64_t{0u};
+  _impl_._has_bits_[0] &= ~0x00000010u;
+}
+inline uint64_t PhaseOnePriorRelease::_internal_occupancy_generation() const {
+  return _impl_.occupancy_generation_;
+}
+inline uint64_t PhaseOnePriorRelease::occupancy_generation() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOnePriorRelease.occupancy_generation)
+  return _internal_occupancy_generation();
+}
+inline void PhaseOnePriorRelease::_internal_set_occupancy_generation(uint64_t value) {
+  _impl_._has_bits_[0] |= 0x00000010u;
+  _impl_.occupancy_generation_ = value;
+}
+inline void PhaseOnePriorRelease::set_occupancy_generation(uint64_t value) {
+  _internal_set_occupancy_generation(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOnePriorRelease.occupancy_generation)
+}
+
+// optional uint64 close_record = 7;
+inline bool PhaseOnePriorRelease::_internal_has_close_record() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000020u) != 0;
+  return value;
+}
+inline bool PhaseOnePriorRelease::has_close_record() const {
+  return _internal_has_close_record();
+}
+inline void PhaseOnePriorRelease::clear_close_record() {
+  _impl_.close_record_ = uint64_t{0u};
+  _impl_._has_bits_[0] &= ~0x00000020u;
+}
+inline uint64_t PhaseOnePriorRelease::_internal_close_record() const {
+  return _impl_.close_record_;
+}
+inline uint64_t PhaseOnePriorRelease::close_record() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOnePriorRelease.close_record)
+  return _internal_close_record();
+}
+inline void PhaseOnePriorRelease::_internal_set_close_record(uint64_t value) {
+  _impl_._has_bits_[0] |= 0x00000020u;
+  _impl_.close_record_ = value;
+}
+inline void PhaseOnePriorRelease::set_close_record(uint64_t value) {
+  _internal_set_close_record(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOnePriorRelease.close_record)
+}
+
+// optional uint64 release_record = 8;
+inline bool PhaseOnePriorRelease::_internal_has_release_record() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000040u) != 0;
+  return value;
+}
+inline bool PhaseOnePriorRelease::has_release_record() const {
+  return _internal_has_release_record();
+}
+inline void PhaseOnePriorRelease::clear_release_record() {
+  _impl_.release_record_ = uint64_t{0u};
+  _impl_._has_bits_[0] &= ~0x00000040u;
+}
+inline uint64_t PhaseOnePriorRelease::_internal_release_record() const {
+  return _impl_.release_record_;
+}
+inline uint64_t PhaseOnePriorRelease::release_record() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOnePriorRelease.release_record)
+  return _internal_release_record();
+}
+inline void PhaseOnePriorRelease::_internal_set_release_record(uint64_t value) {
+  _impl_._has_bits_[0] |= 0x00000040u;
+  _impl_.release_record_ = value;
+}
+inline void PhaseOnePriorRelease::set_release_record(uint64_t value) {
+  _internal_set_release_record(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOnePriorRelease.release_record)
+}
+
+// -------------------------------------------------------------------
+
+// PhaseOneFrozenRun
+
+// optional uint32 battle_id = 1;
+inline bool PhaseOneFrozenRun::_internal_has_battle_id() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000010u) != 0;
+  return value;
+}
+inline bool PhaseOneFrozenRun::has_battle_id() const {
+  return _internal_has_battle_id();
+}
+inline void PhaseOneFrozenRun::clear_battle_id() {
+  _impl_.battle_id_ = 0u;
+  _impl_._has_bits_[0] &= ~0x00000010u;
+}
+inline uint32_t PhaseOneFrozenRun::_internal_battle_id() const {
+  return _impl_.battle_id_;
+}
+inline uint32_t PhaseOneFrozenRun::battle_id() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneFrozenRun.battle_id)
+  return _internal_battle_id();
+}
+inline void PhaseOneFrozenRun::_internal_set_battle_id(uint32_t value) {
+  _impl_._has_bits_[0] |= 0x00000010u;
+  _impl_.battle_id_ = value;
+}
+inline void PhaseOneFrozenRun::set_battle_id(uint32_t value) {
+  _internal_set_battle_id(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneFrozenRun.battle_id)
+}
+
+// optional uint64 party_dungeon_id = 2;
+inline bool PhaseOneFrozenRun::_internal_has_party_dungeon_id() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000008u) != 0;
+  return value;
+}
+inline bool PhaseOneFrozenRun::has_party_dungeon_id() const {
+  return _internal_has_party_dungeon_id();
+}
+inline void PhaseOneFrozenRun::clear_party_dungeon_id() {
+  _impl_.party_dungeon_id_ = uint64_t{0u};
+  _impl_._has_bits_[0] &= ~0x00000008u;
+}
+inline uint64_t PhaseOneFrozenRun::_internal_party_dungeon_id() const {
+  return _impl_.party_dungeon_id_;
+}
+inline uint64_t PhaseOneFrozenRun::party_dungeon_id() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneFrozenRun.party_dungeon_id)
+  return _internal_party_dungeon_id();
+}
+inline void PhaseOneFrozenRun::_internal_set_party_dungeon_id(uint64_t value) {
+  _impl_._has_bits_[0] |= 0x00000008u;
+  _impl_.party_dungeon_id_ = value;
+}
+inline void PhaseOneFrozenRun::set_party_dungeon_id(uint64_t value) {
+  _internal_set_party_dungeon_id(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneFrozenRun.party_dungeon_id)
+}
+
+// optional uint32 battle_service = 3;
+inline bool PhaseOneFrozenRun::_internal_has_battle_service() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000020u) != 0;
+  return value;
+}
+inline bool PhaseOneFrozenRun::has_battle_service() const {
+  return _internal_has_battle_service();
+}
+inline void PhaseOneFrozenRun::clear_battle_service() {
+  _impl_.battle_service_ = 0u;
+  _impl_._has_bits_[0] &= ~0x00000020u;
+}
+inline uint32_t PhaseOneFrozenRun::_internal_battle_service() const {
+  return _impl_.battle_service_;
+}
+inline uint32_t PhaseOneFrozenRun::battle_service() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneFrozenRun.battle_service)
+  return _internal_battle_service();
+}
+inline void PhaseOneFrozenRun::_internal_set_battle_service(uint32_t value) {
+  _impl_._has_bits_[0] |= 0x00000020u;
+  _impl_.battle_service_ = value;
+}
+inline void PhaseOneFrozenRun::set_battle_service(uint32_t value) {
+  _internal_set_battle_service(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneFrozenRun.battle_service)
+}
+
+// optional int32 battle_instance = 4;
+inline bool PhaseOneFrozenRun::_internal_has_battle_instance() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000040u) != 0;
+  return value;
+}
+inline bool PhaseOneFrozenRun::has_battle_instance() const {
+  return _internal_has_battle_instance();
+}
+inline void PhaseOneFrozenRun::clear_battle_instance() {
+  _impl_.battle_instance_ = 0;
+  _impl_._has_bits_[0] &= ~0x00000040u;
+}
+inline int32_t PhaseOneFrozenRun::_internal_battle_instance() const {
+  return _impl_.battle_instance_;
+}
+inline int32_t PhaseOneFrozenRun::battle_instance() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneFrozenRun.battle_instance)
+  return _internal_battle_instance();
+}
+inline void PhaseOneFrozenRun::_internal_set_battle_instance(int32_t value) {
+  _impl_._has_bits_[0] |= 0x00000040u;
+  _impl_.battle_instance_ = value;
+}
+inline void PhaseOneFrozenRun::set_battle_instance(int32_t value) {
+  _internal_set_battle_instance(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneFrozenRun.battle_instance)
+}
+
+// optional int32 copy_id = 5;
+inline bool PhaseOneFrozenRun::_internal_has_copy_id() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000080u) != 0;
+  return value;
+}
+inline bool PhaseOneFrozenRun::has_copy_id() const {
+  return _internal_has_copy_id();
+}
+inline void PhaseOneFrozenRun::clear_copy_id() {
+  _impl_.copy_id_ = 0;
+  _impl_._has_bits_[0] &= ~0x00000080u;
+}
+inline int32_t PhaseOneFrozenRun::_internal_copy_id() const {
+  return _impl_.copy_id_;
+}
+inline int32_t PhaseOneFrozenRun::copy_id() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneFrozenRun.copy_id)
+  return _internal_copy_id();
+}
+inline void PhaseOneFrozenRun::_internal_set_copy_id(int32_t value) {
+  _impl_._has_bits_[0] |= 0x00000080u;
+  _impl_.copy_id_ = value;
+}
+inline void PhaseOneFrozenRun::set_copy_id(int32_t value) {
+  _internal_set_copy_id(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneFrozenRun.copy_id)
+}
+
+// optional .PB.BattleInternal.PhaseOneDifficulty difficulty = 6;
+inline bool PhaseOneFrozenRun::_internal_has_difficulty() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000400u) != 0;
+  return value;
+}
+inline bool PhaseOneFrozenRun::has_difficulty() const {
+  return _internal_has_difficulty();
+}
+inline void PhaseOneFrozenRun::clear_difficulty() {
+  _impl_.difficulty_ = 0;
+  _impl_._has_bits_[0] &= ~0x00000400u;
+}
+inline ::PB::BattleInternal::PhaseOneDifficulty PhaseOneFrozenRun::_internal_difficulty() const {
+  return static_cast< ::PB::BattleInternal::PhaseOneDifficulty >(_impl_.difficulty_);
+}
+inline ::PB::BattleInternal::PhaseOneDifficulty PhaseOneFrozenRun::difficulty() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneFrozenRun.difficulty)
+  return _internal_difficulty();
+}
+inline void PhaseOneFrozenRun::_internal_set_difficulty(::PB::BattleInternal::PhaseOneDifficulty value) {
+  _impl_._has_bits_[0] |= 0x00000400u;
+  _impl_.difficulty_ = value;
+}
+inline void PhaseOneFrozenRun::set_difficulty(::PB::BattleInternal::PhaseOneDifficulty value) {
+  _internal_set_difficulty(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneFrozenRun.difficulty)
+}
+
+// optional bytes release_fingerprint = 7;
+inline bool PhaseOneFrozenRun::_internal_has_release_fingerprint() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000001u) != 0;
+  return value;
+}
+inline bool PhaseOneFrozenRun::has_release_fingerprint() const {
+  return _internal_has_release_fingerprint();
+}
+inline void PhaseOneFrozenRun::clear_release_fingerprint() {
+  _impl_.release_fingerprint_.ClearToEmpty();
+  _impl_._has_bits_[0] &= ~0x00000001u;
+}
+inline const std::string& PhaseOneFrozenRun::release_fingerprint() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneFrozenRun.release_fingerprint)
+  return _internal_release_fingerprint();
+}
+template <typename ArgT0, typename... ArgT>
+inline PROTOBUF_ALWAYS_INLINE
+void PhaseOneFrozenRun::set_release_fingerprint(ArgT0&& arg0, ArgT... args) {
+ _impl_._has_bits_[0] |= 0x00000001u;
+ _impl_.release_fingerprint_.SetBytes(static_cast<ArgT0 &&>(arg0), args..., GetArenaForAllocation());
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneFrozenRun.release_fingerprint)
+}
+inline std::string* PhaseOneFrozenRun::mutable_release_fingerprint() {
+  std::string* _s = _internal_mutable_release_fingerprint();
+  // @@protoc_insertion_point(field_mutable:PB.BattleInternal.PhaseOneFrozenRun.release_fingerprint)
+  return _s;
+}
+inline const std::string& PhaseOneFrozenRun::_internal_release_fingerprint() const {
+  return _impl_.release_fingerprint_.Get();
+}
+inline void PhaseOneFrozenRun::_internal_set_release_fingerprint(const std::string& value) {
+  _impl_._has_bits_[0] |= 0x00000001u;
+  _impl_.release_fingerprint_.Set(value, GetArenaForAllocation());
+}
+inline std::string* PhaseOneFrozenRun::_internal_mutable_release_fingerprint() {
+  _impl_._has_bits_[0] |= 0x00000001u;
+  return _impl_.release_fingerprint_.Mutable(GetArenaForAllocation());
+}
+inline std::string* PhaseOneFrozenRun::release_release_fingerprint() {
+  // @@protoc_insertion_point(field_release:PB.BattleInternal.PhaseOneFrozenRun.release_fingerprint)
+  if (!_internal_has_release_fingerprint()) {
+    return nullptr;
+  }
+  _impl_._has_bits_[0] &= ~0x00000001u;
+  auto* p = _impl_.release_fingerprint_.Release();
+#ifdef PROTOBUF_FORCE_COPY_DEFAULT_STRING
+  if (_impl_.release_fingerprint_.IsDefault()) {
+    _impl_.release_fingerprint_.Set("", GetArenaForAllocation());
+  }
+#endif // PROTOBUF_FORCE_COPY_DEFAULT_STRING
+  return p;
+}
+inline void PhaseOneFrozenRun::set_allocated_release_fingerprint(std::string* release_fingerprint) {
+  if (release_fingerprint != nullptr) {
+    _impl_._has_bits_[0] |= 0x00000001u;
+  } else {
+    _impl_._has_bits_[0] &= ~0x00000001u;
+  }
+  _impl_.release_fingerprint_.SetAllocated(release_fingerprint, GetArenaForAllocation());
+#ifdef PROTOBUF_FORCE_COPY_DEFAULT_STRING
+  if (_impl_.release_fingerprint_.IsDefault()) {
+    _impl_.release_fingerprint_.Set("", GetArenaForAllocation());
+  }
+#endif // PROTOBUF_FORCE_COPY_DEFAULT_STRING
+  // @@protoc_insertion_point(field_set_allocated:PB.BattleInternal.PhaseOneFrozenRun.release_fingerprint)
+}
+
+// optional uint64 release_version = 8;
+inline bool PhaseOneFrozenRun::_internal_has_release_version() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000100u) != 0;
+  return value;
+}
+inline bool PhaseOneFrozenRun::has_release_version() const {
+  return _internal_has_release_version();
+}
+inline void PhaseOneFrozenRun::clear_release_version() {
+  _impl_.release_version_ = uint64_t{0u};
+  _impl_._has_bits_[0] &= ~0x00000100u;
+}
+inline uint64_t PhaseOneFrozenRun::_internal_release_version() const {
+  return _impl_.release_version_;
+}
+inline uint64_t PhaseOneFrozenRun::release_version() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneFrozenRun.release_version)
+  return _internal_release_version();
+}
+inline void PhaseOneFrozenRun::_internal_set_release_version(uint64_t value) {
+  _impl_._has_bits_[0] |= 0x00000100u;
+  _impl_.release_version_ = value;
+}
+inline void PhaseOneFrozenRun::set_release_version(uint64_t value) {
+  _internal_set_release_version(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneFrozenRun.release_version)
+}
+
+// optional uint64 run_generation = 9;
+inline bool PhaseOneFrozenRun::_internal_has_run_generation() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000200u) != 0;
+  return value;
+}
+inline bool PhaseOneFrozenRun::has_run_generation() const {
+  return _internal_has_run_generation();
+}
+inline void PhaseOneFrozenRun::clear_run_generation() {
+  _impl_.run_generation_ = uint64_t{0u};
+  _impl_._has_bits_[0] &= ~0x00000200u;
+}
+inline uint64_t PhaseOneFrozenRun::_internal_run_generation() const {
+  return _impl_.run_generation_;
+}
+inline uint64_t PhaseOneFrozenRun::run_generation() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneFrozenRun.run_generation)
+  return _internal_run_generation();
+}
+inline void PhaseOneFrozenRun::_internal_set_run_generation(uint64_t value) {
+  _impl_._has_bits_[0] |= 0x00000200u;
+  _impl_.run_generation_ = value;
+}
+inline void PhaseOneFrozenRun::set_run_generation(uint64_t value) {
+  _internal_set_run_generation(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneFrozenRun.run_generation)
+}
+
+// optional int64 player_id = 10;
+inline bool PhaseOneFrozenRun::_internal_has_player_id() const {
+  bool value = (_impl_._has_bits_[0] & 0x00001000u) != 0;
+  return value;
+}
+inline bool PhaseOneFrozenRun::has_player_id() const {
+  return _internal_has_player_id();
+}
+inline void PhaseOneFrozenRun::clear_player_id() {
+  _impl_.player_id_ = int64_t{0};
+  _impl_._has_bits_[0] &= ~0x00001000u;
+}
+inline int64_t PhaseOneFrozenRun::_internal_player_id() const {
+  return _impl_.player_id_;
+}
+inline int64_t PhaseOneFrozenRun::player_id() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneFrozenRun.player_id)
+  return _internal_player_id();
+}
+inline void PhaseOneFrozenRun::_internal_set_player_id(int64_t value) {
+  _impl_._has_bits_[0] |= 0x00001000u;
+  _impl_.player_id_ = value;
+}
+inline void PhaseOneFrozenRun::set_player_id(int64_t value) {
+  _internal_set_player_id(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneFrozenRun.player_id)
+}
+
+// optional int64 character_id = 11;
+inline bool PhaseOneFrozenRun::_internal_has_character_id() const {
+  bool value = (_impl_._has_bits_[0] & 0x00002000u) != 0;
+  return value;
+}
+inline bool PhaseOneFrozenRun::has_character_id() const {
+  return _internal_has_character_id();
+}
+inline void PhaseOneFrozenRun::clear_character_id() {
+  _impl_.character_id_ = int64_t{0};
+  _impl_._has_bits_[0] &= ~0x00002000u;
+}
+inline int64_t PhaseOneFrozenRun::_internal_character_id() const {
+  return _impl_.character_id_;
+}
+inline int64_t PhaseOneFrozenRun::character_id() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneFrozenRun.character_id)
+  return _internal_character_id();
+}
+inline void PhaseOneFrozenRun::_internal_set_character_id(int64_t value) {
+  _impl_._has_bits_[0] |= 0x00002000u;
+  _impl_.character_id_ = value;
+}
+inline void PhaseOneFrozenRun::set_character_id(int64_t value) {
+  _internal_set_character_id(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneFrozenRun.character_id)
+}
+
+// optional int32 slot = 12;
+inline bool PhaseOneFrozenRun::_internal_has_slot() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000800u) != 0;
+  return value;
+}
+inline bool PhaseOneFrozenRun::has_slot() const {
+  return _internal_has_slot();
+}
+inline void PhaseOneFrozenRun::clear_slot() {
+  _impl_.slot_ = 0;
+  _impl_._has_bits_[0] &= ~0x00000800u;
+}
+inline int32_t PhaseOneFrozenRun::_internal_slot() const {
+  return _impl_.slot_;
+}
+inline int32_t PhaseOneFrozenRun::slot() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneFrozenRun.slot)
+  return _internal_slot();
+}
+inline void PhaseOneFrozenRun::_internal_set_slot(int32_t value) {
+  _impl_._has_bits_[0] |= 0x00000800u;
+  _impl_.slot_ = value;
+}
+inline void PhaseOneFrozenRun::set_slot(int32_t value) {
+  _internal_set_slot(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneFrozenRun.slot)
+}
+
+// optional uint64 occupancy_generation = 13;
+inline bool PhaseOneFrozenRun::_internal_has_occupancy_generation() const {
+  bool value = (_impl_._has_bits_[0] & 0x00004000u) != 0;
+  return value;
+}
+inline bool PhaseOneFrozenRun::has_occupancy_generation() const {
+  return _internal_has_occupancy_generation();
+}
+inline void PhaseOneFrozenRun::clear_occupancy_generation() {
+  _impl_.occupancy_generation_ = uint64_t{0u};
+  _impl_._has_bits_[0] &= ~0x00004000u;
+}
+inline uint64_t PhaseOneFrozenRun::_internal_occupancy_generation() const {
+  return _impl_.occupancy_generation_;
+}
+inline uint64_t PhaseOneFrozenRun::occupancy_generation() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneFrozenRun.occupancy_generation)
+  return _internal_occupancy_generation();
+}
+inline void PhaseOneFrozenRun::_internal_set_occupancy_generation(uint64_t value) {
+  _impl_._has_bits_[0] |= 0x00004000u;
+  _impl_.occupancy_generation_ = value;
+}
+inline void PhaseOneFrozenRun::set_occupancy_generation(uint64_t value) {
+  _internal_set_occupancy_generation(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneFrozenRun.occupancy_generation)
+}
+
+// optional int32 first_room = 14;
+inline bool PhaseOneFrozenRun::_internal_has_first_room() const {
+  bool value = (_impl_._has_bits_[0] & 0x00020000u) != 0;
+  return value;
+}
+inline bool PhaseOneFrozenRun::has_first_room() const {
+  return _internal_has_first_room();
+}
+inline void PhaseOneFrozenRun::clear_first_room() {
+  _impl_.first_room_ = 0;
+  _impl_._has_bits_[0] &= ~0x00020000u;
+}
+inline int32_t PhaseOneFrozenRun::_internal_first_room() const {
+  return _impl_.first_room_;
+}
+inline int32_t PhaseOneFrozenRun::first_room() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneFrozenRun.first_room)
+  return _internal_first_room();
+}
+inline void PhaseOneFrozenRun::_internal_set_first_room(int32_t value) {
+  _impl_._has_bits_[0] |= 0x00020000u;
+  _impl_.first_room_ = value;
+}
+inline void PhaseOneFrozenRun::set_first_room(int32_t value) {
+  _internal_set_first_room(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneFrozenRun.first_room)
+}
+
+// optional uint64 seed = 15;
+inline bool PhaseOneFrozenRun::_internal_has_seed() const {
+  bool value = (_impl_._has_bits_[0] & 0x00008000u) != 0;
+  return value;
+}
+inline bool PhaseOneFrozenRun::has_seed() const {
+  return _internal_has_seed();
+}
+inline void PhaseOneFrozenRun::clear_seed() {
+  _impl_.seed_ = uint64_t{0u};
+  _impl_._has_bits_[0] &= ~0x00008000u;
+}
+inline uint64_t PhaseOneFrozenRun::_internal_seed() const {
+  return _impl_.seed_;
+}
+inline uint64_t PhaseOneFrozenRun::seed() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneFrozenRun.seed)
+  return _internal_seed();
+}
+inline void PhaseOneFrozenRun::_internal_set_seed(uint64_t value) {
+  _impl_._has_bits_[0] |= 0x00008000u;
+  _impl_.seed_ = value;
+}
+inline void PhaseOneFrozenRun::set_seed(uint64_t value) {
+  _internal_set_seed(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneFrozenRun.seed)
+}
+
+// optional bytes inputs_digest = 16;
+inline bool PhaseOneFrozenRun::_internal_has_inputs_digest() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000002u) != 0;
+  return value;
+}
+inline bool PhaseOneFrozenRun::has_inputs_digest() const {
+  return _internal_has_inputs_digest();
+}
+inline void PhaseOneFrozenRun::clear_inputs_digest() {
+  _impl_.inputs_digest_.ClearToEmpty();
+  _impl_._has_bits_[0] &= ~0x00000002u;
+}
+inline const std::string& PhaseOneFrozenRun::inputs_digest() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneFrozenRun.inputs_digest)
+  return _internal_inputs_digest();
+}
+template <typename ArgT0, typename... ArgT>
+inline PROTOBUF_ALWAYS_INLINE
+void PhaseOneFrozenRun::set_inputs_digest(ArgT0&& arg0, ArgT... args) {
+ _impl_._has_bits_[0] |= 0x00000002u;
+ _impl_.inputs_digest_.SetBytes(static_cast<ArgT0 &&>(arg0), args..., GetArenaForAllocation());
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneFrozenRun.inputs_digest)
+}
+inline std::string* PhaseOneFrozenRun::mutable_inputs_digest() {
+  std::string* _s = _internal_mutable_inputs_digest();
+  // @@protoc_insertion_point(field_mutable:PB.BattleInternal.PhaseOneFrozenRun.inputs_digest)
+  return _s;
+}
+inline const std::string& PhaseOneFrozenRun::_internal_inputs_digest() const {
+  return _impl_.inputs_digest_.Get();
+}
+inline void PhaseOneFrozenRun::_internal_set_inputs_digest(const std::string& value) {
+  _impl_._has_bits_[0] |= 0x00000002u;
+  _impl_.inputs_digest_.Set(value, GetArenaForAllocation());
+}
+inline std::string* PhaseOneFrozenRun::_internal_mutable_inputs_digest() {
+  _impl_._has_bits_[0] |= 0x00000002u;
+  return _impl_.inputs_digest_.Mutable(GetArenaForAllocation());
+}
+inline std::string* PhaseOneFrozenRun::release_inputs_digest() {
+  // @@protoc_insertion_point(field_release:PB.BattleInternal.PhaseOneFrozenRun.inputs_digest)
+  if (!_internal_has_inputs_digest()) {
+    return nullptr;
+  }
+  _impl_._has_bits_[0] &= ~0x00000002u;
+  auto* p = _impl_.inputs_digest_.Release();
+#ifdef PROTOBUF_FORCE_COPY_DEFAULT_STRING
+  if (_impl_.inputs_digest_.IsDefault()) {
+    _impl_.inputs_digest_.Set("", GetArenaForAllocation());
+  }
+#endif // PROTOBUF_FORCE_COPY_DEFAULT_STRING
+  return p;
+}
+inline void PhaseOneFrozenRun::set_allocated_inputs_digest(std::string* inputs_digest) {
+  if (inputs_digest != nullptr) {
+    _impl_._has_bits_[0] |= 0x00000002u;
+  } else {
+    _impl_._has_bits_[0] &= ~0x00000002u;
+  }
+  _impl_.inputs_digest_.SetAllocated(inputs_digest, GetArenaForAllocation());
+#ifdef PROTOBUF_FORCE_COPY_DEFAULT_STRING
+  if (_impl_.inputs_digest_.IsDefault()) {
+    _impl_.inputs_digest_.Set("", GetArenaForAllocation());
+  }
+#endif // PROTOBUF_FORCE_COPY_DEFAULT_STRING
+  // @@protoc_insertion_point(field_set_allocated:PB.BattleInternal.PhaseOneFrozenRun.inputs_digest)
+}
+
+// optional uint64 admission_record = 17;
+inline bool PhaseOneFrozenRun::_internal_has_admission_record() const {
+  bool value = (_impl_._has_bits_[0] & 0x00010000u) != 0;
+  return value;
+}
+inline bool PhaseOneFrozenRun::has_admission_record() const {
+  return _internal_has_admission_record();
+}
+inline void PhaseOneFrozenRun::clear_admission_record() {
+  _impl_.admission_record_ = uint64_t{0u};
+  _impl_._has_bits_[0] &= ~0x00010000u;
+}
+inline uint64_t PhaseOneFrozenRun::_internal_admission_record() const {
+  return _impl_.admission_record_;
+}
+inline uint64_t PhaseOneFrozenRun::admission_record() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneFrozenRun.admission_record)
+  return _internal_admission_record();
+}
+inline void PhaseOneFrozenRun::_internal_set_admission_record(uint64_t value) {
+  _impl_._has_bits_[0] |= 0x00010000u;
+  _impl_.admission_record_ = value;
+}
+inline void PhaseOneFrozenRun::set_admission_record(uint64_t value) {
+  _internal_set_admission_record(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneFrozenRun.admission_record)
+}
+
+// uint64 first_admission_record = 18;
+inline bool PhaseOneFrozenRun::_internal_has_first_admission_record() const {
+  return history_case() == kFirstAdmissionRecord;
+}
+inline bool PhaseOneFrozenRun::has_first_admission_record() const {
+  return _internal_has_first_admission_record();
+}
+inline void PhaseOneFrozenRun::set_has_first_admission_record() {
+  _impl_._oneof_case_[0] = kFirstAdmissionRecord;
+}
+inline void PhaseOneFrozenRun::clear_first_admission_record() {
+  if (_internal_has_first_admission_record()) {
+    _impl_.history_.first_admission_record_ = uint64_t{0u};
+    clear_has_history();
+  }
+}
+inline uint64_t PhaseOneFrozenRun::_internal_first_admission_record() const {
+  if (_internal_has_first_admission_record()) {
+    return _impl_.history_.first_admission_record_;
+  }
+  return uint64_t{0u};
+}
+inline void PhaseOneFrozenRun::_internal_set_first_admission_record(uint64_t value) {
+  if (!_internal_has_first_admission_record()) {
+    clear_history();
+    set_has_first_admission_record();
+  }
+  _impl_.history_.first_admission_record_ = value;
+}
+inline uint64_t PhaseOneFrozenRun::first_admission_record() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneFrozenRun.first_admission_record)
+  return _internal_first_admission_record();
+}
+inline void PhaseOneFrozenRun::set_first_admission_record(uint64_t value) {
+  _internal_set_first_admission_record(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneFrozenRun.first_admission_record)
+}
+
+// .PB.BattleInternal.PhaseOnePriorRelease prior_release = 19;
+inline bool PhaseOneFrozenRun::_internal_has_prior_release() const {
+  return history_case() == kPriorRelease;
+}
+inline bool PhaseOneFrozenRun::has_prior_release() const {
+  return _internal_has_prior_release();
+}
+inline void PhaseOneFrozenRun::set_has_prior_release() {
+  _impl_._oneof_case_[0] = kPriorRelease;
+}
+inline void PhaseOneFrozenRun::clear_prior_release() {
+  if (_internal_has_prior_release()) {
+    if (GetArenaForAllocation() == nullptr) {
+      delete _impl_.history_.prior_release_;
+    }
+    clear_has_history();
+  }
+}
+inline ::PB::BattleInternal::PhaseOnePriorRelease* PhaseOneFrozenRun::release_prior_release() {
+  // @@protoc_insertion_point(field_release:PB.BattleInternal.PhaseOneFrozenRun.prior_release)
+  if (_internal_has_prior_release()) {
+    clear_has_history();
+    ::PB::BattleInternal::PhaseOnePriorRelease* temp = _impl_.history_.prior_release_;
+    if (GetArenaForAllocation() != nullptr) {
+      temp = ::PROTOBUF_NAMESPACE_ID::internal::DuplicateIfNonNull(temp);
+    }
+    _impl_.history_.prior_release_ = nullptr;
+    return temp;
+  } else {
+    return nullptr;
+  }
+}
+inline const ::PB::BattleInternal::PhaseOnePriorRelease& PhaseOneFrozenRun::_internal_prior_release() const {
+  return _internal_has_prior_release()
+      ? *_impl_.history_.prior_release_
+      : reinterpret_cast< ::PB::BattleInternal::PhaseOnePriorRelease&>(::PB::BattleInternal::_PhaseOnePriorRelease_default_instance_);
+}
+inline const ::PB::BattleInternal::PhaseOnePriorRelease& PhaseOneFrozenRun::prior_release() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneFrozenRun.prior_release)
+  return _internal_prior_release();
+}
+inline ::PB::BattleInternal::PhaseOnePriorRelease* PhaseOneFrozenRun::unsafe_arena_release_prior_release() {
+  // @@protoc_insertion_point(field_unsafe_arena_release:PB.BattleInternal.PhaseOneFrozenRun.prior_release)
+  if (_internal_has_prior_release()) {
+    clear_has_history();
+    ::PB::BattleInternal::PhaseOnePriorRelease* temp = _impl_.history_.prior_release_;
+    _impl_.history_.prior_release_ = nullptr;
+    return temp;
+  } else {
+    return nullptr;
+  }
+}
+inline void PhaseOneFrozenRun::unsafe_arena_set_allocated_prior_release(::PB::BattleInternal::PhaseOnePriorRelease* prior_release) {
+  clear_history();
+  if (prior_release) {
+    set_has_prior_release();
+    _impl_.history_.prior_release_ = prior_release;
+  }
+  // @@protoc_insertion_point(field_unsafe_arena_set_allocated:PB.BattleInternal.PhaseOneFrozenRun.prior_release)
+}
+inline ::PB::BattleInternal::PhaseOnePriorRelease* PhaseOneFrozenRun::_internal_mutable_prior_release() {
+  if (!_internal_has_prior_release()) {
+    clear_history();
+    set_has_prior_release();
+    _impl_.history_.prior_release_ = CreateMaybeMessage< ::PB::BattleInternal::PhaseOnePriorRelease >(GetArenaForAllocation());
+  }
+  return _impl_.history_.prior_release_;
+}
+inline ::PB::BattleInternal::PhaseOnePriorRelease* PhaseOneFrozenRun::mutable_prior_release() {
+  ::PB::BattleInternal::PhaseOnePriorRelease* _msg = _internal_mutable_prior_release();
+  // @@protoc_insertion_point(field_mutable:PB.BattleInternal.PhaseOneFrozenRun.prior_release)
+  return _msg;
+}
+
+// optional bytes player_spec = 20;
+inline bool PhaseOneFrozenRun::_internal_has_player_spec() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000004u) != 0;
+  return value;
+}
+inline bool PhaseOneFrozenRun::has_player_spec() const {
+  return _internal_has_player_spec();
+}
+inline void PhaseOneFrozenRun::clear_player_spec() {
+  _impl_.player_spec_.ClearToEmpty();
+  _impl_._has_bits_[0] &= ~0x00000004u;
+}
+inline const std::string& PhaseOneFrozenRun::player_spec() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneFrozenRun.player_spec)
+  return _internal_player_spec();
+}
+template <typename ArgT0, typename... ArgT>
+inline PROTOBUF_ALWAYS_INLINE
+void PhaseOneFrozenRun::set_player_spec(ArgT0&& arg0, ArgT... args) {
+ _impl_._has_bits_[0] |= 0x00000004u;
+ _impl_.player_spec_.SetBytes(static_cast<ArgT0 &&>(arg0), args..., GetArenaForAllocation());
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneFrozenRun.player_spec)
+}
+inline std::string* PhaseOneFrozenRun::mutable_player_spec() {
+  std::string* _s = _internal_mutable_player_spec();
+  // @@protoc_insertion_point(field_mutable:PB.BattleInternal.PhaseOneFrozenRun.player_spec)
+  return _s;
+}
+inline const std::string& PhaseOneFrozenRun::_internal_player_spec() const {
+  return _impl_.player_spec_.Get();
+}
+inline void PhaseOneFrozenRun::_internal_set_player_spec(const std::string& value) {
+  _impl_._has_bits_[0] |= 0x00000004u;
+  _impl_.player_spec_.Set(value, GetArenaForAllocation());
+}
+inline std::string* PhaseOneFrozenRun::_internal_mutable_player_spec() {
+  _impl_._has_bits_[0] |= 0x00000004u;
+  return _impl_.player_spec_.Mutable(GetArenaForAllocation());
+}
+inline std::string* PhaseOneFrozenRun::release_player_spec() {
+  // @@protoc_insertion_point(field_release:PB.BattleInternal.PhaseOneFrozenRun.player_spec)
+  if (!_internal_has_player_spec()) {
+    return nullptr;
+  }
+  _impl_._has_bits_[0] &= ~0x00000004u;
+  auto* p = _impl_.player_spec_.Release();
+#ifdef PROTOBUF_FORCE_COPY_DEFAULT_STRING
+  if (_impl_.player_spec_.IsDefault()) {
+    _impl_.player_spec_.Set("", GetArenaForAllocation());
+  }
+#endif // PROTOBUF_FORCE_COPY_DEFAULT_STRING
+  return p;
+}
+inline void PhaseOneFrozenRun::set_allocated_player_spec(std::string* player_spec) {
+  if (player_spec != nullptr) {
+    _impl_._has_bits_[0] |= 0x00000004u;
+  } else {
+    _impl_._has_bits_[0] &= ~0x00000004u;
+  }
+  _impl_.player_spec_.SetAllocated(player_spec, GetArenaForAllocation());
+#ifdef PROTOBUF_FORCE_COPY_DEFAULT_STRING
+  if (_impl_.player_spec_.IsDefault()) {
+    _impl_.player_spec_.Set("", GetArenaForAllocation());
+  }
+#endif // PROTOBUF_FORCE_COPY_DEFAULT_STRING
+  // @@protoc_insertion_point(field_set_allocated:PB.BattleInternal.PhaseOneFrozenRun.player_spec)
+}
+
+inline bool PhaseOneFrozenRun::has_history() const {
+  return history_case() != HISTORY_NOT_SET;
+}
+inline void PhaseOneFrozenRun::clear_has_history() {
+  _impl_._oneof_case_[0] = HISTORY_NOT_SET;
+}
+inline PhaseOneFrozenRun::HistoryCase PhaseOneFrozenRun::history_case() const {
+  return PhaseOneFrozenRun::HistoryCase(_impl_._oneof_case_[0]);
+}
+// -------------------------------------------------------------------
+
+// PhaseOneOpening
+
+// .PB.BattleInternal.PhaseOneFrozenRun run = 1;
+inline bool PhaseOneOpening::_internal_has_run() const {
+  return this != internal_default_instance() && _impl_.run_ != nullptr;
+}
+inline bool PhaseOneOpening::has_run() const {
+  return _internal_has_run();
+}
+inline void PhaseOneOpening::clear_run() {
+  if (GetArenaForAllocation() == nullptr && _impl_.run_ != nullptr) {
+    delete _impl_.run_;
+  }
+  _impl_.run_ = nullptr;
+}
+inline const ::PB::BattleInternal::PhaseOneFrozenRun& PhaseOneOpening::_internal_run() const {
+  const ::PB::BattleInternal::PhaseOneFrozenRun* p = _impl_.run_;
+  return p != nullptr ? *p : reinterpret_cast<const ::PB::BattleInternal::PhaseOneFrozenRun&>(
+      ::PB::BattleInternal::_PhaseOneFrozenRun_default_instance_);
+}
+inline const ::PB::BattleInternal::PhaseOneFrozenRun& PhaseOneOpening::run() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneOpening.run)
+  return _internal_run();
+}
+inline void PhaseOneOpening::unsafe_arena_set_allocated_run(
+    ::PB::BattleInternal::PhaseOneFrozenRun* run) {
+  if (GetArenaForAllocation() == nullptr) {
+    delete reinterpret_cast<::PROTOBUF_NAMESPACE_ID::MessageLite*>(_impl_.run_);
+  }
+  _impl_.run_ = run;
+  if (run) {
+    
+  } else {
+    
+  }
+  // @@protoc_insertion_point(field_unsafe_arena_set_allocated:PB.BattleInternal.PhaseOneOpening.run)
+}
+inline ::PB::BattleInternal::PhaseOneFrozenRun* PhaseOneOpening::release_run() {
+  
+  ::PB::BattleInternal::PhaseOneFrozenRun* temp = _impl_.run_;
+  _impl_.run_ = nullptr;
+#ifdef PROTOBUF_FORCE_COPY_IN_RELEASE
+  auto* old =  reinterpret_cast<::PROTOBUF_NAMESPACE_ID::MessageLite*>(temp);
+  temp = ::PROTOBUF_NAMESPACE_ID::internal::DuplicateIfNonNull(temp);
+  if (GetArenaForAllocation() == nullptr) { delete old; }
+#else  // PROTOBUF_FORCE_COPY_IN_RELEASE
+  if (GetArenaForAllocation() != nullptr) {
+    temp = ::PROTOBUF_NAMESPACE_ID::internal::DuplicateIfNonNull(temp);
+  }
+#endif  // !PROTOBUF_FORCE_COPY_IN_RELEASE
+  return temp;
+}
+inline ::PB::BattleInternal::PhaseOneFrozenRun* PhaseOneOpening::unsafe_arena_release_run() {
+  // @@protoc_insertion_point(field_release:PB.BattleInternal.PhaseOneOpening.run)
+  
+  ::PB::BattleInternal::PhaseOneFrozenRun* temp = _impl_.run_;
+  _impl_.run_ = nullptr;
+  return temp;
+}
+inline ::PB::BattleInternal::PhaseOneFrozenRun* PhaseOneOpening::_internal_mutable_run() {
+  
+  if (_impl_.run_ == nullptr) {
+    auto* p = CreateMaybeMessage<::PB::BattleInternal::PhaseOneFrozenRun>(GetArenaForAllocation());
+    _impl_.run_ = p;
+  }
+  return _impl_.run_;
+}
+inline ::PB::BattleInternal::PhaseOneFrozenRun* PhaseOneOpening::mutable_run() {
+  ::PB::BattleInternal::PhaseOneFrozenRun* _msg = _internal_mutable_run();
+  // @@protoc_insertion_point(field_mutable:PB.BattleInternal.PhaseOneOpening.run)
+  return _msg;
+}
+inline void PhaseOneOpening::set_allocated_run(::PB::BattleInternal::PhaseOneFrozenRun* run) {
+  ::PROTOBUF_NAMESPACE_ID::Arena* message_arena = GetArenaForAllocation();
+  if (message_arena == nullptr) {
+    delete _impl_.run_;
+  }
+  if (run) {
+    ::PROTOBUF_NAMESPACE_ID::Arena* submessage_arena =
+        ::PROTOBUF_NAMESPACE_ID::Arena::InternalGetOwningArena(run);
+    if (message_arena != submessage_arena) {
+      run = ::PROTOBUF_NAMESPACE_ID::internal::GetOwnedMessage(
+          message_arena, run, submessage_arena);
+    }
+    
+  } else {
+    
+  }
+  _impl_.run_ = run;
+  // @@protoc_insertion_point(field_set_allocated:PB.BattleInternal.PhaseOneOpening.run)
+}
+
+// .PB.BattleInternal.BattleCreateReq create = 2;
+inline bool PhaseOneOpening::_internal_has_create() const {
+  return this != internal_default_instance() && _impl_.create_ != nullptr;
+}
+inline bool PhaseOneOpening::has_create() const {
+  return _internal_has_create();
+}
+inline void PhaseOneOpening::clear_create() {
+  if (GetArenaForAllocation() == nullptr && _impl_.create_ != nullptr) {
+    delete _impl_.create_;
+  }
+  _impl_.create_ = nullptr;
+}
+inline const ::PB::BattleInternal::BattleCreateReq& PhaseOneOpening::_internal_create() const {
+  const ::PB::BattleInternal::BattleCreateReq* p = _impl_.create_;
+  return p != nullptr ? *p : reinterpret_cast<const ::PB::BattleInternal::BattleCreateReq&>(
+      ::PB::BattleInternal::_BattleCreateReq_default_instance_);
+}
+inline const ::PB::BattleInternal::BattleCreateReq& PhaseOneOpening::create() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneOpening.create)
+  return _internal_create();
+}
+inline void PhaseOneOpening::unsafe_arena_set_allocated_create(
+    ::PB::BattleInternal::BattleCreateReq* create) {
+  if (GetArenaForAllocation() == nullptr) {
+    delete reinterpret_cast<::PROTOBUF_NAMESPACE_ID::MessageLite*>(_impl_.create_);
+  }
+  _impl_.create_ = create;
+  if (create) {
+    
+  } else {
+    
+  }
+  // @@protoc_insertion_point(field_unsafe_arena_set_allocated:PB.BattleInternal.PhaseOneOpening.create)
+}
+inline ::PB::BattleInternal::BattleCreateReq* PhaseOneOpening::release_create() {
+  
+  ::PB::BattleInternal::BattleCreateReq* temp = _impl_.create_;
+  _impl_.create_ = nullptr;
+#ifdef PROTOBUF_FORCE_COPY_IN_RELEASE
+  auto* old =  reinterpret_cast<::PROTOBUF_NAMESPACE_ID::MessageLite*>(temp);
+  temp = ::PROTOBUF_NAMESPACE_ID::internal::DuplicateIfNonNull(temp);
+  if (GetArenaForAllocation() == nullptr) { delete old; }
+#else  // PROTOBUF_FORCE_COPY_IN_RELEASE
+  if (GetArenaForAllocation() != nullptr) {
+    temp = ::PROTOBUF_NAMESPACE_ID::internal::DuplicateIfNonNull(temp);
+  }
+#endif  // !PROTOBUF_FORCE_COPY_IN_RELEASE
+  return temp;
+}
+inline ::PB::BattleInternal::BattleCreateReq* PhaseOneOpening::unsafe_arena_release_create() {
+  // @@protoc_insertion_point(field_release:PB.BattleInternal.PhaseOneOpening.create)
+  
+  ::PB::BattleInternal::BattleCreateReq* temp = _impl_.create_;
+  _impl_.create_ = nullptr;
+  return temp;
+}
+inline ::PB::BattleInternal::BattleCreateReq* PhaseOneOpening::_internal_mutable_create() {
+  
+  if (_impl_.create_ == nullptr) {
+    auto* p = CreateMaybeMessage<::PB::BattleInternal::BattleCreateReq>(GetArenaForAllocation());
+    _impl_.create_ = p;
+  }
+  return _impl_.create_;
+}
+inline ::PB::BattleInternal::BattleCreateReq* PhaseOneOpening::mutable_create() {
+  ::PB::BattleInternal::BattleCreateReq* _msg = _internal_mutable_create();
+  // @@protoc_insertion_point(field_mutable:PB.BattleInternal.PhaseOneOpening.create)
+  return _msg;
+}
+inline void PhaseOneOpening::set_allocated_create(::PB::BattleInternal::BattleCreateReq* create) {
+  ::PROTOBUF_NAMESPACE_ID::Arena* message_arena = GetArenaForAllocation();
+  if (message_arena == nullptr) {
+    delete _impl_.create_;
+  }
+  if (create) {
+    ::PROTOBUF_NAMESPACE_ID::Arena* submessage_arena =
+        ::PROTOBUF_NAMESPACE_ID::Arena::InternalGetOwningArena(create);
+    if (message_arena != submessage_arena) {
+      create = ::PROTOBUF_NAMESPACE_ID::internal::GetOwnedMessage(
+          message_arena, create, submessage_arena);
+    }
+    
+  } else {
+    
+  }
+  _impl_.create_ = create;
+  // @@protoc_insertion_point(field_set_allocated:PB.BattleInternal.PhaseOneOpening.create)
+}
+
+// optional bool pvp = 3;
+inline bool PhaseOneOpening::_internal_has_pvp() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000001u) != 0;
+  return value;
+}
+inline bool PhaseOneOpening::has_pvp() const {
+  return _internal_has_pvp();
+}
+inline void PhaseOneOpening::clear_pvp() {
+  _impl_.pvp_ = false;
+  _impl_._has_bits_[0] &= ~0x00000001u;
+}
+inline bool PhaseOneOpening::_internal_pvp() const {
+  return _impl_.pvp_;
+}
+inline bool PhaseOneOpening::pvp() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneOpening.pvp)
+  return _internal_pvp();
+}
+inline void PhaseOneOpening::_internal_set_pvp(bool value) {
+  _impl_._has_bits_[0] |= 0x00000001u;
+  _impl_.pvp_ = value;
+}
+inline void PhaseOneOpening::set_pvp(bool value) {
+  _internal_set_pvp(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneOpening.pvp)
+}
+
+// -------------------------------------------------------------------
+
+// PhaseOneVictorySeat
+
+// optional int64 player_id = 1;
+inline bool PhaseOneVictorySeat::_internal_has_player_id() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000001u) != 0;
+  return value;
+}
+inline bool PhaseOneVictorySeat::has_player_id() const {
+  return _internal_has_player_id();
+}
+inline void PhaseOneVictorySeat::clear_player_id() {
+  _impl_.player_id_ = int64_t{0};
+  _impl_._has_bits_[0] &= ~0x00000001u;
+}
+inline int64_t PhaseOneVictorySeat::_internal_player_id() const {
+  return _impl_.player_id_;
+}
+inline int64_t PhaseOneVictorySeat::player_id() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneVictorySeat.player_id)
+  return _internal_player_id();
+}
+inline void PhaseOneVictorySeat::_internal_set_player_id(int64_t value) {
+  _impl_._has_bits_[0] |= 0x00000001u;
+  _impl_.player_id_ = value;
+}
+inline void PhaseOneVictorySeat::set_player_id(int64_t value) {
+  _internal_set_player_id(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneVictorySeat.player_id)
+}
+
+// optional int64 character_id = 2;
+inline bool PhaseOneVictorySeat::_internal_has_character_id() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000002u) != 0;
+  return value;
+}
+inline bool PhaseOneVictorySeat::has_character_id() const {
+  return _internal_has_character_id();
+}
+inline void PhaseOneVictorySeat::clear_character_id() {
+  _impl_.character_id_ = int64_t{0};
+  _impl_._has_bits_[0] &= ~0x00000002u;
+}
+inline int64_t PhaseOneVictorySeat::_internal_character_id() const {
+  return _impl_.character_id_;
+}
+inline int64_t PhaseOneVictorySeat::character_id() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneVictorySeat.character_id)
+  return _internal_character_id();
+}
+inline void PhaseOneVictorySeat::_internal_set_character_id(int64_t value) {
+  _impl_._has_bits_[0] |= 0x00000002u;
+  _impl_.character_id_ = value;
+}
+inline void PhaseOneVictorySeat::set_character_id(int64_t value) {
+  _internal_set_character_id(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneVictorySeat.character_id)
+}
+
+// optional int32 slot = 3;
+inline bool PhaseOneVictorySeat::_internal_has_slot() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000004u) != 0;
+  return value;
+}
+inline bool PhaseOneVictorySeat::has_slot() const {
+  return _internal_has_slot();
+}
+inline void PhaseOneVictorySeat::clear_slot() {
+  _impl_.slot_ = 0;
+  _impl_._has_bits_[0] &= ~0x00000004u;
+}
+inline int32_t PhaseOneVictorySeat::_internal_slot() const {
+  return _impl_.slot_;
+}
+inline int32_t PhaseOneVictorySeat::slot() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneVictorySeat.slot)
+  return _internal_slot();
+}
+inline void PhaseOneVictorySeat::_internal_set_slot(int32_t value) {
+  _impl_._has_bits_[0] |= 0x00000004u;
+  _impl_.slot_ = value;
+}
+inline void PhaseOneVictorySeat::set_slot(int32_t value) {
+  _internal_set_slot(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneVictorySeat.slot)
+}
+
+// optional bool present_at_lock = 4;
+inline bool PhaseOneVictorySeat::_internal_has_present_at_lock() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000008u) != 0;
+  return value;
+}
+inline bool PhaseOneVictorySeat::has_present_at_lock() const {
+  return _internal_has_present_at_lock();
+}
+inline void PhaseOneVictorySeat::clear_present_at_lock() {
+  _impl_.present_at_lock_ = false;
+  _impl_._has_bits_[0] &= ~0x00000008u;
+}
+inline bool PhaseOneVictorySeat::_internal_present_at_lock() const {
+  return _impl_.present_at_lock_;
+}
+inline bool PhaseOneVictorySeat::present_at_lock() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneVictorySeat.present_at_lock)
+  return _internal_present_at_lock();
+}
+inline void PhaseOneVictorySeat::_internal_set_present_at_lock(bool value) {
+  _impl_._has_bits_[0] |= 0x00000008u;
+  _impl_.present_at_lock_ = value;
+}
+inline void PhaseOneVictorySeat::set_present_at_lock(bool value) {
+  _internal_set_present_at_lock(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneVictorySeat.present_at_lock)
+}
+
+// -------------------------------------------------------------------
+
+// PhaseOneVictory
+
+// optional uint64 lock_frame = 1;
+inline bool PhaseOneVictory::_internal_has_lock_frame() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000001u) != 0;
+  return value;
+}
+inline bool PhaseOneVictory::has_lock_frame() const {
+  return _internal_has_lock_frame();
+}
+inline void PhaseOneVictory::clear_lock_frame() {
+  _impl_.lock_frame_ = uint64_t{0u};
+  _impl_._has_bits_[0] &= ~0x00000001u;
+}
+inline uint64_t PhaseOneVictory::_internal_lock_frame() const {
+  return _impl_.lock_frame_;
+}
+inline uint64_t PhaseOneVictory::lock_frame() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneVictory.lock_frame)
+  return _internal_lock_frame();
+}
+inline void PhaseOneVictory::_internal_set_lock_frame(uint64_t value) {
+  _impl_._has_bits_[0] |= 0x00000001u;
+  _impl_.lock_frame_ = value;
+}
+inline void PhaseOneVictory::set_lock_frame(uint64_t value) {
+  _internal_set_lock_frame(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneVictory.lock_frame)
+}
+
+// repeated .PB.BattleInternal.PhaseOneVictorySeat seats = 2;
+inline int PhaseOneVictory::_internal_seats_size() const {
+  return _impl_.seats_.size();
+}
+inline int PhaseOneVictory::seats_size() const {
+  return _internal_seats_size();
+}
+inline void PhaseOneVictory::clear_seats() {
+  _impl_.seats_.Clear();
+}
+inline ::PB::BattleInternal::PhaseOneVictorySeat* PhaseOneVictory::mutable_seats(int index) {
+  // @@protoc_insertion_point(field_mutable:PB.BattleInternal.PhaseOneVictory.seats)
+  return _impl_.seats_.Mutable(index);
+}
+inline ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::BattleInternal::PhaseOneVictorySeat >*
+PhaseOneVictory::mutable_seats() {
+  // @@protoc_insertion_point(field_mutable_list:PB.BattleInternal.PhaseOneVictory.seats)
+  return &_impl_.seats_;
+}
+inline const ::PB::BattleInternal::PhaseOneVictorySeat& PhaseOneVictory::_internal_seats(int index) const {
+  return _impl_.seats_.Get(index);
+}
+inline const ::PB::BattleInternal::PhaseOneVictorySeat& PhaseOneVictory::seats(int index) const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneVictory.seats)
+  return _internal_seats(index);
+}
+inline ::PB::BattleInternal::PhaseOneVictorySeat* PhaseOneVictory::_internal_add_seats() {
+  return _impl_.seats_.Add();
+}
+inline ::PB::BattleInternal::PhaseOneVictorySeat* PhaseOneVictory::add_seats() {
+  ::PB::BattleInternal::PhaseOneVictorySeat* _add = _internal_add_seats();
+  // @@protoc_insertion_point(field_add:PB.BattleInternal.PhaseOneVictory.seats)
+  return _add;
+}
+inline const ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::BattleInternal::PhaseOneVictorySeat >&
+PhaseOneVictory::seats() const {
+  // @@protoc_insertion_point(field_list:PB.BattleInternal.PhaseOneVictory.seats)
+  return _impl_.seats_;
+}
+
+// -------------------------------------------------------------------
+
+// PhaseOneFailure
+
+// -------------------------------------------------------------------
+
+// PhaseOneAborted
+
+// -------------------------------------------------------------------
+
+// PhaseOneTerminal
+
+// optional uint64 decision_frame = 1;
+inline bool PhaseOneTerminal::_internal_has_decision_frame() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000001u) != 0;
+  return value;
+}
+inline bool PhaseOneTerminal::has_decision_frame() const {
+  return _internal_has_decision_frame();
+}
+inline void PhaseOneTerminal::clear_decision_frame() {
+  _impl_.decision_frame_ = uint64_t{0u};
+  _impl_._has_bits_[0] &= ~0x00000001u;
+}
+inline uint64_t PhaseOneTerminal::_internal_decision_frame() const {
+  return _impl_.decision_frame_;
+}
+inline uint64_t PhaseOneTerminal::decision_frame() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneTerminal.decision_frame)
+  return _internal_decision_frame();
+}
+inline void PhaseOneTerminal::_internal_set_decision_frame(uint64_t value) {
+  _impl_._has_bits_[0] |= 0x00000001u;
+  _impl_.decision_frame_ = value;
+}
+inline void PhaseOneTerminal::set_decision_frame(uint64_t value) {
+  _internal_set_decision_frame(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneTerminal.decision_frame)
+}
+
+// .PB.BattleInternal.PhaseOneVictory victory = 2;
+inline bool PhaseOneTerminal::_internal_has_victory() const {
+  return outcome_case() == kVictory;
+}
+inline bool PhaseOneTerminal::has_victory() const {
+  return _internal_has_victory();
+}
+inline void PhaseOneTerminal::set_has_victory() {
+  _impl_._oneof_case_[0] = kVictory;
+}
+inline void PhaseOneTerminal::clear_victory() {
+  if (_internal_has_victory()) {
+    if (GetArenaForAllocation() == nullptr) {
+      delete _impl_.outcome_.victory_;
+    }
+    clear_has_outcome();
+  }
+}
+inline ::PB::BattleInternal::PhaseOneVictory* PhaseOneTerminal::release_victory() {
+  // @@protoc_insertion_point(field_release:PB.BattleInternal.PhaseOneTerminal.victory)
+  if (_internal_has_victory()) {
+    clear_has_outcome();
+    ::PB::BattleInternal::PhaseOneVictory* temp = _impl_.outcome_.victory_;
+    if (GetArenaForAllocation() != nullptr) {
+      temp = ::PROTOBUF_NAMESPACE_ID::internal::DuplicateIfNonNull(temp);
+    }
+    _impl_.outcome_.victory_ = nullptr;
+    return temp;
+  } else {
+    return nullptr;
+  }
+}
+inline const ::PB::BattleInternal::PhaseOneVictory& PhaseOneTerminal::_internal_victory() const {
+  return _internal_has_victory()
+      ? *_impl_.outcome_.victory_
+      : reinterpret_cast< ::PB::BattleInternal::PhaseOneVictory&>(::PB::BattleInternal::_PhaseOneVictory_default_instance_);
+}
+inline const ::PB::BattleInternal::PhaseOneVictory& PhaseOneTerminal::victory() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneTerminal.victory)
+  return _internal_victory();
+}
+inline ::PB::BattleInternal::PhaseOneVictory* PhaseOneTerminal::unsafe_arena_release_victory() {
+  // @@protoc_insertion_point(field_unsafe_arena_release:PB.BattleInternal.PhaseOneTerminal.victory)
+  if (_internal_has_victory()) {
+    clear_has_outcome();
+    ::PB::BattleInternal::PhaseOneVictory* temp = _impl_.outcome_.victory_;
+    _impl_.outcome_.victory_ = nullptr;
+    return temp;
+  } else {
+    return nullptr;
+  }
+}
+inline void PhaseOneTerminal::unsafe_arena_set_allocated_victory(::PB::BattleInternal::PhaseOneVictory* victory) {
+  clear_outcome();
+  if (victory) {
+    set_has_victory();
+    _impl_.outcome_.victory_ = victory;
+  }
+  // @@protoc_insertion_point(field_unsafe_arena_set_allocated:PB.BattleInternal.PhaseOneTerminal.victory)
+}
+inline ::PB::BattleInternal::PhaseOneVictory* PhaseOneTerminal::_internal_mutable_victory() {
+  if (!_internal_has_victory()) {
+    clear_outcome();
+    set_has_victory();
+    _impl_.outcome_.victory_ = CreateMaybeMessage< ::PB::BattleInternal::PhaseOneVictory >(GetArenaForAllocation());
+  }
+  return _impl_.outcome_.victory_;
+}
+inline ::PB::BattleInternal::PhaseOneVictory* PhaseOneTerminal::mutable_victory() {
+  ::PB::BattleInternal::PhaseOneVictory* _msg = _internal_mutable_victory();
+  // @@protoc_insertion_point(field_mutable:PB.BattleInternal.PhaseOneTerminal.victory)
+  return _msg;
+}
+
+// .PB.BattleInternal.PhaseOneFailure failure = 3;
+inline bool PhaseOneTerminal::_internal_has_failure() const {
+  return outcome_case() == kFailure;
+}
+inline bool PhaseOneTerminal::has_failure() const {
+  return _internal_has_failure();
+}
+inline void PhaseOneTerminal::set_has_failure() {
+  _impl_._oneof_case_[0] = kFailure;
+}
+inline void PhaseOneTerminal::clear_failure() {
+  if (_internal_has_failure()) {
+    if (GetArenaForAllocation() == nullptr) {
+      delete _impl_.outcome_.failure_;
+    }
+    clear_has_outcome();
+  }
+}
+inline ::PB::BattleInternal::PhaseOneFailure* PhaseOneTerminal::release_failure() {
+  // @@protoc_insertion_point(field_release:PB.BattleInternal.PhaseOneTerminal.failure)
+  if (_internal_has_failure()) {
+    clear_has_outcome();
+    ::PB::BattleInternal::PhaseOneFailure* temp = _impl_.outcome_.failure_;
+    if (GetArenaForAllocation() != nullptr) {
+      temp = ::PROTOBUF_NAMESPACE_ID::internal::DuplicateIfNonNull(temp);
+    }
+    _impl_.outcome_.failure_ = nullptr;
+    return temp;
+  } else {
+    return nullptr;
+  }
+}
+inline const ::PB::BattleInternal::PhaseOneFailure& PhaseOneTerminal::_internal_failure() const {
+  return _internal_has_failure()
+      ? *_impl_.outcome_.failure_
+      : reinterpret_cast< ::PB::BattleInternal::PhaseOneFailure&>(::PB::BattleInternal::_PhaseOneFailure_default_instance_);
+}
+inline const ::PB::BattleInternal::PhaseOneFailure& PhaseOneTerminal::failure() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneTerminal.failure)
+  return _internal_failure();
+}
+inline ::PB::BattleInternal::PhaseOneFailure* PhaseOneTerminal::unsafe_arena_release_failure() {
+  // @@protoc_insertion_point(field_unsafe_arena_release:PB.BattleInternal.PhaseOneTerminal.failure)
+  if (_internal_has_failure()) {
+    clear_has_outcome();
+    ::PB::BattleInternal::PhaseOneFailure* temp = _impl_.outcome_.failure_;
+    _impl_.outcome_.failure_ = nullptr;
+    return temp;
+  } else {
+    return nullptr;
+  }
+}
+inline void PhaseOneTerminal::unsafe_arena_set_allocated_failure(::PB::BattleInternal::PhaseOneFailure* failure) {
+  clear_outcome();
+  if (failure) {
+    set_has_failure();
+    _impl_.outcome_.failure_ = failure;
+  }
+  // @@protoc_insertion_point(field_unsafe_arena_set_allocated:PB.BattleInternal.PhaseOneTerminal.failure)
+}
+inline ::PB::BattleInternal::PhaseOneFailure* PhaseOneTerminal::_internal_mutable_failure() {
+  if (!_internal_has_failure()) {
+    clear_outcome();
+    set_has_failure();
+    _impl_.outcome_.failure_ = CreateMaybeMessage< ::PB::BattleInternal::PhaseOneFailure >(GetArenaForAllocation());
+  }
+  return _impl_.outcome_.failure_;
+}
+inline ::PB::BattleInternal::PhaseOneFailure* PhaseOneTerminal::mutable_failure() {
+  ::PB::BattleInternal::PhaseOneFailure* _msg = _internal_mutable_failure();
+  // @@protoc_insertion_point(field_mutable:PB.BattleInternal.PhaseOneTerminal.failure)
+  return _msg;
+}
+
+// .PB.BattleInternal.PhaseOneAborted aborted = 4;
+inline bool PhaseOneTerminal::_internal_has_aborted() const {
+  return outcome_case() == kAborted;
+}
+inline bool PhaseOneTerminal::has_aborted() const {
+  return _internal_has_aborted();
+}
+inline void PhaseOneTerminal::set_has_aborted() {
+  _impl_._oneof_case_[0] = kAborted;
+}
+inline void PhaseOneTerminal::clear_aborted() {
+  if (_internal_has_aborted()) {
+    if (GetArenaForAllocation() == nullptr) {
+      delete _impl_.outcome_.aborted_;
+    }
+    clear_has_outcome();
+  }
+}
+inline ::PB::BattleInternal::PhaseOneAborted* PhaseOneTerminal::release_aborted() {
+  // @@protoc_insertion_point(field_release:PB.BattleInternal.PhaseOneTerminal.aborted)
+  if (_internal_has_aborted()) {
+    clear_has_outcome();
+    ::PB::BattleInternal::PhaseOneAborted* temp = _impl_.outcome_.aborted_;
+    if (GetArenaForAllocation() != nullptr) {
+      temp = ::PROTOBUF_NAMESPACE_ID::internal::DuplicateIfNonNull(temp);
+    }
+    _impl_.outcome_.aborted_ = nullptr;
+    return temp;
+  } else {
+    return nullptr;
+  }
+}
+inline const ::PB::BattleInternal::PhaseOneAborted& PhaseOneTerminal::_internal_aborted() const {
+  return _internal_has_aborted()
+      ? *_impl_.outcome_.aborted_
+      : reinterpret_cast< ::PB::BattleInternal::PhaseOneAborted&>(::PB::BattleInternal::_PhaseOneAborted_default_instance_);
+}
+inline const ::PB::BattleInternal::PhaseOneAborted& PhaseOneTerminal::aborted() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneTerminal.aborted)
+  return _internal_aborted();
+}
+inline ::PB::BattleInternal::PhaseOneAborted* PhaseOneTerminal::unsafe_arena_release_aborted() {
+  // @@protoc_insertion_point(field_unsafe_arena_release:PB.BattleInternal.PhaseOneTerminal.aborted)
+  if (_internal_has_aborted()) {
+    clear_has_outcome();
+    ::PB::BattleInternal::PhaseOneAborted* temp = _impl_.outcome_.aborted_;
+    _impl_.outcome_.aborted_ = nullptr;
+    return temp;
+  } else {
+    return nullptr;
+  }
+}
+inline void PhaseOneTerminal::unsafe_arena_set_allocated_aborted(::PB::BattleInternal::PhaseOneAborted* aborted) {
+  clear_outcome();
+  if (aborted) {
+    set_has_aborted();
+    _impl_.outcome_.aborted_ = aborted;
+  }
+  // @@protoc_insertion_point(field_unsafe_arena_set_allocated:PB.BattleInternal.PhaseOneTerminal.aborted)
+}
+inline ::PB::BattleInternal::PhaseOneAborted* PhaseOneTerminal::_internal_mutable_aborted() {
+  if (!_internal_has_aborted()) {
+    clear_outcome();
+    set_has_aborted();
+    _impl_.outcome_.aborted_ = CreateMaybeMessage< ::PB::BattleInternal::PhaseOneAborted >(GetArenaForAllocation());
+  }
+  return _impl_.outcome_.aborted_;
+}
+inline ::PB::BattleInternal::PhaseOneAborted* PhaseOneTerminal::mutable_aborted() {
+  ::PB::BattleInternal::PhaseOneAborted* _msg = _internal_mutable_aborted();
+  // @@protoc_insertion_point(field_mutable:PB.BattleInternal.PhaseOneTerminal.aborted)
+  return _msg;
+}
+
+inline bool PhaseOneTerminal::has_outcome() const {
+  return outcome_case() != OUTCOME_NOT_SET;
+}
+inline void PhaseOneTerminal::clear_has_outcome() {
+  _impl_._oneof_case_[0] = OUTCOME_NOT_SET;
+}
+inline PhaseOneTerminal::OutcomeCase PhaseOneTerminal::outcome_case() const {
+  return PhaseOneTerminal::OutcomeCase(_impl_._oneof_case_[0]);
+}
+// -------------------------------------------------------------------
+
+// PhaseOneZeroReadback
+
+// optional uint64 frame = 1;
+inline bool PhaseOneZeroReadback::_internal_has_frame() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000001u) != 0;
+  return value;
+}
+inline bool PhaseOneZeroReadback::has_frame() const {
+  return _internal_has_frame();
+}
+inline void PhaseOneZeroReadback::clear_frame() {
+  _impl_.frame_ = uint64_t{0u};
+  _impl_._has_bits_[0] &= ~0x00000001u;
+}
+inline uint64_t PhaseOneZeroReadback::_internal_frame() const {
+  return _impl_.frame_;
+}
+inline uint64_t PhaseOneZeroReadback::frame() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneZeroReadback.frame)
+  return _internal_frame();
+}
+inline void PhaseOneZeroReadback::_internal_set_frame(uint64_t value) {
+  _impl_._has_bits_[0] |= 0x00000001u;
+  _impl_.frame_ = value;
+}
+inline void PhaseOneZeroReadback::set_frame(uint64_t value) {
+  _internal_set_frame(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneZeroReadback.frame)
+}
+
+// repeated int32 rooms = 2;
+inline int PhaseOneZeroReadback::_internal_rooms_size() const {
+  return _impl_.rooms_.size();
+}
+inline int PhaseOneZeroReadback::rooms_size() const {
+  return _internal_rooms_size();
+}
+inline void PhaseOneZeroReadback::clear_rooms() {
+  _impl_.rooms_.Clear();
+}
+inline int32_t PhaseOneZeroReadback::_internal_rooms(int index) const {
+  return _impl_.rooms_.Get(index);
+}
+inline int32_t PhaseOneZeroReadback::rooms(int index) const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneZeroReadback.rooms)
+  return _internal_rooms(index);
+}
+inline void PhaseOneZeroReadback::set_rooms(int index, int32_t value) {
+  _impl_.rooms_.Set(index, value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneZeroReadback.rooms)
+}
+inline void PhaseOneZeroReadback::_internal_add_rooms(int32_t value) {
+  _impl_.rooms_.Add(value);
+}
+inline void PhaseOneZeroReadback::add_rooms(int32_t value) {
+  _internal_add_rooms(value);
+  // @@protoc_insertion_point(field_add:PB.BattleInternal.PhaseOneZeroReadback.rooms)
+}
+inline const ::PROTOBUF_NAMESPACE_ID::RepeatedField< int32_t >&
+PhaseOneZeroReadback::_internal_rooms() const {
+  return _impl_.rooms_;
+}
+inline const ::PROTOBUF_NAMESPACE_ID::RepeatedField< int32_t >&
+PhaseOneZeroReadback::rooms() const {
+  // @@protoc_insertion_point(field_list:PB.BattleInternal.PhaseOneZeroReadback.rooms)
+  return _internal_rooms();
+}
+inline ::PROTOBUF_NAMESPACE_ID::RepeatedField< int32_t >*
+PhaseOneZeroReadback::_internal_mutable_rooms() {
+  return &_impl_.rooms_;
+}
+inline ::PROTOBUF_NAMESPACE_ID::RepeatedField< int32_t >*
+PhaseOneZeroReadback::mutable_rooms() {
+  // @@protoc_insertion_point(field_mutable_list:PB.BattleInternal.PhaseOneZeroReadback.rooms)
+  return _internal_mutable_rooms();
+}
+
+// repeated int32 goods = 3;
+inline int PhaseOneZeroReadback::_internal_goods_size() const {
+  return _impl_.goods_.size();
+}
+inline int PhaseOneZeroReadback::goods_size() const {
+  return _internal_goods_size();
+}
+inline void PhaseOneZeroReadback::clear_goods() {
+  _impl_.goods_.Clear();
+}
+inline int32_t PhaseOneZeroReadback::_internal_goods(int index) const {
+  return _impl_.goods_.Get(index);
+}
+inline int32_t PhaseOneZeroReadback::goods(int index) const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneZeroReadback.goods)
+  return _internal_goods(index);
+}
+inline void PhaseOneZeroReadback::set_goods(int index, int32_t value) {
+  _impl_.goods_.Set(index, value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneZeroReadback.goods)
+}
+inline void PhaseOneZeroReadback::_internal_add_goods(int32_t value) {
+  _impl_.goods_.Add(value);
+}
+inline void PhaseOneZeroReadback::add_goods(int32_t value) {
+  _internal_add_goods(value);
+  // @@protoc_insertion_point(field_add:PB.BattleInternal.PhaseOneZeroReadback.goods)
+}
+inline const ::PROTOBUF_NAMESPACE_ID::RepeatedField< int32_t >&
+PhaseOneZeroReadback::_internal_goods() const {
+  return _impl_.goods_;
+}
+inline const ::PROTOBUF_NAMESPACE_ID::RepeatedField< int32_t >&
+PhaseOneZeroReadback::goods() const {
+  // @@protoc_insertion_point(field_list:PB.BattleInternal.PhaseOneZeroReadback.goods)
+  return _internal_goods();
+}
+inline ::PROTOBUF_NAMESPACE_ID::RepeatedField< int32_t >*
+PhaseOneZeroReadback::_internal_mutable_goods() {
+  return &_impl_.goods_;
+}
+inline ::PROTOBUF_NAMESPACE_ID::RepeatedField< int32_t >*
+PhaseOneZeroReadback::mutable_goods() {
+  // @@protoc_insertion_point(field_mutable_list:PB.BattleInternal.PhaseOneZeroReadback.goods)
+  return _internal_mutable_goods();
+}
+
+// optional uint64 generation_audit_record = 4;
+inline bool PhaseOneZeroReadback::_internal_has_generation_audit_record() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000002u) != 0;
+  return value;
+}
+inline bool PhaseOneZeroReadback::has_generation_audit_record() const {
+  return _internal_has_generation_audit_record();
+}
+inline void PhaseOneZeroReadback::clear_generation_audit_record() {
+  _impl_.generation_audit_record_ = uint64_t{0u};
+  _impl_._has_bits_[0] &= ~0x00000002u;
+}
+inline uint64_t PhaseOneZeroReadback::_internal_generation_audit_record() const {
+  return _impl_.generation_audit_record_;
+}
+inline uint64_t PhaseOneZeroReadback::generation_audit_record() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneZeroReadback.generation_audit_record)
+  return _internal_generation_audit_record();
+}
+inline void PhaseOneZeroReadback::_internal_set_generation_audit_record(uint64_t value) {
+  _impl_._has_bits_[0] |= 0x00000002u;
+  _impl_.generation_audit_record_ = value;
+}
+inline void PhaseOneZeroReadback::set_generation_audit_record(uint64_t value) {
+  _internal_set_generation_audit_record(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneZeroReadback.generation_audit_record)
+}
+
+// optional uint64 pickup_audit_record = 5;
+inline bool PhaseOneZeroReadback::_internal_has_pickup_audit_record() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000004u) != 0;
+  return value;
+}
+inline bool PhaseOneZeroReadback::has_pickup_audit_record() const {
+  return _internal_has_pickup_audit_record();
+}
+inline void PhaseOneZeroReadback::clear_pickup_audit_record() {
+  _impl_.pickup_audit_record_ = uint64_t{0u};
+  _impl_._has_bits_[0] &= ~0x00000004u;
+}
+inline uint64_t PhaseOneZeroReadback::_internal_pickup_audit_record() const {
+  return _impl_.pickup_audit_record_;
+}
+inline uint64_t PhaseOneZeroReadback::pickup_audit_record() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneZeroReadback.pickup_audit_record)
+  return _internal_pickup_audit_record();
+}
+inline void PhaseOneZeroReadback::_internal_set_pickup_audit_record(uint64_t value) {
+  _impl_._has_bits_[0] |= 0x00000004u;
+  _impl_.pickup_audit_record_ = value;
+}
+inline void PhaseOneZeroReadback::set_pickup_audit_record(uint64_t value) {
+  _internal_set_pickup_audit_record(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneZeroReadback.pickup_audit_record)
+}
+
+// optional uint64 authority_record = 6;
+inline bool PhaseOneZeroReadback::_internal_has_authority_record() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000008u) != 0;
+  return value;
+}
+inline bool PhaseOneZeroReadback::has_authority_record() const {
+  return _internal_has_authority_record();
+}
+inline void PhaseOneZeroReadback::clear_authority_record() {
+  _impl_.authority_record_ = uint64_t{0u};
+  _impl_._has_bits_[0] &= ~0x00000008u;
+}
+inline uint64_t PhaseOneZeroReadback::_internal_authority_record() const {
+  return _impl_.authority_record_;
+}
+inline uint64_t PhaseOneZeroReadback::authority_record() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneZeroReadback.authority_record)
+  return _internal_authority_record();
+}
+inline void PhaseOneZeroReadback::_internal_set_authority_record(uint64_t value) {
+  _impl_._has_bits_[0] |= 0x00000008u;
+  _impl_.authority_record_ = value;
+}
+inline void PhaseOneZeroReadback::set_authority_record(uint64_t value) {
+  _internal_set_authority_record(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneZeroReadback.authority_record)
+}
+
+// optional uint64 economic_generated = 7;
+inline bool PhaseOneZeroReadback::_internal_has_economic_generated() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000010u) != 0;
+  return value;
+}
+inline bool PhaseOneZeroReadback::has_economic_generated() const {
+  return _internal_has_economic_generated();
+}
+inline void PhaseOneZeroReadback::clear_economic_generated() {
+  _impl_.economic_generated_ = uint64_t{0u};
+  _impl_._has_bits_[0] &= ~0x00000010u;
+}
+inline uint64_t PhaseOneZeroReadback::_internal_economic_generated() const {
+  return _impl_.economic_generated_;
+}
+inline uint64_t PhaseOneZeroReadback::economic_generated() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneZeroReadback.economic_generated)
+  return _internal_economic_generated();
+}
+inline void PhaseOneZeroReadback::_internal_set_economic_generated(uint64_t value) {
+  _impl_._has_bits_[0] |= 0x00000010u;
+  _impl_.economic_generated_ = value;
+}
+inline void PhaseOneZeroReadback::set_economic_generated(uint64_t value) {
+  _internal_set_economic_generated(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneZeroReadback.economic_generated)
+}
+
+// optional uint64 economic_in_flight = 8;
+inline bool PhaseOneZeroReadback::_internal_has_economic_in_flight() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000020u) != 0;
+  return value;
+}
+inline bool PhaseOneZeroReadback::has_economic_in_flight() const {
+  return _internal_has_economic_in_flight();
+}
+inline void PhaseOneZeroReadback::clear_economic_in_flight() {
+  _impl_.economic_in_flight_ = uint64_t{0u};
+  _impl_._has_bits_[0] &= ~0x00000020u;
+}
+inline uint64_t PhaseOneZeroReadback::_internal_economic_in_flight() const {
+  return _impl_.economic_in_flight_;
+}
+inline uint64_t PhaseOneZeroReadback::economic_in_flight() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneZeroReadback.economic_in_flight)
+  return _internal_economic_in_flight();
+}
+inline void PhaseOneZeroReadback::_internal_set_economic_in_flight(uint64_t value) {
+  _impl_._has_bits_[0] |= 0x00000020u;
+  _impl_.economic_in_flight_ = value;
+}
+inline void PhaseOneZeroReadback::set_economic_in_flight(uint64_t value) {
+  _internal_set_economic_in_flight(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneZeroReadback.economic_in_flight)
+}
+
+// optional uint64 final_entry = 9;
+inline bool PhaseOneZeroReadback::_internal_has_final_entry() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000040u) != 0;
+  return value;
+}
+inline bool PhaseOneZeroReadback::has_final_entry() const {
+  return _internal_has_final_entry();
+}
+inline void PhaseOneZeroReadback::clear_final_entry() {
+  _impl_.final_entry_ = uint64_t{0u};
+  _impl_._has_bits_[0] &= ~0x00000040u;
+}
+inline uint64_t PhaseOneZeroReadback::_internal_final_entry() const {
+  return _impl_.final_entry_;
+}
+inline uint64_t PhaseOneZeroReadback::final_entry() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneZeroReadback.final_entry)
+  return _internal_final_entry();
+}
+inline void PhaseOneZeroReadback::_internal_set_final_entry(uint64_t value) {
+  _impl_._has_bits_[0] |= 0x00000040u;
+  _impl_.final_entry_ = value;
+}
+inline void PhaseOneZeroReadback::set_final_entry(uint64_t value) {
+  _internal_set_final_entry(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneZeroReadback.final_entry)
+}
+
+// repeated int32 verified_local_goods = 10;
+inline int PhaseOneZeroReadback::_internal_verified_local_goods_size() const {
+  return _impl_.verified_local_goods_.size();
+}
+inline int PhaseOneZeroReadback::verified_local_goods_size() const {
+  return _internal_verified_local_goods_size();
+}
+inline void PhaseOneZeroReadback::clear_verified_local_goods() {
+  _impl_.verified_local_goods_.Clear();
+}
+inline int32_t PhaseOneZeroReadback::_internal_verified_local_goods(int index) const {
+  return _impl_.verified_local_goods_.Get(index);
+}
+inline int32_t PhaseOneZeroReadback::verified_local_goods(int index) const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneZeroReadback.verified_local_goods)
+  return _internal_verified_local_goods(index);
+}
+inline void PhaseOneZeroReadback::set_verified_local_goods(int index, int32_t value) {
+  _impl_.verified_local_goods_.Set(index, value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneZeroReadback.verified_local_goods)
+}
+inline void PhaseOneZeroReadback::_internal_add_verified_local_goods(int32_t value) {
+  _impl_.verified_local_goods_.Add(value);
+}
+inline void PhaseOneZeroReadback::add_verified_local_goods(int32_t value) {
+  _internal_add_verified_local_goods(value);
+  // @@protoc_insertion_point(field_add:PB.BattleInternal.PhaseOneZeroReadback.verified_local_goods)
+}
+inline const ::PROTOBUF_NAMESPACE_ID::RepeatedField< int32_t >&
+PhaseOneZeroReadback::_internal_verified_local_goods() const {
+  return _impl_.verified_local_goods_;
+}
+inline const ::PROTOBUF_NAMESPACE_ID::RepeatedField< int32_t >&
+PhaseOneZeroReadback::verified_local_goods() const {
+  // @@protoc_insertion_point(field_list:PB.BattleInternal.PhaseOneZeroReadback.verified_local_goods)
+  return _internal_verified_local_goods();
+}
+inline ::PROTOBUF_NAMESPACE_ID::RepeatedField< int32_t >*
+PhaseOneZeroReadback::_internal_mutable_verified_local_goods() {
+  return &_impl_.verified_local_goods_;
+}
+inline ::PROTOBUF_NAMESPACE_ID::RepeatedField< int32_t >*
+PhaseOneZeroReadback::mutable_verified_local_goods() {
+  // @@protoc_insertion_point(field_mutable_list:PB.BattleInternal.PhaseOneZeroReadback.verified_local_goods)
+  return _internal_mutable_verified_local_goods();
+}
+
+// -------------------------------------------------------------------
+
+// PhaseOneSeatSeal
+
+// optional uint64 frame = 1;
+inline bool PhaseOneSeatSeal::_internal_has_frame() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000001u) != 0;
+  return value;
+}
+inline bool PhaseOneSeatSeal::has_frame() const {
+  return _internal_has_frame();
+}
+inline void PhaseOneSeatSeal::clear_frame() {
+  _impl_.frame_ = uint64_t{0u};
+  _impl_._has_bits_[0] &= ~0x00000001u;
+}
+inline uint64_t PhaseOneSeatSeal::_internal_frame() const {
+  return _impl_.frame_;
+}
+inline uint64_t PhaseOneSeatSeal::frame() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneSeatSeal.frame)
+  return _internal_frame();
+}
+inline void PhaseOneSeatSeal::_internal_set_frame(uint64_t value) {
+  _impl_._has_bits_[0] |= 0x00000001u;
+  _impl_.frame_ = value;
+}
+inline void PhaseOneSeatSeal::set_frame(uint64_t value) {
+  _internal_set_frame(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneSeatSeal.frame)
+}
+
+// optional uint64 final_entry = 2;
+inline bool PhaseOneSeatSeal::_internal_has_final_entry() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000002u) != 0;
+  return value;
+}
+inline bool PhaseOneSeatSeal::has_final_entry() const {
+  return _internal_has_final_entry();
+}
+inline void PhaseOneSeatSeal::clear_final_entry() {
+  _impl_.final_entry_ = uint64_t{0u};
+  _impl_._has_bits_[0] &= ~0x00000002u;
+}
+inline uint64_t PhaseOneSeatSeal::_internal_final_entry() const {
+  return _impl_.final_entry_;
+}
+inline uint64_t PhaseOneSeatSeal::final_entry() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneSeatSeal.final_entry)
+  return _internal_final_entry();
+}
+inline void PhaseOneSeatSeal::_internal_set_final_entry(uint64_t value) {
+  _impl_._has_bits_[0] |= 0x00000002u;
+  _impl_.final_entry_ = value;
+}
+inline void PhaseOneSeatSeal::set_final_entry(uint64_t value) {
+  _internal_set_final_entry(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneSeatSeal.final_entry)
+}
+
+// optional uint64 authority_record = 3;
+inline bool PhaseOneSeatSeal::_internal_has_authority_record() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000004u) != 0;
+  return value;
+}
+inline bool PhaseOneSeatSeal::has_authority_record() const {
+  return _internal_has_authority_record();
+}
+inline void PhaseOneSeatSeal::clear_authority_record() {
+  _impl_.authority_record_ = uint64_t{0u};
+  _impl_._has_bits_[0] &= ~0x00000004u;
+}
+inline uint64_t PhaseOneSeatSeal::_internal_authority_record() const {
+  return _impl_.authority_record_;
+}
+inline uint64_t PhaseOneSeatSeal::authority_record() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneSeatSeal.authority_record)
+  return _internal_authority_record();
+}
+inline void PhaseOneSeatSeal::_internal_set_authority_record(uint64_t value) {
+  _impl_._has_bits_[0] |= 0x00000004u;
+  _impl_.authority_record_ = value;
+}
+inline void PhaseOneSeatSeal::set_authority_record(uint64_t value) {
+  _internal_set_authority_record(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneSeatSeal.authority_record)
+}
+
+// -------------------------------------------------------------------
+
+// PhaseOneGroupWrapUp
+
+// optional uint64 frame = 1;
+inline bool PhaseOneGroupWrapUp::_internal_has_frame() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000001u) != 0;
+  return value;
+}
+inline bool PhaseOneGroupWrapUp::has_frame() const {
+  return _internal_has_frame();
+}
+inline void PhaseOneGroupWrapUp::clear_frame() {
+  _impl_.frame_ = uint64_t{0u};
+  _impl_._has_bits_[0] &= ~0x00000001u;
+}
+inline uint64_t PhaseOneGroupWrapUp::_internal_frame() const {
+  return _impl_.frame_;
+}
+inline uint64_t PhaseOneGroupWrapUp::frame() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneGroupWrapUp.frame)
+  return _internal_frame();
+}
+inline void PhaseOneGroupWrapUp::_internal_set_frame(uint64_t value) {
+  _impl_._has_bits_[0] |= 0x00000001u;
+  _impl_.frame_ = value;
+}
+inline void PhaseOneGroupWrapUp::set_frame(uint64_t value) {
+  _internal_set_frame(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneGroupWrapUp.frame)
+}
+
+// optional uint64 authority_record = 2;
+inline bool PhaseOneGroupWrapUp::_internal_has_authority_record() const {
+  bool value = (_impl_._has_bits_[0] & 0x00000002u) != 0;
+  return value;
+}
+inline bool PhaseOneGroupWrapUp::has_authority_record() const {
+  return _internal_has_authority_record();
+}
+inline void PhaseOneGroupWrapUp::clear_authority_record() {
+  _impl_.authority_record_ = uint64_t{0u};
+  _impl_._has_bits_[0] &= ~0x00000002u;
+}
+inline uint64_t PhaseOneGroupWrapUp::_internal_authority_record() const {
+  return _impl_.authority_record_;
+}
+inline uint64_t PhaseOneGroupWrapUp::authority_record() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneGroupWrapUp.authority_record)
+  return _internal_authority_record();
+}
+inline void PhaseOneGroupWrapUp::_internal_set_authority_record(uint64_t value) {
+  _impl_._has_bits_[0] |= 0x00000002u;
+  _impl_.authority_record_ = value;
+}
+inline void PhaseOneGroupWrapUp::set_authority_record(uint64_t value) {
+  _internal_set_authority_record(value);
+  // @@protoc_insertion_point(field_set:PB.BattleInternal.PhaseOneGroupWrapUp.authority_record)
+}
+
+// -------------------------------------------------------------------
+
+// PhaseOneOriginals
+
+// .PB.BattleInternal.PhaseOneFrozenRun run = 1;
+inline bool PhaseOneOriginals::_internal_has_run() const {
+  return this != internal_default_instance() && _impl_.run_ != nullptr;
+}
+inline bool PhaseOneOriginals::has_run() const {
+  return _internal_has_run();
+}
+inline void PhaseOneOriginals::clear_run() {
+  if (GetArenaForAllocation() == nullptr && _impl_.run_ != nullptr) {
+    delete _impl_.run_;
+  }
+  _impl_.run_ = nullptr;
+}
+inline const ::PB::BattleInternal::PhaseOneFrozenRun& PhaseOneOriginals::_internal_run() const {
+  const ::PB::BattleInternal::PhaseOneFrozenRun* p = _impl_.run_;
+  return p != nullptr ? *p : reinterpret_cast<const ::PB::BattleInternal::PhaseOneFrozenRun&>(
+      ::PB::BattleInternal::_PhaseOneFrozenRun_default_instance_);
+}
+inline const ::PB::BattleInternal::PhaseOneFrozenRun& PhaseOneOriginals::run() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneOriginals.run)
+  return _internal_run();
+}
+inline void PhaseOneOriginals::unsafe_arena_set_allocated_run(
+    ::PB::BattleInternal::PhaseOneFrozenRun* run) {
+  if (GetArenaForAllocation() == nullptr) {
+    delete reinterpret_cast<::PROTOBUF_NAMESPACE_ID::MessageLite*>(_impl_.run_);
+  }
+  _impl_.run_ = run;
+  if (run) {
+    
+  } else {
+    
+  }
+  // @@protoc_insertion_point(field_unsafe_arena_set_allocated:PB.BattleInternal.PhaseOneOriginals.run)
+}
+inline ::PB::BattleInternal::PhaseOneFrozenRun* PhaseOneOriginals::release_run() {
+  
+  ::PB::BattleInternal::PhaseOneFrozenRun* temp = _impl_.run_;
+  _impl_.run_ = nullptr;
+#ifdef PROTOBUF_FORCE_COPY_IN_RELEASE
+  auto* old =  reinterpret_cast<::PROTOBUF_NAMESPACE_ID::MessageLite*>(temp);
+  temp = ::PROTOBUF_NAMESPACE_ID::internal::DuplicateIfNonNull(temp);
+  if (GetArenaForAllocation() == nullptr) { delete old; }
+#else  // PROTOBUF_FORCE_COPY_IN_RELEASE
+  if (GetArenaForAllocation() != nullptr) {
+    temp = ::PROTOBUF_NAMESPACE_ID::internal::DuplicateIfNonNull(temp);
+  }
+#endif  // !PROTOBUF_FORCE_COPY_IN_RELEASE
+  return temp;
+}
+inline ::PB::BattleInternal::PhaseOneFrozenRun* PhaseOneOriginals::unsafe_arena_release_run() {
+  // @@protoc_insertion_point(field_release:PB.BattleInternal.PhaseOneOriginals.run)
+  
+  ::PB::BattleInternal::PhaseOneFrozenRun* temp = _impl_.run_;
+  _impl_.run_ = nullptr;
+  return temp;
+}
+inline ::PB::BattleInternal::PhaseOneFrozenRun* PhaseOneOriginals::_internal_mutable_run() {
+  
+  if (_impl_.run_ == nullptr) {
+    auto* p = CreateMaybeMessage<::PB::BattleInternal::PhaseOneFrozenRun>(GetArenaForAllocation());
+    _impl_.run_ = p;
+  }
+  return _impl_.run_;
+}
+inline ::PB::BattleInternal::PhaseOneFrozenRun* PhaseOneOriginals::mutable_run() {
+  ::PB::BattleInternal::PhaseOneFrozenRun* _msg = _internal_mutable_run();
+  // @@protoc_insertion_point(field_mutable:PB.BattleInternal.PhaseOneOriginals.run)
+  return _msg;
+}
+inline void PhaseOneOriginals::set_allocated_run(::PB::BattleInternal::PhaseOneFrozenRun* run) {
+  ::PROTOBUF_NAMESPACE_ID::Arena* message_arena = GetArenaForAllocation();
+  if (message_arena == nullptr) {
+    delete _impl_.run_;
+  }
+  if (run) {
+    ::PROTOBUF_NAMESPACE_ID::Arena* submessage_arena =
+        ::PROTOBUF_NAMESPACE_ID::Arena::InternalGetOwningArena(run);
+    if (message_arena != submessage_arena) {
+      run = ::PROTOBUF_NAMESPACE_ID::internal::GetOwnedMessage(
+          message_arena, run, submessage_arena);
+    }
+    
+  } else {
+    
+  }
+  _impl_.run_ = run;
+  // @@protoc_insertion_point(field_set_allocated:PB.BattleInternal.PhaseOneOriginals.run)
+}
+
+// .PB.BattleInternal.PhaseOneTerminal terminal = 2;
+inline bool PhaseOneOriginals::_internal_has_terminal() const {
+  return this != internal_default_instance() && _impl_.terminal_ != nullptr;
+}
+inline bool PhaseOneOriginals::has_terminal() const {
+  return _internal_has_terminal();
+}
+inline void PhaseOneOriginals::clear_terminal() {
+  if (GetArenaForAllocation() == nullptr && _impl_.terminal_ != nullptr) {
+    delete _impl_.terminal_;
+  }
+  _impl_.terminal_ = nullptr;
+}
+inline const ::PB::BattleInternal::PhaseOneTerminal& PhaseOneOriginals::_internal_terminal() const {
+  const ::PB::BattleInternal::PhaseOneTerminal* p = _impl_.terminal_;
+  return p != nullptr ? *p : reinterpret_cast<const ::PB::BattleInternal::PhaseOneTerminal&>(
+      ::PB::BattleInternal::_PhaseOneTerminal_default_instance_);
+}
+inline const ::PB::BattleInternal::PhaseOneTerminal& PhaseOneOriginals::terminal() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneOriginals.terminal)
+  return _internal_terminal();
+}
+inline void PhaseOneOriginals::unsafe_arena_set_allocated_terminal(
+    ::PB::BattleInternal::PhaseOneTerminal* terminal) {
+  if (GetArenaForAllocation() == nullptr) {
+    delete reinterpret_cast<::PROTOBUF_NAMESPACE_ID::MessageLite*>(_impl_.terminal_);
+  }
+  _impl_.terminal_ = terminal;
+  if (terminal) {
+    
+  } else {
+    
+  }
+  // @@protoc_insertion_point(field_unsafe_arena_set_allocated:PB.BattleInternal.PhaseOneOriginals.terminal)
+}
+inline ::PB::BattleInternal::PhaseOneTerminal* PhaseOneOriginals::release_terminal() {
+  
+  ::PB::BattleInternal::PhaseOneTerminal* temp = _impl_.terminal_;
+  _impl_.terminal_ = nullptr;
+#ifdef PROTOBUF_FORCE_COPY_IN_RELEASE
+  auto* old =  reinterpret_cast<::PROTOBUF_NAMESPACE_ID::MessageLite*>(temp);
+  temp = ::PROTOBUF_NAMESPACE_ID::internal::DuplicateIfNonNull(temp);
+  if (GetArenaForAllocation() == nullptr) { delete old; }
+#else  // PROTOBUF_FORCE_COPY_IN_RELEASE
+  if (GetArenaForAllocation() != nullptr) {
+    temp = ::PROTOBUF_NAMESPACE_ID::internal::DuplicateIfNonNull(temp);
+  }
+#endif  // !PROTOBUF_FORCE_COPY_IN_RELEASE
+  return temp;
+}
+inline ::PB::BattleInternal::PhaseOneTerminal* PhaseOneOriginals::unsafe_arena_release_terminal() {
+  // @@protoc_insertion_point(field_release:PB.BattleInternal.PhaseOneOriginals.terminal)
+  
+  ::PB::BattleInternal::PhaseOneTerminal* temp = _impl_.terminal_;
+  _impl_.terminal_ = nullptr;
+  return temp;
+}
+inline ::PB::BattleInternal::PhaseOneTerminal* PhaseOneOriginals::_internal_mutable_terminal() {
+  
+  if (_impl_.terminal_ == nullptr) {
+    auto* p = CreateMaybeMessage<::PB::BattleInternal::PhaseOneTerminal>(GetArenaForAllocation());
+    _impl_.terminal_ = p;
+  }
+  return _impl_.terminal_;
+}
+inline ::PB::BattleInternal::PhaseOneTerminal* PhaseOneOriginals::mutable_terminal() {
+  ::PB::BattleInternal::PhaseOneTerminal* _msg = _internal_mutable_terminal();
+  // @@protoc_insertion_point(field_mutable:PB.BattleInternal.PhaseOneOriginals.terminal)
+  return _msg;
+}
+inline void PhaseOneOriginals::set_allocated_terminal(::PB::BattleInternal::PhaseOneTerminal* terminal) {
+  ::PROTOBUF_NAMESPACE_ID::Arena* message_arena = GetArenaForAllocation();
+  if (message_arena == nullptr) {
+    delete _impl_.terminal_;
+  }
+  if (terminal) {
+    ::PROTOBUF_NAMESPACE_ID::Arena* submessage_arena =
+        ::PROTOBUF_NAMESPACE_ID::Arena::InternalGetOwningArena(terminal);
+    if (message_arena != submessage_arena) {
+      terminal = ::PROTOBUF_NAMESPACE_ID::internal::GetOwnedMessage(
+          message_arena, terminal, submessage_arena);
+    }
+    
+  } else {
+    
+  }
+  _impl_.terminal_ = terminal;
+  // @@protoc_insertion_point(field_set_allocated:PB.BattleInternal.PhaseOneOriginals.terminal)
+}
+
+// .PB.BattleInternal.PhaseOneZeroReadback zero = 3;
+inline bool PhaseOneOriginals::_internal_has_zero() const {
+  return this != internal_default_instance() && _impl_.zero_ != nullptr;
+}
+inline bool PhaseOneOriginals::has_zero() const {
+  return _internal_has_zero();
+}
+inline void PhaseOneOriginals::clear_zero() {
+  if (GetArenaForAllocation() == nullptr && _impl_.zero_ != nullptr) {
+    delete _impl_.zero_;
+  }
+  _impl_.zero_ = nullptr;
+}
+inline const ::PB::BattleInternal::PhaseOneZeroReadback& PhaseOneOriginals::_internal_zero() const {
+  const ::PB::BattleInternal::PhaseOneZeroReadback* p = _impl_.zero_;
+  return p != nullptr ? *p : reinterpret_cast<const ::PB::BattleInternal::PhaseOneZeroReadback&>(
+      ::PB::BattleInternal::_PhaseOneZeroReadback_default_instance_);
+}
+inline const ::PB::BattleInternal::PhaseOneZeroReadback& PhaseOneOriginals::zero() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneOriginals.zero)
+  return _internal_zero();
+}
+inline void PhaseOneOriginals::unsafe_arena_set_allocated_zero(
+    ::PB::BattleInternal::PhaseOneZeroReadback* zero) {
+  if (GetArenaForAllocation() == nullptr) {
+    delete reinterpret_cast<::PROTOBUF_NAMESPACE_ID::MessageLite*>(_impl_.zero_);
+  }
+  _impl_.zero_ = zero;
+  if (zero) {
+    
+  } else {
+    
+  }
+  // @@protoc_insertion_point(field_unsafe_arena_set_allocated:PB.BattleInternal.PhaseOneOriginals.zero)
+}
+inline ::PB::BattleInternal::PhaseOneZeroReadback* PhaseOneOriginals::release_zero() {
+  
+  ::PB::BattleInternal::PhaseOneZeroReadback* temp = _impl_.zero_;
+  _impl_.zero_ = nullptr;
+#ifdef PROTOBUF_FORCE_COPY_IN_RELEASE
+  auto* old =  reinterpret_cast<::PROTOBUF_NAMESPACE_ID::MessageLite*>(temp);
+  temp = ::PROTOBUF_NAMESPACE_ID::internal::DuplicateIfNonNull(temp);
+  if (GetArenaForAllocation() == nullptr) { delete old; }
+#else  // PROTOBUF_FORCE_COPY_IN_RELEASE
+  if (GetArenaForAllocation() != nullptr) {
+    temp = ::PROTOBUF_NAMESPACE_ID::internal::DuplicateIfNonNull(temp);
+  }
+#endif  // !PROTOBUF_FORCE_COPY_IN_RELEASE
+  return temp;
+}
+inline ::PB::BattleInternal::PhaseOneZeroReadback* PhaseOneOriginals::unsafe_arena_release_zero() {
+  // @@protoc_insertion_point(field_release:PB.BattleInternal.PhaseOneOriginals.zero)
+  
+  ::PB::BattleInternal::PhaseOneZeroReadback* temp = _impl_.zero_;
+  _impl_.zero_ = nullptr;
+  return temp;
+}
+inline ::PB::BattleInternal::PhaseOneZeroReadback* PhaseOneOriginals::_internal_mutable_zero() {
+  
+  if (_impl_.zero_ == nullptr) {
+    auto* p = CreateMaybeMessage<::PB::BattleInternal::PhaseOneZeroReadback>(GetArenaForAllocation());
+    _impl_.zero_ = p;
+  }
+  return _impl_.zero_;
+}
+inline ::PB::BattleInternal::PhaseOneZeroReadback* PhaseOneOriginals::mutable_zero() {
+  ::PB::BattleInternal::PhaseOneZeroReadback* _msg = _internal_mutable_zero();
+  // @@protoc_insertion_point(field_mutable:PB.BattleInternal.PhaseOneOriginals.zero)
+  return _msg;
+}
+inline void PhaseOneOriginals::set_allocated_zero(::PB::BattleInternal::PhaseOneZeroReadback* zero) {
+  ::PROTOBUF_NAMESPACE_ID::Arena* message_arena = GetArenaForAllocation();
+  if (message_arena == nullptr) {
+    delete _impl_.zero_;
+  }
+  if (zero) {
+    ::PROTOBUF_NAMESPACE_ID::Arena* submessage_arena =
+        ::PROTOBUF_NAMESPACE_ID::Arena::InternalGetOwningArena(zero);
+    if (message_arena != submessage_arena) {
+      zero = ::PROTOBUF_NAMESPACE_ID::internal::GetOwnedMessage(
+          message_arena, zero, submessage_arena);
+    }
+    
+  } else {
+    
+  }
+  _impl_.zero_ = zero;
+  // @@protoc_insertion_point(field_set_allocated:PB.BattleInternal.PhaseOneOriginals.zero)
+}
+
+// .PB.BattleInternal.PhaseOneSeatSeal seal = 4;
+inline bool PhaseOneOriginals::_internal_has_seal() const {
+  return this != internal_default_instance() && _impl_.seal_ != nullptr;
+}
+inline bool PhaseOneOriginals::has_seal() const {
+  return _internal_has_seal();
+}
+inline void PhaseOneOriginals::clear_seal() {
+  if (GetArenaForAllocation() == nullptr && _impl_.seal_ != nullptr) {
+    delete _impl_.seal_;
+  }
+  _impl_.seal_ = nullptr;
+}
+inline const ::PB::BattleInternal::PhaseOneSeatSeal& PhaseOneOriginals::_internal_seal() const {
+  const ::PB::BattleInternal::PhaseOneSeatSeal* p = _impl_.seal_;
+  return p != nullptr ? *p : reinterpret_cast<const ::PB::BattleInternal::PhaseOneSeatSeal&>(
+      ::PB::BattleInternal::_PhaseOneSeatSeal_default_instance_);
+}
+inline const ::PB::BattleInternal::PhaseOneSeatSeal& PhaseOneOriginals::seal() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneOriginals.seal)
+  return _internal_seal();
+}
+inline void PhaseOneOriginals::unsafe_arena_set_allocated_seal(
+    ::PB::BattleInternal::PhaseOneSeatSeal* seal) {
+  if (GetArenaForAllocation() == nullptr) {
+    delete reinterpret_cast<::PROTOBUF_NAMESPACE_ID::MessageLite*>(_impl_.seal_);
+  }
+  _impl_.seal_ = seal;
+  if (seal) {
+    
+  } else {
+    
+  }
+  // @@protoc_insertion_point(field_unsafe_arena_set_allocated:PB.BattleInternal.PhaseOneOriginals.seal)
+}
+inline ::PB::BattleInternal::PhaseOneSeatSeal* PhaseOneOriginals::release_seal() {
+  
+  ::PB::BattleInternal::PhaseOneSeatSeal* temp = _impl_.seal_;
+  _impl_.seal_ = nullptr;
+#ifdef PROTOBUF_FORCE_COPY_IN_RELEASE
+  auto* old =  reinterpret_cast<::PROTOBUF_NAMESPACE_ID::MessageLite*>(temp);
+  temp = ::PROTOBUF_NAMESPACE_ID::internal::DuplicateIfNonNull(temp);
+  if (GetArenaForAllocation() == nullptr) { delete old; }
+#else  // PROTOBUF_FORCE_COPY_IN_RELEASE
+  if (GetArenaForAllocation() != nullptr) {
+    temp = ::PROTOBUF_NAMESPACE_ID::internal::DuplicateIfNonNull(temp);
+  }
+#endif  // !PROTOBUF_FORCE_COPY_IN_RELEASE
+  return temp;
+}
+inline ::PB::BattleInternal::PhaseOneSeatSeal* PhaseOneOriginals::unsafe_arena_release_seal() {
+  // @@protoc_insertion_point(field_release:PB.BattleInternal.PhaseOneOriginals.seal)
+  
+  ::PB::BattleInternal::PhaseOneSeatSeal* temp = _impl_.seal_;
+  _impl_.seal_ = nullptr;
+  return temp;
+}
+inline ::PB::BattleInternal::PhaseOneSeatSeal* PhaseOneOriginals::_internal_mutable_seal() {
+  
+  if (_impl_.seal_ == nullptr) {
+    auto* p = CreateMaybeMessage<::PB::BattleInternal::PhaseOneSeatSeal>(GetArenaForAllocation());
+    _impl_.seal_ = p;
+  }
+  return _impl_.seal_;
+}
+inline ::PB::BattleInternal::PhaseOneSeatSeal* PhaseOneOriginals::mutable_seal() {
+  ::PB::BattleInternal::PhaseOneSeatSeal* _msg = _internal_mutable_seal();
+  // @@protoc_insertion_point(field_mutable:PB.BattleInternal.PhaseOneOriginals.seal)
+  return _msg;
+}
+inline void PhaseOneOriginals::set_allocated_seal(::PB::BattleInternal::PhaseOneSeatSeal* seal) {
+  ::PROTOBUF_NAMESPACE_ID::Arena* message_arena = GetArenaForAllocation();
+  if (message_arena == nullptr) {
+    delete _impl_.seal_;
+  }
+  if (seal) {
+    ::PROTOBUF_NAMESPACE_ID::Arena* submessage_arena =
+        ::PROTOBUF_NAMESPACE_ID::Arena::InternalGetOwningArena(seal);
+    if (message_arena != submessage_arena) {
+      seal = ::PROTOBUF_NAMESPACE_ID::internal::GetOwnedMessage(
+          message_arena, seal, submessage_arena);
+    }
+    
+  } else {
+    
+  }
+  _impl_.seal_ = seal;
+  // @@protoc_insertion_point(field_set_allocated:PB.BattleInternal.PhaseOneOriginals.seal)
+}
+
+// .PB.BattleInternal.PhaseOneGroupWrapUp wrap_up = 5;
+inline bool PhaseOneOriginals::_internal_has_wrap_up() const {
+  return this != internal_default_instance() && _impl_.wrap_up_ != nullptr;
+}
+inline bool PhaseOneOriginals::has_wrap_up() const {
+  return _internal_has_wrap_up();
+}
+inline void PhaseOneOriginals::clear_wrap_up() {
+  if (GetArenaForAllocation() == nullptr && _impl_.wrap_up_ != nullptr) {
+    delete _impl_.wrap_up_;
+  }
+  _impl_.wrap_up_ = nullptr;
+}
+inline const ::PB::BattleInternal::PhaseOneGroupWrapUp& PhaseOneOriginals::_internal_wrap_up() const {
+  const ::PB::BattleInternal::PhaseOneGroupWrapUp* p = _impl_.wrap_up_;
+  return p != nullptr ? *p : reinterpret_cast<const ::PB::BattleInternal::PhaseOneGroupWrapUp&>(
+      ::PB::BattleInternal::_PhaseOneGroupWrapUp_default_instance_);
+}
+inline const ::PB::BattleInternal::PhaseOneGroupWrapUp& PhaseOneOriginals::wrap_up() const {
+  // @@protoc_insertion_point(field_get:PB.BattleInternal.PhaseOneOriginals.wrap_up)
+  return _internal_wrap_up();
+}
+inline void PhaseOneOriginals::unsafe_arena_set_allocated_wrap_up(
+    ::PB::BattleInternal::PhaseOneGroupWrapUp* wrap_up) {
+  if (GetArenaForAllocation() == nullptr) {
+    delete reinterpret_cast<::PROTOBUF_NAMESPACE_ID::MessageLite*>(_impl_.wrap_up_);
+  }
+  _impl_.wrap_up_ = wrap_up;
+  if (wrap_up) {
+    
+  } else {
+    
+  }
+  // @@protoc_insertion_point(field_unsafe_arena_set_allocated:PB.BattleInternal.PhaseOneOriginals.wrap_up)
+}
+inline ::PB::BattleInternal::PhaseOneGroupWrapUp* PhaseOneOriginals::release_wrap_up() {
+  
+  ::PB::BattleInternal::PhaseOneGroupWrapUp* temp = _impl_.wrap_up_;
+  _impl_.wrap_up_ = nullptr;
+#ifdef PROTOBUF_FORCE_COPY_IN_RELEASE
+  auto* old =  reinterpret_cast<::PROTOBUF_NAMESPACE_ID::MessageLite*>(temp);
+  temp = ::PROTOBUF_NAMESPACE_ID::internal::DuplicateIfNonNull(temp);
+  if (GetArenaForAllocation() == nullptr) { delete old; }
+#else  // PROTOBUF_FORCE_COPY_IN_RELEASE
+  if (GetArenaForAllocation() != nullptr) {
+    temp = ::PROTOBUF_NAMESPACE_ID::internal::DuplicateIfNonNull(temp);
+  }
+#endif  // !PROTOBUF_FORCE_COPY_IN_RELEASE
+  return temp;
+}
+inline ::PB::BattleInternal::PhaseOneGroupWrapUp* PhaseOneOriginals::unsafe_arena_release_wrap_up() {
+  // @@protoc_insertion_point(field_release:PB.BattleInternal.PhaseOneOriginals.wrap_up)
+  
+  ::PB::BattleInternal::PhaseOneGroupWrapUp* temp = _impl_.wrap_up_;
+  _impl_.wrap_up_ = nullptr;
+  return temp;
+}
+inline ::PB::BattleInternal::PhaseOneGroupWrapUp* PhaseOneOriginals::_internal_mutable_wrap_up() {
+  
+  if (_impl_.wrap_up_ == nullptr) {
+    auto* p = CreateMaybeMessage<::PB::BattleInternal::PhaseOneGroupWrapUp>(GetArenaForAllocation());
+    _impl_.wrap_up_ = p;
+  }
+  return _impl_.wrap_up_;
+}
+inline ::PB::BattleInternal::PhaseOneGroupWrapUp* PhaseOneOriginals::mutable_wrap_up() {
+  ::PB::BattleInternal::PhaseOneGroupWrapUp* _msg = _internal_mutable_wrap_up();
+  // @@protoc_insertion_point(field_mutable:PB.BattleInternal.PhaseOneOriginals.wrap_up)
+  return _msg;
+}
+inline void PhaseOneOriginals::set_allocated_wrap_up(::PB::BattleInternal::PhaseOneGroupWrapUp* wrap_up) {
+  ::PROTOBUF_NAMESPACE_ID::Arena* message_arena = GetArenaForAllocation();
+  if (message_arena == nullptr) {
+    delete _impl_.wrap_up_;
+  }
+  if (wrap_up) {
+    ::PROTOBUF_NAMESPACE_ID::Arena* submessage_arena =
+        ::PROTOBUF_NAMESPACE_ID::Arena::InternalGetOwningArena(wrap_up);
+    if (message_arena != submessage_arena) {
+      wrap_up = ::PROTOBUF_NAMESPACE_ID::internal::GetOwnedMessage(
+          message_arena, wrap_up, submessage_arena);
+    }
+    
+  } else {
+    
+  }
+  _impl_.wrap_up_ = wrap_up;
+  // @@protoc_insertion_point(field_set_allocated:PB.BattleInternal.PhaseOneOriginals.wrap_up)
+}
+
 #ifdef __GNUC__
   #pragma GCC diagnostic pop
 #endif  // __GNUC__
+// -------------------------------------------------------------------
+
+// -------------------------------------------------------------------
+
+// -------------------------------------------------------------------
+
+// -------------------------------------------------------------------
+
+// -------------------------------------------------------------------
+
+// -------------------------------------------------------------------
+
+// -------------------------------------------------------------------
+
+// -------------------------------------------------------------------
+
+// -------------------------------------------------------------------
+
+// -------------------------------------------------------------------
+
+// -------------------------------------------------------------------
+
+// -------------------------------------------------------------------
+
 // -------------------------------------------------------------------
 
 // -------------------------------------------------------------------
@@ -3110,6 +8332,7 @@ template <> struct is_proto_enum< ::PB::BattleInternal::BattleRemovePartyMemberR
 template <> struct is_proto_enum< ::PB::BattleInternal::BattleRemovePartyMemberResp_MsgId> : ::std::true_type {};
 template <> struct is_proto_enum< ::PB::BattleInternal::BattleMode> : ::std::true_type {};
 template <> struct is_proto_enum< ::PB::BattleInternal::PveResult> : ::std::true_type {};
+template <> struct is_proto_enum< ::PB::BattleInternal::PhaseOneDifficulty> : ::std::true_type {};
 
 PROTOBUF_NAMESPACE_CLOSE
 

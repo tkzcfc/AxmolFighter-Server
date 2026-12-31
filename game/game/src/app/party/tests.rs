@@ -160,6 +160,7 @@ async fn entry_with_fault(fault: Fault, count: usize) {
                     _ => 2,
                 },
                 return_enter_id: 0,
+                standing_return: None,
                 scene: scene.clone(),
                 movement: TownMovement::default(),
             }
@@ -291,6 +292,7 @@ async fn entry_with_fault(fault: Fault, count: usize) {
         let response = running
             .start_party_dungeon(
                 PartyEnterDungeonReq {
+                    mainline_departure: None,
                     copy_id: 17,
                     room_id: 20017,
                 },
@@ -1810,6 +1812,7 @@ fn party_dungeon_return_member(player_id: i64, session_id: u32) -> PartyDungeonM
         town_instance_id: 3,
         enter_id: 2,
         return_enter_id: 3,
+        standing_return: None,
         scene: SceneInfo {
             map_id: 1001,
             ..Default::default()

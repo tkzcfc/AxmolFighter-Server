@@ -1,4 +1,5 @@
 #include "battle/BattleRoomManager.h"
+#include "battle/PhaseOneWire.h"
 #include "framework/Protocol.h"
 
 #include <spdlog/spdlog.h>
@@ -16,6 +17,36 @@ BattleRoomManager::BattleRoomManager(std::uint32_t maxRooms, std::uint32_t maxSe
 
 CreateRoomResult BattleRoomManager::createRoom(IBattleSender& sender, const BattleRoomConfig& config,
                                                 BattleRoom::VictoryClock clock)
+{
+    const auto checked = preflight(config);
+    if (checked != CreateRoomResult::Ok)
+        return checked;
+    return publish(config, BattleRoom::createAfterModeAndCopyCheck(sender, config, {}, std::move(clock)));
+}
+
+CreateRoomResult BattleRoomManager::createIsolated(IBattleSender& sender, std::string_view bytes,
+    const phase_one::Runtime& runtime, std::shared_ptr<phase_one::Authority> authority,
+    std::shared_ptr<phase_one::ResultStorePort> store)
+{
+    if (!authority || !store)
+        return CreateRoomResult::Rejected;
+    const auto opening = phase_one::decodeOpening(bytes, runtime);
+    if (!opening)
+        return CreateRoomResult::Rejected;
+    const auto config = battleRoomConfigFromRequest(opening->create, kDefaultReconnectGraceSeconds);
+    if (!config)
+        return CreateRoomResult::Rejected;
+    const auto checked = preflight(*config);
+    if (checked != CreateRoomResult::Ok)
+        return checked;
+    auto room = BattleRoom::createIsolated(sender, opening->create, opening->run, runtime, std::move(authority));
+    if (!room)
+        return CreateRoomResult::Rejected;
+    room->m_delivery = std::make_unique<phase_one::ResultDelivery>(room->m_phaseOne, std::move(store));
+    return publish(*config, std::move(room));
+}
+
+CreateRoomResult BattleRoomManager::preflight(const BattleRoomConfig& config)
 {
     if (config.battleId == 0)
     {
@@ -62,12 +93,14 @@ CreateRoomResult BattleRoomManager::createRoom(IBattleSender& sender, const Batt
         }
     }
 
-    auto room = BattleRoom::createAfterModeAndCopyCheck(sender, config, [this](std::uint32_t battleId) {
-        releaseRoomRoutes(battleId);
-    }, std::move(clock));
+    return CreateRoomResult::Ok;
+}
+
+CreateRoomResult BattleRoomManager::publish(const BattleRoomConfig& config, std::unique_ptr<BattleRoom> room)
+{
     if (!room)
         return CreateRoomResult::Rejected;
-
+    room->m_onEnded = [this](std::uint32_t id) { releaseRoomRoutes(id); };
     for (const auto& p : config.players)
         m_sessionToRoom[p.sessionId] = config.battleId;
 
@@ -94,8 +127,20 @@ CancelRoomResult BattleRoomManager::cancelRoom(std::uint32_t battleId)
     auto* room = findRoom(battleId);
     if (!room)
         return CancelRoomResult::NoBattle;
+    // 只重放仍由原房间持有的撤销结果。不能从 Ended 或帧零中止推断已撤销，
+    // 也不能再次释放路由、推进留证或把撤销成功视为占用释放证明。
+    if (room->m_delivery && room->m_cancelled && room->finished())
+        return CancelRoomResult::Ok;
     if (room->settleExpiredVictory() || !room->waitingReady())
         return CancelRoomResult::NotWaitingReady;
+
+    // 已消费的隔离开局不能由旧 Cancel 抹去。中止仍须按原键留证，不能直接回收。
+    if (room->m_delivery)
+    {
+        room->m_cancelled = true;
+        room->end(BattleEndReason::Abort, 0, PveResult::Aborted);
+        return CancelRoomResult::Ok;
+    }
 
     releaseRoomRoutes(battleId);
     if (m_ticking)
@@ -192,7 +237,13 @@ void BattleRoomManager::tickAll(float dt)
         m_tickIds.push_back(id);
     for (const auto id : m_tickIds)
         if (id != 0)
-            m_rooms.at(id)->tick(dt);
+        {
+            auto& room = *m_rooms.at(id);
+            room.tick(dt);
+            // 即使模拟已停或房间进入销毁宽限，仍推进至服务独立证明已保留全部现有原件。
+            if (room.m_delivery)
+                room.advanceDelivery();
+        }
     m_tickIds.clear();
     m_ticking = false;
 }
@@ -203,7 +254,8 @@ void BattleRoomManager::collectGarbage()
         return;
     std::vector<std::uint32_t> toErase;
     for (auto& [battleId, room] : m_rooms)
-        if (room->finished() && room->endedSeconds() >= kEndDestroySeconds)
+        if (room->finished() && room->endedSeconds() >= kEndDestroySeconds &&
+            (!room->m_delivery || room->m_delivery->canReclaim()))
             toErase.push_back(battleId);
 
     for (const auto battleId : toErase)

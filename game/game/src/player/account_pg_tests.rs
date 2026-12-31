@@ -189,9 +189,10 @@ async fn consistent(p: &PlayerSessionDelegate) -> SelectedCharacter {
         .character_for_session(p.session_id)
         .unwrap();
     assert!(Arc::ptr_eq(&selected, &current));
-    let character = db.character.unwrap();
-    let inventory = db.inventory.unwrap();
-    assert_eq!(selected.inventory, inventory);
+    let confirmed = SelectedCharacter::from_snapshot(db).unwrap();
+    let character = &confirmed.character;
+    assert_eq!(selected.inventory, confirmed.inventory);
+    assert_eq!(selected.prologue, confirmed.prologue);
     assert_eq!(
         selected.character.current_weapon_id,
         character.current_weapon_id
@@ -199,10 +200,7 @@ async fn consistent(p: &PlayerSessionDelegate) -> SelectedCharacter {
     assert_eq!(selected.character.pets, character.pets);
     assert_eq!(selected.character.story_seen, character.story_seen);
     assert_eq!(selected.character.active_pet_id, character.active_pet_id);
-    SelectedCharacter {
-        character,
-        inventory,
-    }
+    confirmed
 }
 
 // Observe the actual SQL wait; scheduler yields and timeout are diagnostics, never ordering evidence.

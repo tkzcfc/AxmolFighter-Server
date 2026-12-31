@@ -5,7 +5,7 @@ use protocol::types::{CharacterInfo, CommitStatus, SkillSlotInfo};
 use sqlx::{Postgres, Transaction};
 use tracing::warn;
 
-use super::{CommitMessages, PlayerSessionDelegate};
+use super::{CommitMessages, PlayerSessionDelegate, SelectionPin};
 use crate::account::{SelectedCharacter, SelectionRef};
 use crate::repository::skills::{self, Loadout, WeaponId};
 use crate::tables::{GameTables, ProfessionChange, ProfessionId};
@@ -45,10 +45,12 @@ impl From<sqlx::Error> for Failure {
     }
 }
 
-fn apply_loadout(character: &mut CharacterInfo, confirmed: &Loadout) {
-    character.profession_id = confirmed.profession.0;
-    character.current_weapon_id = Some(confirmed.weapon.0);
-    character.skill_slots.clone_from(&confirmed.slots);
+fn apply_loadout(tables: &GameTables, selected: &mut SelectedCharacter, confirmed: &Loadout) {
+    selected.character.profession_id = confirmed.profession.0;
+    selected.character.current_weapon_id = Some(confirmed.weapon.0);
+    selected.character.skill_slots.clone_from(&confirmed.slots);
+    selected.profession_skill_authorization =
+        skills::confirmed_authorization(tables, &confirmed.qualification());
 }
 
 // 即使请求只改一个字段，也要确认旧装配整组仍合法。零行和残缺技能栏都不能借写入补档。
@@ -64,6 +66,43 @@ fn matches_selection(tables: &GameTables, saved: &Loadout, selected: &CharacterI
             .validate_weapon_selection(saved.profession.0, saved.weapon.0)
             .is_ok()
         && skills::validate_slots(tables, &saved.slots).is_ok()
+}
+
+fn prepare_target(tables: &GameTables, current: &Loadout, edit: Edit) -> Result<Loadout, Failure> {
+    let mut target = current.clone();
+    let (denied_code, denied_message) = match edit {
+        Edit::Slots(slots) => {
+            target.slots = slots;
+            (5, "invalid or unauthorized skill leaf")
+        }
+        Edit::Weapon(weapon) => {
+            target.weapon = weapon.ok_or((3, "missing current weapon"))?;
+            (3, "invalid or unauthorized weapon")
+        }
+        Edit::Profession(profession) => {
+            let action = tables
+                .profession_change(current.class, current.profession, profession)
+                .map_err(|err| (err.code(), err.message()))?;
+            if matches!(
+                tables.check_profession_skill_branch(&current.qualification(), profession),
+                Some(Err(_))
+            ) {
+                return Err((10, "target profession requirements are not met").into());
+            }
+            if let ProfessionChange::Replace(slots) = action {
+                target.profession = profession;
+                target.slots = slots;
+                tables.validate_authorized_weapon(&target.qualification(), target.weapon.0)
+                    .map_err(|_| (9, "invalid current weapon for target profession"))?;
+                skills::validate_slots(tables, &target.slots)
+                    .map_err(|err| (err.code(), err.message()))?;
+            }
+            (6, "invalid authorized loadout for target profession")
+        }
+    };
+    tables.validate_authorized_character_loadout(&target.qualification(), &target.slots, target.weapon.0)
+        .map_err(|_| (denied_code, denied_message))?;
+    Ok(target)
 }
 
 impl PlayerSessionDelegate {
@@ -132,8 +171,13 @@ impl PlayerSessionDelegate {
             Edit::Profession(_) => {}
         }
         if character.current_weapon_id.is_none() {
-            return Err(self.reject_stale_loadout(owner));
+            return Err(self.reject_stale_loadout(owner, &selected));
         }
+        // No transaction or row lock while waiting on the independent service.
+        let mut pin = SelectionPin { owner, selected };
+        self.refresh_growth(&mut pin, |_| Some(())).await
+            .ok_or((409, "character growth could not be verified"))?;
+        let selected = pin.selected;
         let original_party = self
             .shared
             .domain
@@ -165,8 +209,13 @@ impl PlayerSessionDelegate {
     }
 
     /// 原档失效时没有写入，也不能继续凭旧装配入战。只封闭原选角，重登选角后重新发布快照。
-    fn reject_stale_loadout(&self, owner: SelectionRef) -> Failure {
-        self.with_live_selection(owner, |records| records.require_reload(owner));
+    fn reject_stale_loadout(&self, owner: SelectionRef, selected: &Arc<SelectedCharacter>) -> Failure {
+        if !self.with_live_selection(owner, |records| {
+            records.ready(owner.session_id).is_some_and(|(id, live)| id == owner && Arc::ptr_eq(live, selected))
+                && records.require_reload(owner)
+        }) {
+            return (409, "selection changed during loadout edit").into();
+        }
         (
             412,
             "loadout is no longer valid; sign in again and select a character",
@@ -178,38 +227,62 @@ impl PlayerSessionDelegate {
         &self,
         tx: &mut Transaction<'_, Postgres>,
         owner: SelectionRef,
-        selected: &SelectedCharacter,
+        selected: &Arc<SelectedCharacter>,
         edit: Edit,
     ) -> Result<Loadout, Failure> {
+        let saved = skills::lock_loadout(tx, owner).await?;
+        let (current, target) = self.check_locked_loadout(owner, selected, saved, edit)?;
+        Ok(skills::store_loadout(tx, owner, current, target).await?)
+    }
+
+    fn check_locked_loadout(
+        &self, owner: SelectionRef, selected: &Arc<SelectedCharacter>, saved: Option<Loadout>, edit: Edit,
+    ) -> Result<(Loadout, Loadout), Failure> {
         let tables = &self.shared.tables;
         let original = &selected.character;
-        let current = skills::lock_loadout(tx, owner)
-            .await?
-            .filter(|saved| matches_selection(tables, saved, original))
-            .ok_or_else(|| self.reject_stale_loadout(owner))?;
-        let mut target = current.clone();
-        match edit {
-            Edit::Slots(slots) => target.slots = slots,
-            Edit::Weapon(weapon) => target.weapon = weapon.ok_or((3, "missing current weapon"))?,
-            Edit::Profession(profession) => {
-                let action = tables
-                    .profession_change(current.class, current.profession, profession)
-                    .map_err(|err| (err.code(), err.message()))?;
-                if let ProfessionChange::Replace(slots) = action {
-                    tables
-                        .validate_weapon_selection(profession.0, current.weapon.0)
-                        .map_err(|_| (9, "invalid current weapon for target profession"))?;
-                    skills::validate_slots(tables, &slots)
-                        .map_err(|err| (err.code(), err.message()))?;
-                    target.profession = profession;
-                    target.slots = slots;
-                }
-            }
+        if !self.with_live_selection(owner, |records| {
+            records.ready(owner.session_id).is_some_and(|(id, live)| id == owner && Arc::ptr_eq(live, selected))
+        }) {
+            return Err((409, "selection changed during loadout edit").into());
+        }
+        let current = saved.filter(|saved| matches_selection(tables, saved, original))
+            .ok_or_else(|| self.reject_stale_loadout(owner, selected))?;
+        // A settlement can win between independent readback and the row lock.
+        // Roll back before any retry; the SQL level is not publication evidence.
+        if current.level != original.level && self.shared.mainline_authority().is_some() {
+            return Err((409, "character growth changed; retry loadout edit").into());
+        }
+        let publishes_authorization = matches!(&edit, Edit::Profession(_));
+        // Preserve the target gate's explicit rejection even if its installed
+        // loadout also needs reconciliation (e.g. an idempotent retry).
+        let target = match prepare_target(tables, &current, edit) {
+            Err(error) if error.code == 10 => return Err(error),
+            result => result,
+        };
+        if tables
+            .validate_authorized_character_loadout(
+                &current.qualification(),
+                &current.slots,
+                current.weapon.0,
+            )
+            .is_err()
+        {
+            return Err(self.reject_stale_loadout(owner, selected));
+        }
+        let target = target?;
+        // 授权和等级必须在同一个确认快照内；装配写入不能替养成域补发等级。
+        // 仅转职回包携带授权。保存其他装配时不能只在服务端缓存确认新授权。
+        if target.level != original.level
+            || (!publishes_authorization
+                && skills::confirmed_authorization(tables, &target.qualification())
+                    != selected.profession_skill_authorization)
+        {
+            return Err(self.reject_stale_loadout(owner, selected));
         }
         self.validate_selection_after_write(owner, selected, |next| {
-            apply_loadout(&mut next.character, &target);
+            apply_loadout(tables, next, &target);
         })?;
-        Ok(skills::store_loadout(tx, owner, current, target).await?)
+        Ok((current, target))
     }
 
     /// 锁内已回读整组。提交应答丢失或选角版本变化时，不得只拿请求里的字段补缓存。
@@ -256,7 +329,7 @@ impl PlayerSessionDelegate {
         confirmed: &Loadout,
     ) -> bool {
         if !self.confirm_selection(owner, original, |next| {
-            apply_loadout(&mut next.character, confirmed)
+            apply_loadout(&self.shared.tables, next, confirmed)
         }) {
             return false;
         }

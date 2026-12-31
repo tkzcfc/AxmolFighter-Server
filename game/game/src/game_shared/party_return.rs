@@ -1,22 +1,45 @@
 use super::GameShared;
-use super::town_snapshot::{EntryIds, unique_entry};
+use super::town_presence::standing_entry_reply;
+use super::town_snapshot::{EntryIds, is_absent, standing_scene_id, unique_entry};
 use crate::domain::party::{
     PartyDungeonMemberReturn, PartyDungeonMemberStatus, PartyDungeonRecord,
 };
-use crate::domain::town::TownSessionState;
+use crate::domain::town::{StandingTownBinding, TownSessionState};
 use backend_framework::server_source::ServerSource;
 use backend_framework::service_id::SERVICE_ID_TOWN;
 use protocol::message_map::MessageType;
 use std::collections::HashMap;
 use std::future::{Future, poll_fn};
+use std::num::NonZeroU64;
 use std::time::Duration;
 
-use protocol::town_internal::{TownEnterSceneReq, TownScenePlayersResp, TownUpdateAppearanceReq};
+use protocol::town_internal::{
+    TownEnterSceneReq, TownEnterStandingSceneReq, TownScenePlayersResp, TownUpdateAppearanceReq,
+    town_enter_standing_scene_req::Anchor,
+};
 use protocol::types::TownAppearance;
 
 enum ReturnPresence {
     NeedsEnter,
     Accepted(TownScenePlayersResp),
+}
+
+#[derive(Default)]
+struct ReturnProgress {
+    sent: Option<TownAppearance>,
+    standing_attempt: Option<u64>,
+    // Keep the first proven scene through lost Gateway ACKs and final AOI reconciliation.
+    confirmed: Option<StandingTownBinding>,
+}
+
+impl ReturnProgress {
+    fn confirm(&mut self, binding: StandingTownBinding) -> Option<()> {
+        if self.confirmed.is_some_and(|previous| previous != binding) {
+            return None;
+        }
+        self.confirmed = Some(binding);
+        Some(())
+    }
 }
 
 struct ReturnTarget<'a> {
@@ -54,6 +77,28 @@ impl GameShared {
             })
         {
             return None;
+        }
+        let stored = runs.get(&target.run.battle_id)?.members.iter()
+            .find(|m| m.player_id == pid && m.session_id == sid)?;
+        if stored.standing_return != member.standing_return {
+            return None;
+        }
+        if let Some(anchor) = member.standing_return {
+            let original = anchor.binding();
+            let selection = self.account.ready_selection_ref_for_session(sid)?;
+            if !member.standing_entry_matches(&lifecycle, selection)
+                || original.map_id.get() != member.scene.map_id
+                || original.accepted_enter_id.get() > member.enter_id
+                || i32::try_from(original.instance_id).is_err()
+                || stored.return_enter_id != member.return_enter_id
+                || target.original.is_some_and(|state| {
+                    state.standing(original.selection, original.epoch).is_none_or(|current| {
+                        current != original && current.accepted_enter_id.get() != member.return_enter_id
+                    })
+                })
+            {
+                return None;
+            }
         }
         Some(apply(&mut towns))
     }
@@ -108,7 +153,7 @@ impl GameShared {
         let run = record.clone();
         let mut observed: HashMap<u32, Option<TownSessionState>> = HashMap::new();
         let mut bindings = HashMap::new();
-        let mut appearances = HashMap::new();
+        let mut progress = HashMap::new();
         let mut epoch = self.domain.town.town_service_epoch();
         loop {
             if entry.is_some_and(|run| !self.party_entry_active(run)) {
@@ -177,7 +222,7 @@ impl GameShared {
                             timeout: rpc_timeout,
                         },
                         member,
-                        appearances.entry(sid).or_default(),
+                        progress.entry(sid).or_default(),
                     )
                     .await
                 {
@@ -206,7 +251,8 @@ impl GameShared {
                         original: bindings.get(&member.session_id).copied(),
                         timeout: rpc_timeout,
                     };
-                    match self.return_presence(&target, member).await {
+                    let state = progress.entry(member.session_id).or_default();
+                    match self.return_presence(&target, member, state).await {
                         Some(ReturnPresence::Accepted(snapshot)) => {
                             snapshots.insert(member.session_id, snapshot);
                         }
@@ -235,6 +281,7 @@ impl GameShared {
         &self,
         target: &ReturnTarget<'_>,
         member: &mut PartyDungeonMemberReturn,
+        progress: &mut ReturnProgress,
     ) -> Option<ReturnPresence> {
         let request = self.query_town_presence_timeout(
             member.session_id,
@@ -246,10 +293,48 @@ impl GameShared {
         let snapshot = self.return_rpc(target, member, request).await?;
         self.with_return_target(target, member, |_| ())?;
         let EntryIds { latest, accepted } = unique_entry(&snapshot, member.player_id)?;
-        if latest == member.return_enter_id
+        if let Some(anchor) = member.standing_return {
+            let original = anchor.binding();
+            if accepted != 0 {
+                let accepted_enter_id = NonZeroU64::new(accepted)?;
+                let scene_id = standing_scene_id(
+                    &snapshot, member.player_id, accepted_enter_id, original.map_id.get(),
+                )?;
+                let current = StandingTownBinding { accepted_enter_id, scene_id, ..original };
+                if accepted == member.return_enter_id {
+                    let bound = target.original.and_then(|state| {
+                        state.standing(original.selection, original.epoch)
+                    });
+                    if progress.standing_attempt != Some(accepted) && bound != Some(current) {
+                        return None;
+                    }
+                    // A confirmed reply pins the new scene. If its ACK was lost, this is
+                    // the first exact proof; a later rejected attempt does not undo it.
+                    progress.confirm(current)?;
+                } else if current == original
+                    && target.original?.standing(original.selection, original.epoch) == Some(original)
+                    && progress.sent.is_none()
+                {
+                    // Cancellation before departure: the original entry is still live.
+                    progress.confirm(original)?;
+                } else {
+                    return None;
+                }
+                return Some(ReturnPresence::Accepted(snapshot));
+            }
+            if !is_absent(&snapshot, member.player_id)
+                || latest < member.enter_id
+                || progress.confirmed.is_some()
+            {
+                return None;
+            }
+        } else if latest == member.return_enter_id
             && accepted == latest
             && snapshot.scene.as_ref() == Some(&member.scene)
         {
+            if snapshot.standing_enter_id.is_some() {
+                return None;
+            }
             return Some(ReturnPresence::Accepted(snapshot));
         }
         // A rejected attempt also consumes its ID. Retain the successor through
@@ -276,35 +361,58 @@ impl GameShared {
         &self,
         target: &ReturnTarget<'_>,
         member: &mut PartyDungeonMemberReturn,
-        sent: &mut Option<TownAppearance>,
+        progress: &mut ReturnProgress,
     ) -> Option<TownSessionState> {
         let sid = member.session_id;
         let instance = member.town_instance_id;
         let player_id = member.player_id;
-        if let ReturnPresence::NeedsEnter = self.return_presence(target, member).await? {
+        if let ReturnPresence::NeedsEnter = self.return_presence(target, member, progress).await? {
             let character = self.account.character_for_session(sid)?;
-            *sent = Some(crate::mapping::appearance_from_character(&self.tables, &character).ok()?);
-            let enter = MessageType::TownInternalTownEnterSceneReq(TownEnterSceneReq {
+            progress.sent = Some(crate::mapping::appearance_from_character(&self.tables, &character).ok()?);
+            let standing = member.standing_return.map(|anchor| TownEnterStandingSceneReq {
                 session_id: sid,
                 player_id,
-                r#type: member.scene.r#type,
-                map_id: member.scene.map_id,
-                owner_uid: member.scene.owner_uid,
-                movement: Some(member.movement.clone()),
-                appearance: sent.clone(),
                 enter_id: member.return_enter_id,
+                map_id: anchor.binding().map_id.get(),
+                appearance: progress.sent.clone(),
+                anchor: Some(Anchor::DepartedEnterId(anchor.binding().accepted_enter_id.get())),
             });
+            let enter = match &standing {
+                Some(req) => MessageType::TownInternalTownEnterStandingSceneReq(req.clone()),
+                None => MessageType::TownInternalTownEnterSceneReq(TownEnterSceneReq {
+                    session_id: sid,
+                    player_id,
+                    r#type: member.scene.r#type,
+                    map_id: member.scene.map_id,
+                    owner_uid: member.scene.owner_uid,
+                    movement: Some(member.movement.clone()),
+                    appearance: progress.sent.clone(),
+                    enter_id: member.return_enter_id,
+                }),
+            };
             let request = self.request_server_timeout(
                 ServerSource::new(SERVICE_ID_TOWN, instance as i32),
                 enter,
                 target.timeout,
             );
-            let response = self.return_rpc(target, member, request).await?;
-            if !matches!(response, MessageType::TownInternalTownEnterSceneResp(resp)
-                if resp.code == 0 && resp.enter_id == member.return_enter_id
-                    && resp.town_instance_id == instance && resp.scene.as_ref() == Some(&member.scene))
-            {
-                return None;
+            // Record the attempt only when the guarded RPC is actually polled.
+            let response = self.return_rpc(target, member, async {
+                progress.standing_attempt = standing.as_ref().map(|req| req.enter_id);
+                request.await
+            }).await?;
+            match (standing, response) {
+                (Some(req), MessageType::TownInternalTownEnterStandingSceneResp(resp)) => {
+                    let (scene_id, _) = standing_entry_reply(resp, instance, &req).ok()?;
+                    progress.confirm(StandingTownBinding {
+                        scene_id,
+                        accepted_enter_id: NonZeroU64::new(member.return_enter_id)?,
+                        ..member.standing_return?.binding()
+                    })?;
+                }
+                (None, MessageType::TownInternalTownEnterSceneResp(resp))
+                    if resp.code == 0 && resp.enter_id == member.return_enter_id
+                        && resp.town_instance_id == instance && resp.scene.as_ref() == Some(&member.scene) => {}
+                _ => return None,
             }
         }
         let bind = MessageType::GatewayInternalBindServiceReq(
@@ -326,7 +434,12 @@ impl GameShared {
             // Serialize the latest read and enqueue with both operations, including
             // when a lost Enter ACK was recovered via the accepted entry ID.
             let selections = self.account.selections.lock().unwrap();
-            if let Some(previous) = sent.as_ref() {
+            if let Some(anchor) = member.standing_return {
+                if selections.ready(sid)?.0 != anchor.binding().selection || progress.confirmed.is_none() {
+                    return None;
+                }
+            }
+            if let Some(previous) = progress.sent.as_ref() {
                 let (identity, selected) = selections.ready(sid)?;
                 if identity.player_id != player_id {
                     return None;
@@ -347,10 +460,13 @@ impl GameShared {
                             0,
                         )
                         .ok()?;
-                    *sent = Some(latest);
+                    progress.sent = Some(latest);
                 }
             }
-            self.domain.town.bind_town_locked(towns, sid, instance);
+            match progress.confirmed {
+                Some(binding) => self.domain.town.bind_standing_town_locked(towns, binding),
+                None => self.domain.town.bind_town_locked(towns, sid, instance),
+            }
             towns.get(&sid).copied()
         })?
     }
@@ -407,6 +523,27 @@ impl GameShared {
         }) {
             return false;
         }
+        let selections = self.account.selections.lock().unwrap();
+        for member in &live {
+            let Some(anchor) = member.standing_return else {
+                continue;
+            };
+            let original = anchor.binding();
+            let sid = member.session_id;
+            let Some(current) = bindings[&sid].standing(original.selection, epoch) else {
+                return false;
+            };
+            if selections.ready(sid).map(|(selection, _)| selection) != Some(original.selection)
+                || current.instance_id != original.instance_id
+                || current.map_id != original.map_id
+                || (current != original && current.accepted_enter_id.get() != member.return_enter_id)
+                || standing_scene_id(
+                    &snapshots[&sid], member.player_id, current.accepted_enter_id, current.map_id.get(),
+                ) != Some(current.scene_id)
+            {
+                return false;
+            }
+        }
         if finish_party {
             use crate::domain::party::PartyError;
             match authority.release_reservation(record.reservation_id) {
@@ -427,7 +564,7 @@ impl GameShared {
                     party_dungeon_id: record.party_dungeon_id,
                     scene: snapshot.scene,
                     players: snapshot.players,
-                    enter_id: member.return_enter_id,
+                    enter_id: snapshot.standing_enter_id.unwrap_or(member.return_enter_id),
                 }),
                 0,
                 sid,

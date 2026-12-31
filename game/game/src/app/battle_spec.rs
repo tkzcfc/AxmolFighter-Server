@@ -1,12 +1,22 @@
 use crate::account::SelectedCharacter;
-use protocol::types::{BattlePlayerSpec, SkillSlotInfo};
+use protocol::types::BattlePlayerSpec;
 use tracing::warn;
 
 use crate::mapping::appearance_from_character;
-use crate::tables::GameTables;
+use crate::player::character::prologue::PrologueMark;
+use crate::repository::skills;
+use crate::tables::{CharacterClassId, GameTables, ProfessionId};
 
 /// 与属性导入使用的养成上限一致（other_level_limit.lv_max）。
 pub(super) const MAX_HERO_LEVEL: i32 = 150;
+
+pub(super) const PROLOGUE_REQUIRED: &str = "player must finish the prologue first";
+
+// Only new ordinary rooms use this gate. A preset is not a saved loadout,
+// and a retained duel already has its own immutable seat.
+pub(super) fn prologue_pending(selected: &SelectedCharacter) -> bool {
+    matches!(selected.prologue, PrologueMark::Pending { .. })
+}
 
 /// 全部参战者职业 id，按槽位升序（下标即 slot）。
 pub(super) fn class_ids_by_slot(players: &[BattlePlayerSpec]) -> Vec<i32> {
@@ -47,6 +57,9 @@ pub(super) fn battle_player_spec(
     slot: i32,
     camp: i32,
 ) -> Result<BattlePlayerSpec, String> {
+    if prologue_pending(selected) {
+        return Err(PROLOGUE_REQUIRED.into());
+    }
     let character = &selected.character;
     if !(1..=MAX_HERO_LEVEL).contains(&character.level) {
         warn!(
@@ -58,6 +71,17 @@ pub(super) fn battle_player_spec(
     }
     let appearance =
         appearance_from_character(tables, selected).map_err(|(_, message)| message.to_string())?;
+    let weapon = character.current_weapon_id.ok_or("missing current weapon")?;
+    skills::validate_projected_loadout(
+        tables,
+        CharacterClassId(character.class_id),
+        ProfessionId(character.profession_id),
+        character.level,
+        &selected.profession_skill_authorization,
+        &character.skill_slots,
+        weapon,
+    )
+    .map_err(|error| format!("invalid battle loadout: {error:#}"))?;
     // 旧档和城镇可以保留未知或零骨架跟随；仅新建房逐席校验，不改写原外观。
     if !tables.valid_follower(&character.pets, appearance.pet_id) {
         return Err("active pet is unavailable for battle".into());
@@ -74,27 +98,64 @@ pub(super) fn battle_player_spec(
         level: character.level,
         appearance: Some(appearance),
         profession_id: character.profession_id,
-        hotbar: battle_hotbar(tables, &character.skill_slots)?,
+        hotbar: character
+            .skill_slots
+            .iter()
+            .filter(|s| s.leaf_id != 0)
+            .cloned()
+            .collect(),
         click_run_mode: 0,
+        profession_skill_authorization: Some(selected.profession_skill_authorization.clone()),
     })
-}
-
-/// 完整确认后只发送非空项。空列表不代表首次档，禁止在建房时推断或补写。
-fn battle_hotbar(
-    tables: &GameTables,
-    slots: &[SkillSlotInfo],
-) -> Result<Vec<SkillSlotInfo>, String> {
-    // 默认栏含 PvP 禁用叶。普通栏按原装配进房，战斗端在施法时统一检查所有入口。
-    crate::repository::skills::validate_slots(tables, slots)
-        .map_err(|err| err.message().to_string())?;
-    Ok(slots.iter().filter(|s| s.leaf_id != 0).cloned().collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tables::ProfessionId;
-    use protocol::types::{CharacterInfo, DefaultSkin, FashionInfo, TownFashionItem};
+    use protocol::types::{CharacterInfo, DefaultSkin, FashionInfo, SkillSlotInfo, TownFashionItem};
+
+    #[test]
+    fn battle_requires_exact_confirmed_access_and_freezes_the_original_projection() {
+        use crate::domain::rejoin::freeze_duel_seats;
+        use crate::tables::TransferQualification;
+
+        let tables = crate::tables::tests::repository_profession_tables();
+        let branch = ProfessionId(11);
+        let mut hero = SelectedCharacter::for_test(CharacterInfo {
+            character_id: 50,
+            class_id: 1,
+            profession_id: branch.0,
+            level: 100,
+            active_pet_id: Some(0),
+            current_weapon_id: Some(0),
+            skill_slots: tables.default_hotbar_full(branch).unwrap(),
+            ..Default::default()
+        });
+        let describe = |hero: &SelectedCharacter| battle_player_spec(&tables, 42, 100, hero, 0, 2);
+        assert!(describe(&hero).is_err());
+        let completions = [tables.profession_skill_completion_key(branch).unwrap().clone()].into_iter().collect();
+        hero.profession_skill_authorization = skills::confirmed_authorization(&tables, &TransferQualification {
+            base_class: CharacterClassId(1), current_profession: branch, level: 100,
+            confirmed_completions: &completions,
+        });
+        assert!(!hero.profession_skill_authorization.confirmed_rule_ids.is_empty());
+        let first = describe(&hero).unwrap();
+        let second = BattlePlayerSpec { player_id: 101, character_id: 51, slot: 1, ..first.clone() };
+        let seats = freeze_duel_seats(&tables, &[first.clone(), second.clone()]).unwrap();
+        for invalid in [None, Some(protocol::types::ProfessionSkillAuthorization { confirmed_rule_ids: vec![0] })] {
+            let bad = BattlePlayerSpec { profession_skill_authorization: invalid, ..first.clone() };
+            assert!(freeze_duel_seats(&tables, &[bad, second.clone()]).is_err());
+        }
+        hero.character.skill_slots = tables.default_hotbar_full(ProfessionId(12)).unwrap();
+        assert!(describe(&hero).is_err());
+        hero.character.skill_slots = tables.default_hotbar_full(branch).unwrap();
+        hero.character.level = 1;
+        assert!(describe(&hero).is_err());
+        hero.character.level = 100;
+        hero.profession_skill_authorization.confirmed_rule_ids = vec![i32::MAX];
+        assert!(describe(&hero).is_err());
+        assert_eq!(seats[0].profession_skill_authorization, first.profession_skill_authorization);
+    }
 
     #[test]
     fn save_preflight_and_room_specs_share_weapon_and_hotbar_access() {
@@ -322,6 +383,8 @@ mod tests {
                     ..Default::default()
                 },
                 InventoryInfo::default(),
+                crate::player::character::prologue::PrologueMark::NotApplicable,
+                &std::collections::HashSet::new(),
             )
             .unwrap();
             let character = snapshot.character.unwrap();

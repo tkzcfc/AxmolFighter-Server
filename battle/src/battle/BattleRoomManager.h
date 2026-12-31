@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -26,7 +27,11 @@ public:
     // 或参数未通过 BattleRoom::create 校验时不创建，返回对应原因。
     CreateRoomResult createRoom(IBattleSender& sender, const BattleRoomConfig& config,
                                 BattleRoom::VictoryClock clock = game::victoryClockNowMs);
-    // 编排失败的房间不走结束结算，直接释放房间及其全部会话路由。
+    // 受控适配器专用。传入独立读回的开局，仍须独占消费；不从普通 Create 或环境变量选择。
+    CreateRoomResult createIsolated(IBattleSender& sender, std::string_view opening, const phase_one::Runtime& runtime,
+                                    std::shared_ptr<phase_one::Authority> authority,
+                                    std::shared_ptr<phase_one::ResultStorePort> store);
+    // 普通房直接撤销；已消费的隔离开局释放路由后仍需保留中止原件。
     CancelRoomResult cancelRoom(std::uint32_t battleId);
     BattleRoom* findRoom(std::uint32_t battleId);
     BattleRoom* findRoomBySession(std::uint32_t sessionId);
@@ -55,6 +60,8 @@ public:
     bool canAcceptSession() const;
 
 private:
+    CreateRoomResult preflight(const BattleRoomConfig& config);
+    CreateRoomResult publish(const BattleRoomConfig& config, std::unique_ptr<BattleRoom> room);
     void releaseRoomRoutes(std::uint32_t battleId);
     void releaseSessionRoute(std::uint32_t battleId, std::uint32_t sessionId);
 

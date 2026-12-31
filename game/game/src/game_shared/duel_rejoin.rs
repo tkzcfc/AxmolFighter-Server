@@ -2,6 +2,7 @@ use super::GameShared;
 use crate::domain::battle::{ActivePlayerBattle, BattleRecord};
 use crate::domain::duel::PendingDuel;
 use crate::domain::rejoin::DuelRejoinAttempt;
+use crate::repository::skills::valid_authorization_shape;
 use backend_framework::server_source::ServerSource;
 use backend_framework::service_id::SERVICE_ID_BATTLE;
 use protocol::gateway_internal::UnbindServiceReq;
@@ -334,6 +335,10 @@ impl GameShared {
             || seat.character_id != active.character_id
             || seat.current_weapon_id.is_none()
             || seat.profession_id <= 0
+            || !seat
+                .profession_skill_authorization
+                .as_ref()
+                .is_some_and(valid_authorization_shape)
             || seat.appearance.as_ref().is_none_or(|a| {
                 a.class_id != seat.class_id || a.current_weapon_id != seat.current_weapon_id
             })
@@ -514,6 +519,7 @@ mod tests {
                 profession_id: class_id,
                 current_weapon_id: Some(0),
                 skill_slots: crate::tables::tests::sample_tables().complete_hotbar(&[]),
+                profession_skill_authorization: Some(Default::default()),
                 appearance: Some(TownAppearance {
                     class_id,
                     current_weapon_id: Some(0),
@@ -769,6 +775,8 @@ mod tests {
                         player_id: ACCOUNT,
                         character: Some(character(CHARACTER)),
                         inventory: Some(InventoryInfo::default()),
+                        prologue: Some(crate::player::character::prologue::PrologueMark::NotApplicable.into()),
+                        profession_skill_authorization: Some(Default::default()),
                     };
                     let response = player.finish_select_character(
                         ACCOUNT,
@@ -1528,8 +1536,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rejoin_rejects_missing_or_wrong_frozen_identity_before_bind() {
-        for invalid in [0, 1, 2, 3, 4, 5] {
+    async fn rejoin_rejects_invalid_frozen_seat_before_bind() {
+        for invalid in 0..8 {
             let mut f = duel_fixture().await;
             let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
             f.player.shared.session.set_gateway_tx(sender);
@@ -1540,6 +1548,13 @@ mod tests {
                 2 => seat.slot = None,
                 3 => seat.current_weapon_id = None,
                 4 => seat.skill_slots.clear(),
+                5 => seat.profession_skill_authorization = None,
+                6 => {
+                    seat.profession_skill_authorization
+                        .as_mut()
+                        .unwrap()
+                        .confirmed_rule_ids = vec![1, 1];
+                }
                 _ => f.active.duel_seat = None,
             }
             f.player

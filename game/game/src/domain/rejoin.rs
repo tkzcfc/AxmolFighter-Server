@@ -2,6 +2,7 @@ use protocol::game::BattleRejoinInfo;
 use protocol::types::{BattlePlayerSpec, FrozenDuelSeat};
 
 use super::battle::{ActivePlayerBattle, BattleRecord};
+use crate::repository::skills::valid_authorization_shape;
 use crate::tables::GameTables;
 
 /// 仅在一次重入处理中持有，不能跨登录或再次授权。
@@ -64,6 +65,9 @@ pub(crate) fn freeze_duel_seats(
     }
     let freeze = |spec: &BattlePlayerSpec| -> Result<FrozenDuelSeat, String> {
         let skill_slots = tables.complete_hotbar(&spec.hotbar);
+        let authorization = spec.profession_skill_authorization.as_ref()
+            .filter(|authorization| valid_authorization_shape(authorization))
+            .ok_or("invalid duel skill authorization")?;
         if spec.player_id <= 0
             || spec.character_id <= 0
             || spec.profession_id <= 0
@@ -85,6 +89,7 @@ pub(crate) fn freeze_duel_seats(
             current_weapon_id: spec.current_weapon_id,
             skill_slots,
             appearance: spec.appearance.clone(),
+            profession_skill_authorization: Some(authorization.clone()),
         })
     };
     Ok([freeze(first)?, freeze(second)?])

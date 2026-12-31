@@ -2,6 +2,8 @@
 #include "test_support.h"
 
 #include "battle/BattleRoomManager.h"
+#include "battle/PhaseOneWire.h"
+#include "battle/PhaseOneGoodsAudit.h"
 #include "framework/Protocol.h"
 #include "mugen/avatar/MotionPlayer.h"
 #include "mugen/conf/MainCopyRules.h"
@@ -19,8 +21,10 @@
 
 #include <algorithm>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <set>
+#include <utility>
 
 namespace
 {
@@ -179,11 +183,13 @@ void testProtocolCorrelation()
            "typed PvE result and correlation round-trip");
 
     request = createRequest(makePartyDungeonConfig(100, 4));
+    request.mutable_players(3)->set_character_id(5000000042LL);
     const auto parsed = battle::battleRoomConfigFromRequest(request, 15.0f);
     expect(parsed && parsed->mode == battle::BattleMode::PartyDungeon && parsed->copyId == 101 &&
                parsed->partyDungeonId == 9000000001ULL && parsed->roomId == makePartyDungeonConfig(100).roomId &&
-               parsed->players.size() == 4 && parsed->players[3].sessionId == 1004 && parsed->players[3].slot == 3,
-           "request conversion preserves all four player slots and PvE correlation");
+               parsed->players.size() == 4 && parsed->players[3].sessionId == 1004 && parsed->players[3].slot == 3 &&
+               parsed->players[3].characterId == 5000000042LL,
+           "request conversion preserves original character id, slots and PvE correlation");
     request.set_pvp(true);
     expect(!battle::battleRoomConfigFromRequest(request, 15.0f), "party request rejects duel pvp flag mismatch");
     PB::BattleInternal::BattleCreateReq duel;
@@ -783,7 +789,8 @@ void testAuthoritativePveCompletion()
     expect(!room->finished() && sender.results.empty(), "stage boss victory does not finish entire party dungeon");
     expect(std::none_of(sender.frames.begin(), sender.frames.end(), [](const auto& push) {
                return push.has_victory_window();
-           }), "ordinary and stage boss confirmations carry no victory window");
+           }) && !room->partyVictoryEvidence(),
+           "ordinary and stage boss confirmations produce no final victory evidence");
 
     prepareFinalBossVictory(*room);
     const auto beforeFinal = room->authority().currentFrame();
@@ -795,7 +802,9 @@ void testAuthoritativePveCompletion()
                sender.frames.end(), [&](const auto& push) {
                    return push.has_victory_window() && push.victory_window().lock_frame() == beforeFinal + 1 &&
                           push.victory_window().remaining_ms() == 60000 && push.server_frame() > beforeFinal + 1;
-               }), "catch-up reports the actual first locked frame, not the batch head");
+                }), "catch-up reports the actual first locked frame, not the batch head");
+    expect(room->partyVictoryEvidence() && room->partyVictoryEvidence()->lockFrame == beforeFinal + 1,
+           "personal qualification is frozen on the first confirmed lock, not the catch-up batch head");
     expect(room->authority().currentFrame() > beforeFinal,
            "PvE completion keeps advancing while automatic collection is pending");
     for (int tick = 0; tick < 120 && !room->finished(); ++tick)
@@ -1744,10 +1753,930 @@ bool reachCopy101FinalRoom(battle::BattleRoom& room, const FakeSender& sent)
     const auto& finalRoom = world.ecs().singleton<RoomState>();
     const bool entered = finalRoom.roomId == 2010102 && finalRoom.roomType == mugen::EnumRoomType::FinalBoss &&
                          finalRoom.state == mugen::RoomState::Process && !finalRoom.victory && !room.finished() &&
-                         world.ecs().singleton<PlayerSlots>().entities.size() == 2 && sent.results.empty() && sent.ends.empty();
-    expect(entered, "both party members transfer to the real final boss without carrying over victory");
+                          world.ecs().singleton<PlayerSlots>().entities.size() == room.authority().slotCount() &&
+                          sent.results.empty() && sent.ends.empty();
+    expect(entered, "all party members transfer to the real final boss without carrying over victory");
     return entered;
 }
+
+namespace isolated
+{
+using namespace battle::phase_one;
+
+// 仅为隔离读回夹具。原始判胜必须由真实建房、过门和终房导演产生，不由此夹具签发。
+class TestAuthority final : public Authority
+{
+public:
+    explicit TestAuthority(const FrozenRun& run) : m_admitted(run) {}
+    std::optional<FrozenRun> consume(const FrozenRun& requested) override
+    {
+        if (m_used || requested != m_admitted)
+            return std::nullopt;
+        m_used = true;
+        return m_admitted;
+    }
+    std::optional<ZeroReadback> verifyZero(const ZeroReview& review, const GoodsFindings& findings) override
+    {
+        ++reviews;
+        if (!reviewZero)
+            return std::nullopt;
+        m_findings = findings;
+        return reviewZero(review, *m_findings);
+    }
+    std::optional<GroupWrapUp> wrapUp(const Terminal& terminal, const SeatSeal& seal, std::uint64_t frame) override
+    {
+        ++wraps;
+        auto result = GroupWrapUp{terminal, seal, frame, 55};
+        if (wrongWrap)
+            ++result.seal.seat.occupancyGeneration;
+        return result;
+    }
+    std::function<ZeroReadback(const ZeroReview&, const GoodsFindings&)> reviewZero;
+    bool wrongWrap = false;
+    int reviews = 0;
+    int wraps = 0;
+
+private:
+    FrozenRun m_admitted;
+    std::optional<GoodsFindings> m_findings;
+    bool m_used = false;
+};
+
+ZeroReadback auditedFixture(const ZeroReview& review, const GoodsFindings& findings)
+{
+    return {review, 51, 52, 53, 0, 0, 0, findings.localGoods};
+}
+
+PB::BattleInternal::BattleCreateReq soloRequest()
+{
+    auto config = makePartyDungeonConfig(177, 1);
+    config.players.front().characterId = 5100000001LL;
+    return createRequest(config);
+}
+
+const Runtime kRuntime{7, {{9}, 4}, {8}, 101, 40101, Difficulty::Normal};
+
+FrozenRun openingFor(const PB::BattleInternal::BattleCreateReq& request)
+{
+    const auto& player = request.players(0);
+    return {{{request.battle_id(), request.party_dungeon_id()}, battle::kServiceIdBattle, 7, 101,
+             Difficulty::Normal, kRuntime.release, 30},
+            {player.player_id(), player.character_id(), player.slot(), 33}, request.room_id(), request.random_seed(),
+            kRuntime.inputsDigest, 34, FirstAdmission{35}, player.SerializeAsString()};
+}
+
+void testGoodsAuditBoundaries()
+{
+    using namespace mugen::sim;
+    const auto& tables = mugen::conf::Config::instance();
+    const auto hp = tables.goodsDropId(mugen::conf::GoodsDropRole::HpPotion);
+    const auto ep = tables.goodsDropId(mugen::conf::GoodsDropRole::EpPotion);
+    const auto& potion = tables.get<mugen::conf::GoodsConfig>(hp);
+    expect(localGoodsEffect(potion) && localGoodsEffect(tables.get<mugen::conf::GoodsConfig>(ep)),
+           "both packed potion effects are classified through their executable operations");
+    auto unknown = potion;
+    unknown.dropRole = mugen::conf::GoodsDropRole::EpPotion;
+    expect(!localGoodsEffect(unknown), "declared energy drop cannot carry a different resource effect");
+    unknown = potion;
+    unknown.buffId = -1;
+    expect(!localGoodsEffect(unknown), "a drop role alone cannot classify an empty goods effect");
+    unknown = potion;
+    unknown.specialabilityId = 1;
+    expect(!localGoodsEffect(unknown), "extra ability path cannot inherit potion approval");
+    unknown = potion;
+    unknown.summonId = 1;
+    expect(!localGoodsEffect(unknown), "extra summon path cannot inherit potion approval");
+    unknown = potion;
+    unknown.buffId = std::numeric_limits<std::int32_t>::max();
+    expect(!localGoodsEffect(unknown), "unknown buff cannot prove local pickup");
+
+    FakeSender sender;
+    const auto request = soloRequest();
+    const auto run = openingFor(request);
+    auto room = battle::BattleRoom::createIsolated(sender, request, run, kRuntime, std::make_shared<TestAuthority>(run));
+    expect(room != nullptr, "audit stream fixture admits a real room");
+    if (!room)
+        return;
+    const auto& world = room->authority().world();
+    const auto& finalRoom = tables.get<mugen::conf::RoomConfig>(2010102);
+    ZeroReview review{{run, 1, battle::phase_one::Failure{}}, 1, {run.firstRoom, finalRoom.id}, {hp, ep}};
+    for (const auto id : finalRoom.goodIds)
+        if (id > 0)
+            review.goods.insert(id);
+    GoodsAuditor initial(run);
+    initial.observe(world, world.goodsAudit());
+    startParty(*room);
+    room->tick(0.034f);
+    const auto batch = world.goodsAudit();
+    auto good = initial;
+    good.observe(world, batch);
+    expect(good.findings(review) != nullptr, "frame zero and first confirmed frame reconcile");
+    auto mismatch = review;
+    mismatch.goods.erase(ep);
+    expect(!good.findings(mismatch), "unobserved but reachable potion must still be covered");
+    mismatch = review;
+    mismatch.rooms.erase(finalRoom.id);
+    expect(!good.findings(mismatch), "unvisited destination cannot be omitted from audit");
+    good.observe(world, batch);
+    expect(!good.findings(review), "duplicate frame invalidates an otherwise complete audit");
+    GoodsAuditor gap(run);
+    gap.observe(world, batch);
+    expect(!gap.findings(review), "missing bootstrap cannot be repaired with an empty tick");
+    const auto rejected = [&](GoodsAuditFrame bad, const char* reason) {
+        auto auditor = initial;
+        auditor.observe(world, bad);
+        expect(!auditor.findings(review), reason);
+        auditor.observe(world, batch);
+        expect(!auditor.findings(review), "replaying a valid batch cannot repair prior invalid facts");
+    };
+    auto bad = batch;
+    bad.stream.reset();
+    rejected(bad, "missing stream is not an empty event list");
+    bad = batch;
+    ++bad.frame;
+    rejected(bad, "a skipped frame cannot be accepted as the next published batch");
+    bad = batch;
+    bad.stream = std::make_shared<GoodsAuditStream>();
+    rejected(bad, "different stream cannot resume the same frame counter");
+    bad = batch;
+    bad.complete = false;
+    rejected(bad, "incomplete facts cannot be interpreted as zero events");
+    GoodsAuditEvent birth;
+    birth.frame = batch.frame;
+    birth.roomId = run.firstRoom;
+    birth.entity.value = 0x100123;
+    birth.configId = hp;
+    auto pickup = birth;
+    pickup.kind = GoodsAuditKind::Collect;
+    pickup.collector = world.ecs().singleton<PlayerSlots>().entities.at(0);
+    pickup.collectorSlot = 0;
+    pickup.mode = GoodsAuditCollectMode::Physical;
+    auto removed = birth;
+    removed.kind = GoodsAuditKind::Despawn;
+    auto sameFrame = batch;
+    sameFrame.events = {birth, pickup, removed};
+    auto sample = initial;
+    sample.observe(world, sameFrame);
+    const auto* recorded = sample.findings(review);
+    expect(recorded && recorded->births.size() == 1 && recorded->pickups.size() == 1 && recorded->removals.size() == 1 &&
+               recorded->order == std::vector<GoodsAuditKind>{GoodsAuditKind::Spawn, GoodsAuditKind::Collect,
+                                                              GoodsAuditKind::Despawn} &&
+               !recorded->remainingLocal, "ordered same-frame facts survive an empty final ECS sample");
+    bad = sameFrame;
+    ++bad.events[1].frame;
+    rejected(bad, "event frame must agree with its published batch");
+    bad = sameFrame;
+    bad.events.erase(bad.events.begin());
+    rejected(bad, "missing birth cannot be inferred from a pickup");
+    bad = sameFrame;
+    bad.events.insert(bad.events.begin() + 2, pickup);
+    rejected(bad, "one instance cannot be collected twice");
+    bad = sameFrame;
+    bad.events[1].collectorSlot.reset();
+    rejected(bad, "missing slot is not explicit slot zero");
+    bad = sameFrame;
+    bad.events[1].mode.reset();
+    rejected(bad, "unknown pickup mode is not physical contact");
+    bad = sameFrame;
+    bad.events[1].portalKeyDelta = 1;
+    rejected(bad, "unexpected grant does not match the approved goods effect");
+    bad = sameFrame;
+    for (auto& event : bad.events)
+        event.configId = std::numeric_limits<std::int32_t>::max();
+    rejected(bad, "unknown same-frame goods remain visible to the auditor after retirement");
+    bad = sameFrame;
+    bad.events[1].roomId = finalRoom.id;
+    rejected(bad, "a reachable future room cannot collect the current room's goods");
+    bad = sameFrame;
+    bad.events[1].enteredFrame = batch.frame;
+    rejected(bad, "a new visit cannot inherit a prior instance");
+    bad = sameFrame;
+    bad.events[1].mode = GoodsAuditCollectMode::Automatic;
+    rejected(bad, "automatic collection is not a normal-room reward path");
+    bad = sameFrame;
+    bad.events[1].entity.value += 1u << mugen::Entity::kIndexBits;
+    rejected(bad, "another generation cannot collect an earlier instance");
+    bad = sameFrame;
+    bad.events[2].kind = GoodsAuditKind::RoomCleanup;
+    rejected(bad, "room cleanup requires an actual room transition");
+    bad = sameFrame;
+    bad.events.pop_back();
+    rejected(bad, "unreported destruction conflicts with the world inventory");
+
+    FakeSender restarted;
+    auto authority = std::make_shared<TestAuthority>(run);
+    authority->reviewZero = auditedFixture;
+    auto restored = battle::BattleRoom::createIsolated(restarted, request, run, kRuntime, authority);
+    expect(restored != nullptr, "stream discontinuity fixture starts from a real opening");
+    if (!restored)
+        return;
+    startParty(*restored);
+    auto& replaced = const_cast<World&>(restored->authority().world());
+    replaced = replaced.clone();
+    queueRoomState(*restored, mugen::RoomState::FightFailure, mugen::EnumRoomType::Normal);
+    restored->tick(0.2f);
+    const auto originals = restored->phaseOneOriginals();
+    expect(originals->terminal() && !originals->zeroProof() && !originals->seal() && !originals->wrapUp() &&
+               !authority->reviews && !authority->wraps,
+           "a cloned world preserves the terminal but cannot reach the zero authority or seal the seat");
+}
+
+void testControlledDelivery(const std::string& bytes, const FrozenRun& run);
+void testControlledAbort(const std::string& bytes, const FrozenRun& run);
+void testControlledLifecycle(const std::string& bytes, const FrozenRun& run);
+
+void testIsolatedOpeningWire()
+{
+    FakeSender sender;
+    const auto request = soloRequest();
+    const auto frozen = openingFor(request);
+    auto room = battle::BattleRoom::createIsolated(sender, request, frozen, kRuntime,
+                                                   std::make_shared<TestAuthority>(frozen));
+    expect(room != nullptr, "wire fixture uses a real isolated room");
+    if (!room)
+        return;
+    const auto initial = encodeOriginals(*room->phaseOneOriginals());
+    expect(initial && initial->has_run() && !initial->has_terminal() && !initial->has_zero() && !initial->has_seal() &&
+               !initial->has_wrap_up(), "admitted room exports only its immutable opening before decision");
+    if (!initial)
+        return;
+    PB::BattleInternal::PhaseOneOpening wire;
+    *wire.mutable_run() = initial->run();
+    *wire.mutable_create() = request;
+    wire.set_pvp(false);
+    const auto bytes = wire.SerializeAsString();
+    const auto decoded = decodeOpening(bytes, kRuntime);
+    expect(decoded && decoded->run == frozen && decoded->create.SerializeAsString() == request.SerializeAsString(),
+           "explicit false and slot zero survive strict opening decoding with exact spec bytes");
+    testControlledDelivery(bytes, frozen);
+    testControlledAbort(bytes, frozen);
+    testControlledLifecycle(bytes, frozen);
+    expect(!decodeOpening(bytes + bytes, kRuntime) && !decodeOpening(bytes.substr(0, bytes.size() - 1), kRuntime),
+           "merged or truncated opening envelopes are rejected");
+    auto withoutPvp = wire;
+    withoutPvp.clear_pvp();
+    const std::string explicitFalse("\x18\x00", 2);
+    expect(decodeOpening(explicitFalse + withoutPvp.SerializeAsString(), kRuntime).has_value() &&
+               !decodeOpening(explicitFalse + bytes, kRuntime),
+           "opening field order is immaterial but duplicate explicit false is rejected");
+    const auto reject = [&](auto change, const char* reason) {
+        auto bad = wire;
+        change(bad);
+        expect(!decodeOpening(bad.SerializeAsString(), kRuntime), reason);
+    };
+    reject([](auto& msg) { msg.clear_run(); }, "missing original run rejected");
+    reject([](auto& msg) { msg.clear_create(); }, "missing actual Create rejected");
+    reject([](auto& msg) { msg.clear_pvp(); }, "absent PvP confirmation is not false");
+    reject([](auto& msg) { msg.set_pvp(true); }, "opening cannot disagree with actual PvP flag");
+    reject([](auto& msg) { msg.mutable_run()->clear_slot(); }, "absent original slot is not slot zero");
+    reject([](auto& msg) { msg.mutable_run()->clear_history(); }, "missing admission history rejected");
+    reject([](auto& msg) { msg.mutable_run()->set_first_admission_record(0); }, "zero history reference rejected");
+    reject([](auto& msg) { msg.mutable_run()->clear_admission_record(); }, "absent admission record rejected");
+    reject([](auto& msg) { msg.mutable_run()->set_inputs_digest(std::string(32, '\0')); }, "zero digest rejected");
+    reject([](auto& msg) { msg.mutable_run()->set_release_fingerprint(std::string(31, 'a')); }, "short fingerprint rejected");
+    reject([](auto& msg) { msg.mutable_run()->set_difficulty(static_cast<PB::BattleInternal::PhaseOneDifficulty>(89)); },
+           "unknown difficulty rejected");
+    reject([](auto& msg) { msg.mutable_run()->set_occupancy_generation(0); }, "zero occupancy generation rejected");
+    reject([](auto& msg) { msg.mutable_create()->mutable_players(0)->set_session_id(901); }, "changed session rejected");
+    reject([](auto& msg) { msg.mutable_create()->mutable_players(0)->mutable_hotbar()->SwapElements(0, 1); },
+           "equivalent loadout in a different repeated-field order is not the original spec");
+    reject([](auto& msg) { msg.mutable_run()->mutable_player_spec()->append("\x30\x00", 2); },
+           "redundant default slot changes original spec bytes");
+    auto runtime = kRuntime;
+    runtime.battleInstance = 0;
+    wire.mutable_run()->set_battle_instance(0);
+    expect(decodeOpening(wire.SerializeAsString(), runtime).has_value(), "explicit Battle instance zero is valid");
+    wire.mutable_run()->clear_battle_instance();
+    expect(!decodeOpening(wire.SerializeAsString(), runtime), "absent instance cannot alias zero");
+    wire.mutable_run()->set_battle_instance(kRuntime.battleInstance);
+    auto* prior = wire.mutable_run()->mutable_prior_release();
+    prior->set_battle_id(176);
+    prior->set_party_dungeon_id(9000000000ULL);
+    prior->set_character_id(frozen.seat.characterId);
+    prior->set_release_version(kRuntime.release.version);
+    prior->set_release_fingerprint(initial->run().release_fingerprint());
+    prior->set_occupancy_generation(32);
+    prior->set_close_record(42);
+    prior->set_release_record(43);
+    const auto later = decodeOpening(wire.SerializeAsString(), kRuntime);
+    expect(later && std::holds_alternative<PriorRelease>(later->run.history), "verified predecessor projection decodes");
+    reject([](auto& msg) { msg.mutable_run()->mutable_prior_release()->clear_close_record(); }, "missing prior close rejected");
+    reject([](auto& msg) { msg.mutable_run()->mutable_prior_release()->set_release_record(0); }, "zero prior release rejected");
+    reject([](auto& msg) { msg.mutable_run()->mutable_prior_release()->set_occupancy_generation(33); },
+           "predecessor cannot reuse the current occupancy generation");
+    reject([](auto& msg) { msg.mutable_run()->mutable_prior_release()->set_character_id(1); },
+           "prior release for another character rejected");
+    if (!later)
+        return;
+    auto next = battle::BattleRoom::createIsolated(sender, later->create, later->run, kRuntime,
+                                                   std::make_shared<TestAuthority>(later->run));
+    expect(next != nullptr, "admission with prior release creates an isolated room");
+    if (!next)
+        return;
+    next->tick(battle::kReadyTimeoutSeconds);
+    const auto aborted = encodeOriginals(*next->phaseOneOriginals());
+    expect(aborted && aborted->run().SerializeAsString() == wire.run().SerializeAsString() &&
+               aborted->terminal().has_aborted() && aborted->terminal().has_decision_frame() &&
+               aborted->terminal().decision_frame() == 0 && !aborted->has_zero() && !aborted->has_seal() &&
+               !aborted->has_wrap_up(), "startup abort exports explicit frame zero and retains prior release without Z");
+}
+
+void testIsolatedCreate()
+{
+    FakeSender sender;
+    const auto request = soloRequest();
+    const auto opening = openingFor(request);
+    const auto create = [&](const auto& actual, const FrozenRun& credential, const Runtime& runtime) {
+        return battle::BattleRoom::createIsolated(sender, actual, credential, runtime,
+                                                std::make_shared<TestAuthority>(opening));
+    };
+    expect(!battle::BattleRoom::createIsolated(sender, request, opening, kRuntime, {}),
+           "no independent authority means no isolated Create");
+    const auto ordinary = battle::BattleRoom::create(sender, *battle::battleRoomConfigFromRequest(request, 60.0f));
+    expect(ordinary && !ordinary->phaseOneOriginals(), "ordinary solo Create cannot enable original production");
+    auto changed = request;
+    changed.set_random_seed(0);
+    expect(!create(changed, opening, kRuntime), "isolated Create never normalizes an absent seed");
+    changed = request;
+    changed.mutable_players(0)->set_character_id(9001);
+    expect(!create(changed, opening, kRuntime), "character mismatch rejects the actual Create");
+    changed = request;
+    changed.mutable_players(0)->mutable_appearance()->set_name("Changed");
+    expect(!create(changed, opening, kRuntime), "even presentation fields are part of the frozen original spec");
+    changed = request;
+    changed.mutable_players(0)->clear_profession_skill_authorization();
+    expect(!create(changed, opening, kRuntime), "missing presence does not equal a confirmed empty authorization");
+    changed = request;
+    *changed.add_players() = request.players(0);
+    expect(!create(changed, opening, kRuntime), "extra player cannot enter the isolated solo room");
+    auto runtime = kRuntime;
+    ++runtime.battleInstance;
+    expect(!create(request, opening, runtime), "wrong local Battle instance rejects Create");
+    runtime = kRuntime;
+    ++runtime.inputsDigest[0];
+    expect(!create(request, opening, runtime), "different runtime inputs reject Create");
+    runtime = kRuntime;
+    ++runtime.release.version;
+    expect(!create(request, opening, runtime), "wrong release rejects Create");
+    runtime = kRuntime;
+    ++runtime.configuredStage;
+    expect(!create(request, opening, runtime), "target must agree with the actual packed stage");
+    auto changedOpening = opening;
+    ++changedOpening.binding.runGeneration;
+    expect(!create(request, changedOpening, kRuntime), "matching Create cannot reuse another run generation");
+    changedOpening = opening;
+    changedOpening.history = PriorRelease{opening.binding.key, opening.seat.characterId, kRuntime.release, 5, 6, 7};
+    expect(!battle::BattleRoom::createIsolated(sender, request, changedOpening, kRuntime,
+                                               std::make_shared<TestAuthority>(changedOpening)),
+           "a run cannot be its own predecessor");
+    expect(sender.starts.empty() && sender.results.empty(), "denied Create publishes no legacy start or result");
+}
+
+// 只脚本化命令完成顺序，不实现数据库、耐久证明、重送或收件。
+class ScriptPending final : public PendingResult
+{
+public:
+    explicit ScriptPending(std::optional<StoreReply>& reply) : m_reply(reply) {}
+    std::optional<StoreReply> poll() override { return std::exchange(m_reply, std::nullopt); }
+private:
+    std::optional<StoreReply>& m_reply;
+};
+
+class ScriptStore final : public ResultStorePort
+{
+public:
+    std::unique_ptr<PendingResult> retain(OriginalKey key, PB::BattleInternal::PhaseOneOriginals prefix) override
+    {
+        writes.push_back(key);
+        bodies.push_back(std::move(prefix));
+        return std::make_unique<ScriptPending>(reply);
+    }
+    std::unique_ptr<PendingResult> battleRead(OriginalKey key) override
+    {
+        reads.push_back(key);
+        return std::make_unique<ScriptPending>(reply);
+    }
+    StoreReply readback() const
+    {
+        const auto& body = bodies.back();
+        PB::BattleInternal::PhaseOneOriginals projection;
+        *projection.mutable_run() = body.run();
+        std::uint64_t record = 81;
+        switch (reads.back().fact)
+        {
+        case Fact::Terminal: *projection.mutable_terminal() = body.terminal(); break;
+        case Fact::Seal:
+            *projection.mutable_seal() = body.seal();
+            record = body.seal().authority_record();
+            break;
+        case Fact::Wrap:
+            *projection.mutable_wrap_up() = body.wrap_up();
+            record = body.wrap_up().authority_record();
+            break;
+        }
+        const auto row = 80 + static_cast<int>(reads.back().fact);
+        return {reads.back(), ReadOriginal{record, row, row + 100, body, projection.SerializeAsString()}};
+    }
+    std::vector<OriginalKey> writes, reads;
+    std::vector<PB::BattleInternal::PhaseOneOriginals> bodies;
+    std::optional<StoreReply> reply;
+};
+
+void testControlledDelivery(const std::string& bytes, const FrozenRun& run)
+{
+    using battle::CreateRoomResult;
+    using battle::PartyMemberRemovalCode;
+    FakeSender sender;
+    const auto authority = std::make_shared<TestAuthority>(run);
+    authority->reviewZero = auditedFixture;
+    const auto store = std::make_shared<ScriptStore>();
+    const auto create = [&](battle::BattleRoomManager& target) {
+        return target.createIsolated(sender, bytes, kRuntime, authority, store);
+    };
+    battle::BattleRoomManager full(0, 1), noSession(1, 0), manager;
+    expect(create(full) == CreateRoomResult::RoomLimit && create(noSession) == CreateRoomResult::SessionLimit &&
+               manager.createIsolated(sender, bytes, kRuntime, authority, {}) == CreateRoomResult::Rejected &&
+               create(manager) == CreateRoomResult::Ok && create(manager) == CreateRoomResult::DuplicateBattle,
+           "capacity and port checks precede exclusive consumption; duplicate rooms cannot replace the producer");
+    const auto key = run.binding.key;
+    auto* room = manager.findRoom(key.battleId);
+    expect(room && manager.findRoomBySession(1001) == room && !room->phaseOneOriginals(),
+           "controlled room routes the original session without lending unproven originals");
+    if (!room || !reachCopy101FinalRoom(*room, sender))
+        return;
+    inflictLethalHitsOnEnemies(const_cast<mugen::sim::World&>(room->authority().world()));
+    for (int i = 0; i < 900 && store->writes.empty(); ++i)
+        manager.tickAll(0.1f);
+    const auto remove = [&](auto intent) {
+        return manager.removePartyMember(key.battleId, key.partyDungeonId, run.seat.playerId, 1001, intent);
+    };
+    const OriginalKey terminal{key, run.binding.runGeneration, Fact::Terminal};
+    const OriginalKey seal{key, run.binding.runGeneration, Fact::Seal};
+    const OriginalKey wrap{key, run.binding.runGeneration, Fact::Wrap};
+    const auto step = [&] { manager.tickAll(0.1f); };
+    step();
+    expect(store->writes == std::vector{terminal} && store->reads.empty() &&
+               store->bodies.front().terminal().has_victory() && !store->bodies.front().has_zero() &&
+               !store->bodies.front().has_seal() && !store->bodies.front().has_wrap_up() &&
+               !room->partyVictoryEvidence() && remove(kWithdraw) == PartyMemberRemovalCode::CommandRejected &&
+               remove(kReturn) == PartyMemberRemovalCode::CommandRejected,
+           "one pending terminal cannot publish victory through queries or departure replies");
+    if (store->writes.empty())
+        return;
+    const auto lock = store->bodies.front().terminal().decision_frame();
+    const auto priorBatches = sender.frames.size();
+    PB::Battle::BattleResyncReq resync;
+    resync.set_battle_id(key.battleId);
+    room->handleResync(1001, resync);
+    expect(sender.snapshots.empty() && priorBatches && sender.frames.back().server_frame() < lock &&
+               std::ranges::none_of(sender.frames, [](const auto& p) { return p.has_victory_window(); }),
+           "pending terminal withholds the full final batch and snapshot");
+    const auto finishAndDispatch = [&](StoreReply reply) {
+        store->reply = std::move(reply);
+        step();
+        step();
+    };
+    finishAndDispatch({terminal, StoreError::Unknown});
+    finishAndDispatch({terminal, StoreError::NotReady});
+    finishAndDispatch({terminal, StoreError::Unproven});
+    expect(store->reads == std::vector{terminal, terminal, terminal} && store->writes.size() == 1,
+           "uncertain commit, missing row and unproven read only query the original key");
+    finishAndDispatch({terminal, AbsentWithLiveGrant{}});
+    expect(store->writes == std::vector{terminal, terminal} &&
+               store->bodies.front().SerializeAsString() == store->bodies.back().SerializeAsString(),
+           "only explicit noncommit with current permission retries the identical terminal");
+    finishAndDispatch({terminal, Retained{81}});
+    expect(!room->partyVictoryEvidence() && store->reads.size() == 4 && store->reads.back() == terminal,
+           "retain success alone cannot publish a result");
+    if (store->reads.empty())
+        return;
+    finishAndDispatch(store->readback());
+    const auto& sealed = store->bodies.back();
+    expect(room->partyVictoryEvidence() && store->writes.back() == seal && sealed.has_zero() && sealed.has_seal() &&
+               !sealed.has_wrap_up() && sealed.terminal().SerializeAsString() == store->bodies.front().terminal().SerializeAsString() &&
+               remove(kReturn) == PartyMemberRemovalCode::CommandRejected,
+           "verified terminal publishes only victory; local seal cannot authorize return");
+    finishAndDispatch({seal, StoreError::Unknown});
+    room->handleResync(1001, resync);
+    expect(sender.frames.size() == priorBatches && sender.snapshots.empty(),
+           "terminal proof without seal still cannot expose the authoritative lock frame");
+    finishAndDispatch(store->readback());
+    manager.tickAll(65.0f);
+    room->handleResync(1001, resync);
+    expect(sender.frames.size() == priorBatches + 1 && sender.framesTo.back() == 1001 &&
+               sender.frames.back().server_frame() == lock && sender.frames.back().server_time_ms() &&
+               sender.frames.back().victory_window().lock_frame() == lock &&
+               sender.frames.back().victory_window().remaining_ms() == 0 && !room->finished() &&
+               sender.snapshots.size() == 1 && sender.snapshots.front().frame() == lock &&
+               sender.snapshots.front().victory_window().SerializeAsString() ==
+                   sender.frames.back().victory_window().SerializeAsString(),
+           "verified seal publishes one zero-duration window and matching snapshot without automatic return");
+    if (priorBatches && sender.frames.size() == priorBatches + 1)
+    {
+        auto through = sender.frames[priorBatches - 1].server_frame();
+        for (const auto& frame : sender.frames.back().frames())
+        {
+            mugen::sim::FrameInput decoded;
+            ++through;
+            expect(frame.frame() == through && mugen::sim::net::decodeFrameInput(frame.input(), decoded) &&
+                       decoded.frame == through, "deferred frames retain continuous, decodable original input");
+        }
+        expect(through == lock, "deferred batch ends exactly at the decision frame");
+    }
+    expect(remove(kReturn) == PartyMemberRemovalCode::Accepted && room->finished() && !manager.findRoomBySession(1001),
+           "independent seal recovery permits return and creates the group wrap");
+    expect(manager.cancelRoom(key.battleId) == battle::CancelRoomResult::NotWaitingReady,
+           "manual return awaiting wrap is not an accepted cancellation");
+    manager.tickAll(battle::kEndDestroySeconds + 1);
+    manager.collectGarbage();
+    expect(manager.findRoom(key.battleId) && store->writes.back() == wrap && store->bodies.back().has_wrap_up() &&
+               store->bodies.back().has_zero() && store->bodies.back().has_seal() && sender.ends.empty() && sender.results.empty(),
+           "unproven wrap survives GC without legacy end or result delivery");
+    finishAndDispatch({wrap, Retained{55}});
+    expect(sender.results.empty(), "wrap submission is not lifecycle authorization");
+    finishAndDispatch(store->readback());
+    expect(sender.results.size() == 1 && sender.results.front().battle_id() == key.battleId &&
+               sender.results.front().party_dungeon_id() == key.partyDungeonId && sender.results.front().end_frame() == lock &&
+               sender.results.front().pve_result() == PB::BattleInternal::PVE_RESULT_VICTORY && sender.ends.empty(),
+           "verified wrap notifies Game once without sending an end to the returned seat");
+    expect(manager.cancelRoom(key.battleId) == battle::CancelRoomResult::NotWaitingReady,
+           "completed victory cannot replay a cancellation");
+    manager.collectGarbage();
+    expect(!manager.findRoom(key.battleId) && store->reads.back() == wrap && store->writes.size() == 4,
+           "after verified outbox retention GC needs no Game receipt and does not own redelivery");
+}
+
+void testControlledLifecycle(const std::string& bytes, const FrozenRun& run)
+{
+    enum class Case { Failure, Timeout, Offline, EmptyLock, LostAfterLock, MissingWrap, MissingZero };
+    for (const auto scenario : {Case::Failure, Case::Timeout, Case::Offline, Case::EmptyLock, Case::LostAfterLock,
+                                Case::MissingWrap, Case::MissingZero})
+    {
+        FakeSender sender;
+        battle::BattleRoomManager manager;
+        auto store = std::make_shared<ScriptStore>();
+        auto authority = std::make_shared<TestAuthority>(run);
+        if (scenario != Case::MissingZero)
+            authority->reviewZero = auditedFixture;
+        authority->wrongWrap = scenario == Case::MissingWrap;
+        const auto key = run.binding.key;
+        expect(manager.createIsolated(sender, bytes, kRuntime, authority, store) == battle::CreateRoomResult::Ok,
+               "controlled lifecycle fixture admitted");
+        auto* room = manager.findRoom(key.battleId);
+        if (!room)
+            continue;
+        const bool victory = scenario == Case::EmptyLock || scenario == Case::LostAfterLock || scenario == Case::MissingZero;
+        const bool timeout = scenario == Case::Timeout;
+        if (victory)
+        {
+            if (!reachCopy101FinalRoom(*room, sender))
+                continue;
+            // 边界夹具：在真实终房安排已成立的锁胜，下一确认帧仍须先执行移除再采样。
+            auto& world = const_cast<mugen::sim::World&>(room->authority().world());
+            world.ecs().singleton<mugen::sim::RoomState>().victory = true;
+            if (scenario == Case::EmptyLock)
+                manager.setSessionOnline(1001, false);
+        }
+        else if (!timeout)
+        {
+            startParty(*room);
+            queueRoomState(*room, mugen::RoomState::FightFailure, mugen::EnumRoomType::Normal);
+        }
+        const auto before = sender.frames.size();
+        manager.tickAll(timeout ? battle::kReadyTimeoutSeconds + 1 : 0.2f);
+        if (scenario == Case::Offline || scenario == Case::LostAfterLock)
+            manager.setSessionOnline(1001, false);
+        const auto frame = room->authority().currentFrame();
+        expect(manager.cancelRoom(key.battleId) == battle::CancelRoomResult::NotWaitingReady,
+               "neither ready timeout nor a running or normally ended battle is a cancelled opening");
+        expect(room->finished() == (scenario != Case::MissingZero) && store->writes.size() == 1 && sender.frames.size() == before && sender.ends.empty() &&
+                   sender.results.empty(), "stopped room holds back every terminal channel");
+        if (store->writes.empty())
+            continue;
+        const auto& terminal = store->bodies.front().terminal();
+        if (victory)
+            expect(terminal.has_victory() && terminal.victory().seats_size() == 1 &&
+                       terminal.victory().seats(0).present_at_lock() == (scenario != Case::EmptyLock),
+                   "removal on lock and disconnect after lock preserve distinct original eligibility");
+        if (scenario == Case::Offline)
+            expect(manager.createRoom(sender, makePartyDungeonConfig(178, 1)) == battle::CreateRoomResult::Ok,
+                   "offline original route can be reused while proof is pending");
+        const auto step = [&] { manager.tickAll(0.01f); };
+        for (const auto fact : {Fact::Terminal, Fact::Seal, Fact::Wrap})
+        {
+            if ((scenario == Case::MissingWrap && fact == Fact::Wrap) || (scenario == Case::MissingZero && fact == Fact::Seal))
+                break;
+            const OriginalKey expected{key, run.binding.runGeneration, fact};
+            expect(store->writes.back() == expected, "retention follows the complete original prefix order");
+            if (store->writes.back() != expected)
+                break;
+            store->reply = StoreReply{expected, StoreError::Unknown};
+            step();
+            step();
+            expect(!store->reads.empty() && store->reads.back() == expected && sender.ends.empty() &&
+                       sender.results.empty() && sender.frames.size() == before,
+                   "no legacy lifecycle event while original readback is outstanding");
+            if (store->reads.empty())
+                break;
+            store->reply = store->readback();
+            step();
+            step();
+        }
+        step();
+        if (scenario == Case::MissingZero)
+        {
+            PB::Battle::BattleResyncReq sync;
+            sync.set_battle_id(key.battleId);
+            room->handleResync(1001, sync);
+            manager.tickAll(65.0f);
+            expect(!room->finished() && sender.snapshots.empty() && sender.frames.size() == before &&
+                       manager.removePartyMember(key.battleId, key.partyDungeonId, run.seat.playerId, 1001, kReturn) ==
+                           battle::PartyMemberRemovalCode::CommandRejected,
+                   "missing Z blocks the lock batch, snapshot and manual return even after terminal proof");
+            manager.setSessionOnline(1001, false);
+            step();
+            expect(room->finished() && store->writes.size() == 1 && sender.results.empty() && sender.ends.empty(),
+                   "disconnect cannot repair missing Z or grant a lifecycle notification");
+            continue;
+        }
+        if (scenario == Case::MissingWrap)
+        {
+            expect(store->writes.size() == 2 && sender.ends.empty() && sender.results.empty() && sender.frames.empty(),
+                   "invalid wrap cannot be replaced by a legacy cleanup message");
+            continue;
+        }
+        const auto expected = victory ? PB::BattleInternal::PVE_RESULT_VICTORY :
+                              timeout ? PB::BattleInternal::PVE_RESULT_ABORTED : PB::BattleInternal::PVE_RESULT_FAILURE;
+        expect(sender.results.size() == 1 && sender.results.front().pve_result() == expected &&
+                   sender.results.front().battle_id() == key.battleId && sender.results.front().party_dungeon_id() == key.partyDungeonId &&
+                   sender.results.front().end_frame() == frame, "only the original Game lifecycle is notified once after wrap");
+        if (scenario == Case::Failure || timeout)
+            expect(sender.ends.size() == 1 && sender.ends.front().end_frame() == frame &&
+                       sender.endsAfterFrames.front() == sender.frames.size() && !manager.findRoomBySession(1001) &&
+                       (timeout ? sender.frames.empty() : sender.frames.size() == 1 && sender.frames.back().server_frame() == frame),
+                   "online failure or startup abort sends final frames before one client end and releases the route");
+        else
+            expect(sender.ends.empty() && sender.frames.size() == before,
+                   "departed sessions receive neither a stale window nor a late client end");
+        if (scenario == Case::Offline)
+            expect(manager.findRoomBySession(1001) && manager.findRoomBySession(1001) == manager.findRoom(178),
+                   "late completion never releases the new room's route");
+    }
+}
+
+void testControlledCancelRetry(const std::string& bytes, const FrozenRun& run)
+{
+    using battle::CancelRoomResult;
+    using battle::CreateRoomResult;
+    FakeSender sender;
+    battle::BattleRoomManager manager(2, 1);
+    auto store = std::make_shared<ScriptStore>();
+    auto authority = std::make_shared<TestAuthority>(run);
+    authority->reviewZero = auditedFixture;
+    const auto id = run.binding.key.battleId;
+    expect(manager.createIsolated(sender, bytes, kRuntime, authority, store) == CreateRoomResult::Ok,
+           "controlled cancel retry fixture admitted");
+    auto* original = manager.findRoom(id);
+    if (!original)
+        return;
+    expect(manager.cancelRoom(id) == CancelRoomResult::Ok && original->finished() && !manager.activeSessionCount() &&
+               manager.cancelRoom(id) == CancelRoomResult::Ok && store->writes.empty(),
+           "lost first cancel reply is replayed without dispatching another abort");
+    manager.tickAll(battle::kEndDestroySeconds + 1);
+    manager.collectGarbage();
+    const OriginalKey terminal{run.binding.key, run.binding.runGeneration, Fact::Terminal};
+    expect(manager.findRoom(id) == original && store->writes == std::vector{terminal} &&
+               manager.createRoom(sender, makePartyDungeonConfig(id, 1)) == CreateRoomResult::DuplicateBattle,
+           "cancel success does not reclaim the pending producer or free its battle id");
+    const auto next = makePartyDungeonConfig(178, 1);
+    expect(manager.createRoom(sender, next) == CreateRoomResult::Ok && manager.findRoomBySession(1001) &&
+               manager.findRoomBySession(1001) == manager.findRoom(next.battleId),
+           "cancel releases session capacity independently of original evidence retention");
+    const auto replay = [&] {
+        expect(manager.cancelRoom(id) == CancelRoomResult::Ok && manager.findRoom(id) == original &&
+                   manager.findRoomBySession(1001) == manager.findRoom(next.battleId) && manager.activeSessionCount() == 1 &&
+                   authority->reviews == 1 && authority->wraps == 1 && sender.ends.empty() && sender.results.empty(),
+               "cancel retries preserve the new route and never repeat review, wrap or lifecycle delivery");
+    };
+    const auto complete = [&](StoreReply reply) {
+        store->reply = std::move(reply);
+        manager.tickAll(0.0f);
+        replay();
+        manager.tickAll(0.0f);
+    };
+    complete({terminal, StoreError::Unknown});
+    complete({terminal, StoreError::NotReady});
+    manager.collectGarbage();
+    replay();
+    expect(store->writes == std::vector{terminal} && store->reads == std::vector{terminal, terminal},
+           "unknown retention only rereads the original key despite repeated cancel requests");
+    complete({terminal, AbsentWithLiveGrant{}});
+    expect(store->writes == std::vector{terminal, terminal} &&
+               store->bodies.front().SerializeAsString() == store->bodies.back().SerializeAsString(),
+           "authorized retry resends the exact same frame-zero abort");
+    complete({terminal, Retained{81}});
+    for (const auto fact : {Fact::Terminal, Fact::Seal, Fact::Wrap})
+    {
+        const OriginalKey expected{run.binding.key, run.binding.runGeneration, fact};
+        if (fact != Fact::Terminal)
+            complete({expected, StoreError::Unknown});
+        expect(!store->reads.empty() && store->reads.back() == expected, "cancel retains each original prefix in order");
+        if (store->reads.empty() || store->reads.back() != expected)
+            return;
+        complete(store->readback());
+    }
+    replay();
+    manager.collectGarbage();
+    expect(manager.cancelRoom(id) == CancelRoomResult::NoBattle && manager.findRoomBySession(1001) &&
+               manager.findRoomBySession(1001) == manager.findRoom(next.battleId) && store->writes.size() == 4 &&
+               store->reads.size() == 5 && sender.ends.empty() && sender.results.empty(),
+           "after original GC Cancel returns missing without tombstones or effects on the next battle");
+}
+
+void testControlledAbort(const std::string& bytes, const FrozenRun& run)
+{
+    testControlledCancelRetry(bytes, run);
+    const auto check = [&](auto change, bool valid) {
+        FakeSender sender;
+        battle::BattleRoomManager manager;
+        auto store = std::make_shared<ScriptStore>();
+        auto authority = std::make_shared<TestAuthority>(run);
+        const auto id = run.binding.key.battleId;
+        expect(manager.createIsolated(sender, bytes, kRuntime, authority, store) == battle::CreateRoomResult::Ok &&
+                   manager.cancelRoom(id) == battle::CancelRoomResult::Ok && !manager.findRoomBySession(1001),
+               "cancel releases the route but not the consumed opening");
+        const auto step = [&] { manager.tickAll(battle::kEndDestroySeconds + 1); };
+        step();
+        expect(store->writes.size() == 1 && store->bodies.front().terminal().has_aborted() &&
+                   store->bodies.front().terminal().has_decision_frame() && !store->bodies.front().terminal().decision_frame(),
+               "cancel retains an explicit frame-zero abort");
+        if (store->writes.empty())
+            return;
+        store->reply = StoreReply{store->writes.front(), Retained{81}};
+        step();
+        step();
+        expect(store->reads == store->writes, "abort also requires independent original-key readback");
+        if (store->reads.empty())
+            return;
+        auto reply = store->readback();
+        change(reply);
+        store->reply = std::move(reply);
+        step();
+        step();
+        manager.collectGarbage();
+        expect(manager.cancelRoom(id) == (valid ? battle::CancelRoomResult::NoBattle : battle::CancelRoomResult::Ok),
+               "unproven or disputed cancellation retains its original reply without overriding the proof gate");
+        expect((manager.findRoom(id) == nullptr) == valid && store->writes.size() == 1 && store->reads.size() == 1 &&
+                   !authority->wraps && sender.results.empty() && sender.ends.empty(),
+               "only a verified abort can be reclaimed; missing Z never produces a seal or wrap");
+    };
+    check([](StoreReply&) {}, true);
+    check([](StoreReply& r) { ++r.key.run.partyDungeonId; }, false);
+    check([](StoreReply& r) { ++r.key.generation; }, false);
+    check([](StoreReply& r) { r.key.fact = Fact::Seal; }, false);
+    check([](StoreReply& r) { std::get<ReadOriginal>(r.outcome).body.clear_terminal(); }, false);
+    check([](StoreReply& r) { std::get<ReadOriginal>(r.outcome).outbox.clear(); }, false);
+    check([](StoreReply& r) { ++std::get<ReadOriginal>(r.outcome).record; }, false);
+    check([](StoreReply& r) { ++std::get<ReadOriginal>(r.outcome).rowId; }, false);
+    check([](StoreReply& r) { std::get<ReadOriginal>(r.outcome).xid = 0; }, false);
+    check([](StoreReply& r) { r.outcome = AbsentWithLiveGrant{}; }, false);
+    for (auto error : {StoreError::Closed, StoreError::Conflict, StoreError::Denied, StoreError::Invalid})
+        check([error](StoreReply& r) { r.outcome = error; }, false);
+}
+
+void testIsolatedVictory(bool completeAudit)
+{
+    FakeSender sender;
+    auto request = soloRequest();
+    const auto opening = openingFor(request);
+    const auto authority = std::make_shared<TestAuthority>(opening);
+    if (completeAudit)
+        authority->reviewZero = auditedFixture;
+    auto room = battle::BattleRoom::createIsolated(sender, request, opening, kRuntime, authority);
+    expect(room && !battle::BattleRoom::createIsolated(sender, request, opening, kRuntime, authority),
+           "one isolated admission consumes exactly one Create");
+    if (!room)
+        return;
+    const auto originals = room->phaseOneOriginals();
+    request.mutable_players(0)->set_character_id(999);
+    if (!reachCopy101FinalRoom(*room, sender))
+        return;
+    expect(originals && originals->opening() == opening && !originals->terminal() && !originals->seal(),
+           "normal-room victory cannot issue an isolated terminal or seal");
+    auto& world = const_cast<mugen::sim::World&>(room->authority().world());
+    inflictLethalHitsOnEnemies(world);
+    for (int i = 0; i < 900 && !originals->terminal(); ++i)
+        room->tick(0.1f);
+    const auto frame = world.frame();
+    const auto& terminal = originals->terminal();
+    const auto* victory = terminal ? std::get_if<battle::PartyVictoryEvidence>(&terminal->outcome) : nullptr;
+    expect(victory && terminal->run == opening && terminal->decisionFrame == frame && victory->lockFrame == frame &&
+               victory->seats.size() == 1 && victory->seats.front().presentAtLock &&
+               victory->seats.front().characterId == opening.seat.characterId && !room->finished() && sender.results.empty(),
+           "real solo final boss produces the original at the decision frame before any end notification");
+    const auto atLock = encodeOriginals(*originals);
+    expect(atLock && atLock->terminal().has_victory() && atLock->terminal().has_decision_frame() &&
+               atLock->terminal().decision_frame() == frame && atLock->terminal().victory().lock_frame() == frame &&
+               atLock->terminal().victory().seats_size() == 1 && atLock->terminal().victory().seats(0).has_slot() &&
+               atLock->terminal().victory().seats(0).has_present_at_lock() &&
+               atLock->terminal().victory().seats(0).present_at_lock() && !atLock->has_wrap_up() &&
+               atLock->has_zero() == completeAudit && atLock->has_seal() == completeAudit,
+           "victory exports at the real decision frame independently of Z and wrap-up");
+    if (!completeAudit)
+    {
+        expect(!originals->seal() && !originals->zeroProof() &&
+                   room->removePartyMember(opening.binding.key.partyDungeonId, opening.seat.playerId, 1001, kReturn) ==
+                       battle::PartyMemberRemovalCode::CommandRejected,
+               "unverified zero leaves the original victory pending and cannot authorize return");
+        room->tick(65.0f);
+        room->setSessionOnline(1001, false);
+        expect(room->finished() && sender.results.size() == 1 && originals->terminal() &&
+                   std::holds_alternative<battle::PartyVictoryEvidence>(originals->terminal()->outcome) &&
+                   !originals->seal() && !originals->wrapUp() && authority->reviews == 1 && authority->wraps == 0,
+               "disconnect and legacy victory notification cannot fill missing Z evidence or wrap the group");
+        return;
+    }
+    expect(originals->zeroProof() && originals->zeroProof()->reviewed.rooms == std::set<std::int32_t>{2010101, 2010102} &&
+               originals->seal() && originals->seal()->seat == opening.seat && originals->seal()->frame == frame &&
+               originals->seal()->finalEntry == 0 && !originals->wrapUp(),
+           "the independent complete-path and pickup findings seal the original seat, not the group");
+    room->tick(65.0f);
+    expect(!room->finished() && world.frame() == frame && authority->reviews == 1,
+           "sealed solo victory cannot simulate, redecide or auto-return on the legacy clock");
+    const auto returnSeat = [&] {
+        return room->removePartyMember(opening.binding.key.partyDungeonId, opening.seat.playerId, 1001, kReturn);
+    };
+    expect(returnSeat() == battle::PartyMemberRemovalCode::Accepted && returnSeat() == battle::PartyMemberRemovalCode::Accepted &&
+               room->finished() && originals->wrapUp() && originals->wrapUp()->seal == *originals->seal() &&
+               sender.results.size() == 1 && authority->wraps == 1 && authority->reviews == 1,
+           "explicit return wraps once and preserves the original legacy notification");
+    room.reset();
+    expect(originals->terminal() && originals->wrapUp(), "the isolated consumer can retain immutable facts past room GC");
+    const auto final = encodeOriginals(*originals);
+    expect(final && final->has_wrap_up() && final->wrap_up().frame() == frame && final->zero().has_final_entry() &&
+               final->zero().has_economic_generated() && final->zero().has_economic_in_flight() &&
+               final->zero().final_entry() == 0 && final->seal().has_final_entry() && final->seal().final_entry() == 0 &&
+               final->seal().authority_record() == final->zero().authority_record() &&
+               final->zero().rooms_size() == 2 && final->zero().rooms(0) == 2010101 && final->zero().rooms(1) == 2010102,
+           "independently audited fixture retains explicit zeros, sorted room coverage and wrap-up on wire");
+}
+
+void testIsolatedIncompleteEvidence()
+{
+    const auto request = soloRequest();
+    const auto opening = openingFor(request);
+    for (int fault = 0; fault < 9; ++fault)
+    {
+        FakeSender sender;
+        auto authority = std::make_shared<TestAuthority>(opening);
+        if (fault != 0)
+            authority->reviewZero = [fault](const ZeroReview& review, const GoodsFindings& findings) {
+                auto proof = auditedFixture(review, findings);
+                if (fault == 1) proof.finalEntry.reset();
+                if (fault == 2) proof.economicInFlight = 1;
+                if (fault == 3) ++proof.reviewed.terminal.run.binding.runGeneration;
+                if (fault == 4) ++proof.reviewed.terminal.run.seat.characterId;
+                if (fault == 5) proof.verifiedLocalGoods.erase(proof.verifiedLocalGoods.begin());
+                if (fault == 6) proof.economicGenerated = 1;
+                if (fault == 8) proof.pickupAuditRecord = proof.generationAuditRecord;
+                return proof;
+            };
+        authority->wrongWrap = fault == 7;
+        auto room = battle::BattleRoom::createIsolated(sender, request, opening, kRuntime, authority);
+        expect(room != nullptr, "isolated failure fixture admitted");
+        if (!room)
+            return;
+        startParty(*room);
+        queueRoomState(*room, mugen::RoomState::FightFailure, mugen::EnumRoomType::Normal);
+        room->tick(0.2f);
+        room->tick(0.2f);
+        const auto facts = room->phaseOneOriginals();
+        const auto encoded = encodeOriginals(*facts);
+        expect(encoded && encoded->terminal().has_failure() && !encoded->has_wrap_up() &&
+                   encoded->has_seal() == (fault == 7) && encoded->has_zero() == (fault == 7),
+               "failed audits and mismatched group records stay absent from failure export");
+        expect(room->finished() && facts->terminal() && std::holds_alternative<Failure>(facts->terminal()->outcome) &&
+                   facts->terminal()->decisionFrame == 1 && !facts->wrapUp() && facts->seal().has_value() == (fault == 7) &&
+                   authority->reviews == 1 && authority->wraps == (fault == 7 ? 1 : 0) && sender.results.size() == 1,
+               "unverified zero or wrong wrap-up leaves failure intact and cannot close the group");
+    }
+    FakeSender sender;
+    auto room = battle::BattleRoom::createIsolated(sender, request, opening, kRuntime,
+                                                   std::make_shared<TestAuthority>(opening));
+    if (!room)
+        return;
+    startParty(*room);
+    prepareFinalBossVictory(*room);
+    const auto before = room->authority().currentFrame();
+    room->setSessionOnline(1001, false);
+    room->tick(0.2f);
+    const auto facts = room->phaseOneOriginals();
+    expect(facts->terminal() && std::holds_alternative<Aborted>(facts->terminal()->outcome) &&
+               facts->terminal()->decisionFrame == before + 1 && !facts->seal() && !facts->wrapUp() &&
+               !room->partyVictoryEvidence() && sender.results.size() == 1,
+           "last removal before pending victory aborts without inferring zero from disconnect or legacy result");
+}
+}  // namespace isolated
 
 void testCopy101OfflineVictory()
 {
@@ -2162,9 +3091,21 @@ void testPartyDepartureIntentAndLastSeat()
     PartyResultSender sender;
     FakeSender nextSender;
     battle::BattleRoomManager manager;
-    const auto config = makePartyDungeonConfig(160, 4);
-    expect(manager.createRoom(sender, config, std::ref(clock)) == battle::CreateRoomResult::Ok,
+    auto request = createRequest(makePartyDungeonConfig(160, 4));
+    // 打乱建房原序，避免用列表位置误作模拟槽号。
+    request.mutable_players()->SwapElements(0, 3);
+    request.mutable_players()->SwapElements(1, 2);
+    for (int i = 0; i < request.players_size(); ++i)
+        request.mutable_players(i)->set_character_id(6000000100LL + i);
+    const auto parsed = battle::battleRoomConfigFromRequest(request, battle::kDefaultReconnectGraceSeconds);
+    expect(parsed.has_value(), "mixed departure room retains its original create specs");
+    if (!parsed)
+        return;
+    expect(manager.createRoom(sender, *parsed, std::ref(clock)) == battle::CreateRoomResult::Ok,
            "mixed departure room creates");
+    // 原有移除回执夹具按模拟槽位索引；证据断言仍按建房原序检查。
+    auto config = *parsed;
+    std::reverse(config.players.begin(), config.players.end());
     auto* room = manager.findRoom(config.battleId);
     if (!room)
         return;
@@ -2188,19 +3129,25 @@ void testPartyDepartureIntentAndLastSeat()
     prepareFinalBossVictory(*room);
     expect(removalReply(manager, config, 2, kWithdraw, 0), "withdrawal is accepted while running before victory");
     manager.setSessionOnline(1004, false);
-    expect(removalReply(manager, config, 0, kReturn, 6) && manager.activeSessionCount() == 2,
+    expect(removalReply(manager, config, 0, kReturn, 6) && manager.activeSessionCount() == 2 &&
+               !room->partyVictoryEvidence(),
            "queued final victory is not yet a return window");
     room->tick(0.033f);
     const auto& slots = room->authority().world().ecs().singleton<mugen::sim::PlayerSlots>().entities;
     expect(slots.size() == 2 && slots.contains(0) && slots.contains(1) &&
                mugen::sim::view::isFinalVictoryLocked(room->authority().world()),
            "withdrawal and disconnect commit on the actual victory frame before the window opens");
+    const auto lock = room->authority().currentFrame();
+    battle::PartyVictoryEvidence expectedEvidence{lock, {}};
+    for (const auto& spec : request.players())
+        expectedEvidence.seats.push_back({spec.player_id(), spec.character_id(), spec.slot(), spec.slot() < 2});
+    expect(room->partyVictoryEvidence() == expectedEvidence,
+           "first confirmed lock records every original spec in create order and excludes both same-frame removals");
     expect(removalReply(manager, config, 0, kWithdraw, 7) && removalReply(manager, config, 2, kWithdraw, 0) &&
                removalReply(manager, config, 2, kReturn, 8) && removalReply(manager, config, 3, kReturn, 8) &&
                removalReply(manager, config, 3, kWithdraw, 8) && manager.activeSessionCount() == 2,
            "lock rejects a late withdrawal but preserves prior withdrawal and disconnect identities");
     clock.now = 50000;
-    const auto lock = room->authority().currentFrame();
     expect(removalReply(manager, config, 0, kReturn, 0) && removalReply(manager, config, 0, kReturn, 0) &&
                removalReply(manager, config, 0, kWithdraw, 8) && !manager.findRoomBySession(1001) &&
                manager.findRoomBySession(1002) == room && sender.sent.results.empty(),
@@ -2239,7 +3186,9 @@ void testPartyDepartureIntentAndLastSeat()
     const auto finalFrame = room->authority().currentFrame();
     expect(removalReply(manager, config, 1, kReturn, 0) && reentered && room->authority().currentFrame() == finalFrame,
            "last return settles synchronously on the last confirmed frame without a synthetic tick");
-    expectPartySettlement(*room, sender, config, true, {});
+    expect(room->partyVictoryEvidence() == expectedEvidence,
+           "personal qualification does not change after both eligible players return");
+    expectPartySettlement(*room, sender, *parsed, true, {});
     PB::BattleInternal::BattleResultReq result;
     expect(sender.sent.results.size() == 1 && result.ParseFromString(sender.sent.results.front().SerializeAsString()) &&
                result.withdrawn_player_ids_size() == 1 && result.withdrawn_player_ids(0) == config.players[2].playerId,
@@ -2275,7 +3224,8 @@ void testPendingVictoryLastWithdrawal()
                !room->finished() && sender.sent.results.empty(), "pre-lock last withdrawal must wait for its removal frame");
     manager.tickAll(1.0f);
     const auto& sent = sender.sent;
-    expect(room->finished() && samples == 0 && room->authority().currentFrame() == before + 1 &&
+    expect(room->finished() && samples == 0 && !room->partyVictoryEvidence() &&
+               room->authority().currentFrame() == before + 1 &&
                sent.ends.empty() && sent.results.size() == 1 && sent.results.front().end_frame() == before + 1 &&
                sent.results.front().pve_result() == PB::BattleInternal::PVE_RESULT_ABORTED &&
                sent.results.front().withdrawn_player_ids_size() == 1 &&
@@ -2311,6 +3261,10 @@ void testSpectatorAtVictoryEntry()
     expect(locked, "a living teammate locks victory while the dead captain remains a spectator");
     if (!locked)
         return;
+    const auto evidence = room->partyVictoryEvidence();
+    expect(evidence && evidence->lockFrame == lock && evidence->seats.size() == 2 &&
+               evidence->seats[0].presentAtLock && evidence->seats[1].presentAtLock,
+           "death does not remove the original seat from personal victory qualification");
     TransformComponent remote;
     remote.position = {mugen::Fixed::fromInt(1600), {}, mugen::Fixed::fromInt(100)};
     const auto id = mugen::conf::Config::instance().goodsDropId(mugen::conf::GoodsDropRole::HpPotion);
@@ -2459,9 +3413,14 @@ void testVictorySpectatorAndSnapshot()
                world.ecs().singleton<PlayerSlots>().entities.size() == 1 && manager.findRoomBySession(1002) == room,
            "spectator alone replays the next confirmed removal with the same lock, hash and deadline");
     const auto last = world.frame();
+    const auto evidence = room->partyVictoryEvidence();
     manager.setSessionOnline(1002, false);
     expect(room->finished() && world.frame() == last && removalReply(manager, config, 1, kReturn, 8) &&
                !manager.findRoomBySession(1002), "last spectator disconnect settles immediately and cannot impersonate return");
+    expect(evidence && evidence->lockFrame == lock && evidence->seats.size() == 2 &&
+               evidence->seats[0].presentAtLock && evidence->seats[1].presentAtLock &&
+               room->partyVictoryEvidence() == evidence,
+           "post-lock return and disconnect do not revoke personal qualification");
     expectPartySettlement(*room, sender, config, true, {});
     expect(sent.results.size() == 1 && sent.results.front().withdrawn_player_ids_size() == 0,
            "no withdrawal evidence for captain return and spectator disconnect");
@@ -2646,6 +3605,12 @@ void runPartyDungeonTests()
         testPartySurvive(602, 2040101, 45, earlyClear);
     }
     testCopy101OfflineVictory();
+    isolated::testIsolatedCreate();
+    isolated::testIsolatedOpeningWire();
+    isolated::testGoodsAuditBoundaries();
+    isolated::testIsolatedVictory(true);
+    isolated::testIsolatedVictory(false);
+    isolated::testIsolatedIncompleteEvidence();
     testCopy101ExhaustedFailure();
     testSlotZeroDeathDoesNotEndLivingParty();
     testPartyWaitingRoomCancel();

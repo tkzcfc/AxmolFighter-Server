@@ -2,6 +2,8 @@
 
 #include "battle/BattleTypes.h"
 #include "battle/IBattleSender.h"
+#include "battle/PhaseOneEvidence.h"
+#include "battle/ResultDelivery.h"
 #include "battle/VictoryDeadline.h"
 #include "mugen/sim/net/LockstepAuthority.h"
 
@@ -35,7 +37,7 @@ enum class PartyMemberRemovalCode : std::int32_t
 class BattleRoom
 {
 public:
-    // 进入 Ended 后、对外通知前同步调用；持有者只释放路由，不在回调中销毁房间。
+    // 普通房在结束通知前释放路由；受控房保留在线路由至延迟通知完成。回调不得销毁房间。
     using EndCallback = std::function<void(std::uint32_t battleId)>;
     // 仅留场使用连续时钟，原同步时间戳和模拟帧仍走各自时基。
     using VictoryClock = std::function<std::optional<std::uint64_t>()>;
@@ -44,6 +46,13 @@ public:
     // 阵营非法、职业 / 等级 / 装配非法、房间配置缺失或世界引导失败时记录错误并返回 nullptr。
     static std::unique_ptr<BattleRoom> create(IBattleSender& sender, const BattleRoomConfig& config,
                                               EndCallback onEnded = {}, VictoryClock clock = game::victoryClockNowMs);
+
+    // 隔离的一人队入口，不注册到普通 Create、客户端请求或旧房间路由。
+    static std::unique_ptr<BattleRoom> createIsolated(IBattleSender& sender,
+        const PB::BattleInternal::BattleCreateReq& request, const phase_one::FrozenRun& opening,
+        const phase_one::Runtime& runtime, std::shared_ptr<phase_one::Authority> authority);
+    // 仅直建隔离夹具可读取本机原件。受控房间不外借会继续增长的未证明前缀。
+    std::shared_ptr<const phase_one::Originals> phaseOneOriginals() const { return m_delivery ? nullptr : m_phaseOne; }
 
     ~BattleRoom();
 
@@ -78,6 +87,8 @@ public:
     bool hasSession(std::uint32_t sessionId) const { return findSlot(sessionId) != nullptr; }
     // 查询 party 的固定建房槽位是否已经正式离场。
     bool partyMemberDeparted(std::uint32_t sessionId) const;
+    // 供结果交付读取；未正式锁胜时不存在，锁胜后不因离席或结算而变化。
+    const std::optional<PartyVictoryEvidence>& partyVictoryEvidence() const;
     // 只读访问权威锁步世界（供测试与诊断）。
     const mugen::sim::net::LockstepAuthority& authority() const { return *m_authority; }
 
@@ -161,6 +172,7 @@ private:
     bool tickDuelDisconnects(float dt);
     PveResult advanceFixedFrames(float dt, std::vector<ConfirmedFrame>& stepped);
     void broadcastTickUpdates(const std::vector<ConfirmedFrame>& stepped);
+    void advanceDelivery();
     void resolveOutcome(PveResult pveResult);
 
     void start();
@@ -196,12 +208,20 @@ private:
     std::vector<Seat> m_seats;
     EndCallback m_onEnded;
     std::unique_ptr<mugen::sim::net::LockstepAuthority> m_authority;
+    std::shared_ptr<phase_one::Authority> m_phaseOneAuthority;
+    std::shared_ptr<phase_one::Originals> m_phaseOne;
+    std::unique_ptr<phase_one::ResultDelivery> m_delivery;
+    // 仅暂存锁定终局的最后一批输入；世界已停帧，哈希也从上次广播位置续取。
+    std::vector<ConfirmedFrame> m_finalBatch;
+    std::optional<PveResult> m_pendingEnd;
+    bool m_cancelled = false;
     State m_state = State::WaitingReady;
     VictoryClock m_victoryClock;
     game::VictoryDeadline m_victoryDeadline;
     std::optional<std::uint64_t> m_lastVictorySample;
     // 仅从确认帧产生；锁胜后不按余员、死亡或拾取尾段重判。
     std::optional<PB::Battle::VictoryWindow> m_victoryWindow;
+    std::optional<PartyVictoryEvidence> m_partyVictoryEvidence;
     // 发送回调可同步离席；必须先向仍在场者发完本批确认，再结算。
     bool m_broadcasting = false;
     bool m_victoryDue = false;

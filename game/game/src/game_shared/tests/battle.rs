@@ -315,9 +315,23 @@ async fn gateway_disconnect_preserves_battles_and_accepts_late_result_once() {
     shared.domain.battle.bind_battle_session(7, 5, 1);
     shared.domain.battle.bind_battle_session(8, 5, 1);
     shared.domain.town.bind_town_session(9, 2);
-    shared
-        .account
-        .seed_selection_for_test(100, 7, Default::default());
+    shared.account.seed_selection_for_test(
+        100,
+        7,
+        crate::account::SelectedCharacter::for_test(protocol::types::CharacterInfo {
+            character_id: 11,
+            class_id: 2,
+            profession_id: 2,
+            level: 1,
+            active_pet_id: Some(0),
+            current_weapon_id: Some(0),
+            skill_slots: shared
+                .tables
+                .default_hotbar_full(crate::tables::ProfessionId(2))
+                .unwrap(),
+            ..Default::default()
+        }),
+    );
     shared.domain.duel.add_pending_duel(PendingDuel {
         challenger_session: 9,
         challenger_player_id: 300,

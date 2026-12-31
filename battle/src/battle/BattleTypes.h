@@ -1,6 +1,7 @@
 #pragma once
 
 #include "game_battle.pb.h"
+#include "mugen/conf/tables/ProfessionSkillAccessTables.h"
 #include "mugen/sim/WorldSetup.h"
 
 #include <cstdint>
@@ -44,6 +45,26 @@ enum class PveResult : int32_t
     Aborted = 3,
 };
 
+// 原席位在判胜帧的个人资格证据；与团体结果的 win 无关。
+struct PartyVictorySeatEvidence
+{
+    std::int64_t playerId;
+    std::int64_t characterId;
+    std::int32_t slot;
+    bool presentAtLock;
+
+    bool operator==(const PartyVictorySeatEvidence&) const = default;
+};
+
+// 仅在终房胜利被权威帧确认时产生，按建房原序保留全部席位。
+struct PartyVictoryEvidence
+{
+    std::uint64_t lockFrame;
+    std::vector<PartyVictorySeatEvidence> seats;
+
+    bool operator==(const PartyVictoryEvidence&) const = default;
+};
+
 // 广播与墙钟调度沿用整数毫秒间隔；从共享模拟帧时长截断以保持现有节奏。
 inline constexpr std::uint32_t kBattleFrameMs = static_cast<std::uint32_t>(mugen::sim::kLogicDtMs.toInt());
 // 客户端输入领先量（BattleStartPush.input_delay_frames）的初始值与建议下限；客户端会按
@@ -72,6 +93,7 @@ struct PlayerSlot
 {
     std::uint32_t sessionId = 0;
     std::int64_t playerId = 0;
+    std::int64_t characterId = 0;
     std::string name;
     // 职业 CharacterClass（1/2/4）。未知 id 拒绝入座，不回退。
     std::int32_t classId = 0;
@@ -80,6 +102,8 @@ struct PlayerSlot
     std::int32_t level = 1;
     // 当前职业（profession 表 id），建房时由 loadout::validate 校验，不回退默认装配。
     std::int32_t professionId = 0;
+    // 建房时由 Game 确认；缺失和显式空列表不是同一个状态。
+    std::optional<std::vector<mugen::conf::ProfessionSkillAccessRuleId>> confirmedProfessionSkillRuleIds;
     // 保留协议字段是否存在；只有显式 0 才代表默认武器。
     std::optional<std::int32_t> currentWeaponId;
     // 装配栏原始条目（slot 为 HotbarSlotId，leaf_id 0 为空）；只列出非空栏位，建房时展开为按栏位顺序的稠密数组。
@@ -106,7 +130,7 @@ struct BattleRoomConfig
 
 // 校验模式与副本关联；由 Manager 和 BattleRoom 共用作为建房边界。
 bool validateBattleModeAndCopy(const BattleRoomConfig& config);
-// 只在协议边界读取原始模式码；模式与 pvp 冲突时拒绝，不猜测玩法。
+// 解码建房请求并保留授权 presence；模式与 pvp 冲突时拒绝，不猜测玩法。
 std::optional<BattleRoomConfig> battleRoomConfigFromRequest(const PB::BattleInternal::BattleCreateReq& request,
                                                           float reconnectGraceSeconds);
 
