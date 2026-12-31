@@ -105,3 +105,13 @@ message TownPositionCorrectionPush {
     // 接收者的入场编号，来自被接受的本次运动上报。
     uint64 enter_id = 3;
 }
+
+// 独立低频往返测量，经网关当前 town 绑定到达会话 delegate，不依赖运动或广播 tick。
+// 配对仅使用帧头 serial；不携带客户端时间，不更改城镇状态。
+message TownPingReq {
+    enum MsgId { None = 0; Id = 30006; }
+}
+
+message TownPingResp {
+    enum MsgId { None = 0; Id = 30007; }
+}

@@ -27,6 +27,9 @@ const SERVER_STATUS_PUSH_MSG_ID: u16 =
     ::protocol::gateway_client::server_status_push::MsgId::Id as u16;
 const GATEWAY_ERROR_RESP_MSG_ID: u16 =
     ::protocol::gateway_client::gateway_error_resp::MsgId::Id as u16;
+const GATEWAY_PING_REQ_MSG_ID: u16 = ::protocol::gateway_client::gateway_ping_req::MsgId::Id as u16;
+const GATEWAY_PING_RESP_MSG_ID: u16 =
+    ::protocol::gateway_client::gateway_ping_resp::MsgId::Id as u16;
 
 // 网关内部控制协议(gateway_internal.proto)的 msg_id 段，落在 game 路由范围内，
 // 客户端发送会被路由到 game 服当作内部控制消息处理，必须拦截。
@@ -42,6 +45,7 @@ const SERVICE_INTERNAL_MSG_ID_FIRST: u16 = 60000;
 fn is_client_forbidden_msg_id(msg_id: u16) -> bool {
     msg_id == SERVER_STATUS_PUSH_MSG_ID
         || msg_id == GATEWAY_ERROR_RESP_MSG_ID
+        || msg_id == GATEWAY_PING_RESP_MSG_ID
         || (GATEWAY_INTERNAL_MSG_ID_FIRST..=GATEWAY_INTERNAL_MSG_ID_LAST).contains(&msg_id)
         || msg_id >= SERVICE_INTERNAL_MSG_ID_FIRST
 }
@@ -276,6 +280,50 @@ impl SessionDelegate for ClientDelegate {
             return Ok(());
         }
 
+        if msg_id == GATEWAY_PING_REQ_MSG_ID {
+            if cmd != CMD_GATEWAY_MESSAGE {
+                self.reply_error_if_request(
+                    msg_id,
+                    serial,
+                    GATEWAY_ERR_INVALID_CMD,
+                    "gateway message command is required",
+                );
+                return Ok(());
+            }
+            if !self.ctx.sessions.is_authenticated(self.session_id) {
+                self.reply_error_if_request(
+                    msg_id,
+                    serial,
+                    GATEWAY_ERR_UNAUTHENTICATED,
+                    "client is not authenticated",
+                );
+                return Ok(());
+            }
+            let Some(reply_serial) = response_serial(serial) else {
+                return Ok(());
+            };
+            if !matches!(
+                decode_message(msg_id as u32, &payload),
+                Ok(MessageType::GatewayClientGatewayPingReq(_))
+            ) {
+                self.reply_error_if_request(
+                    msg_id,
+                    serial,
+                    GATEWAY_ERR_UNKNOWN_ROUTE,
+                    "invalid gateway ping request",
+                );
+                return Ok(());
+            }
+            if let Some(tx) = &self.tx {
+                let data = encode_gateway_message(
+                    ::protocol::gateway_client::GatewayPingResp {}.into(),
+                    reply_serial,
+                )?;
+                let _ = tx.send(WriterMessage::Send(data, true));
+            }
+            return Ok(());
+        }
+
         if cmd != CMD_BUSINESS {
             warn!(
                 "client session {} sent non-business cmd={}, ignored",
@@ -410,11 +458,18 @@ mod tests {
                 client_auth_timeout_secs,
                 auth_token: "test-token".to_string(),
             },
-            route: vec![RouteEntry {
-                service_id: 0,
-                range: [1, 19999],
-                require_binding: false,
-            }],
+            route: vec![
+                RouteEntry {
+                    service_id: 0,
+                    range: [1, 19999],
+                    require_binding: false,
+                },
+                RouteEntry {
+                    service_id: 2,
+                    range: [30000, 39999],
+                    require_binding: true,
+                },
+            ],
         })
     }
 
@@ -639,6 +694,7 @@ mod tests {
         for msg_id in [
             SERVER_STATUS_PUSH_MSG_ID,
             GATEWAY_ERROR_RESP_MSG_ID,
+            GATEWAY_PING_RESP_MSG_ID,
             GATEWAY_INTERNAL_MSG_ID_FIRST,
             GATEWAY_INTERNAL_MSG_ID_LAST,
             SERVICE_INTERNAL_MSG_ID_FIRST,
@@ -683,6 +739,133 @@ mod tests {
         );
         assert_eq!(frame.payload.as_ref(), payload.as_slice());
         assert!(buf.is_empty());
+    }
+
+    #[tokio::test]
+    async fn scene_ping_gateway_requires_auth_command_and_request_serial_without_refreshing_state()
+    {
+        let ctx = test_context();
+        let (client_tx, mut client_rx) = mpsc::unbounded_channel();
+        let mut delegate = ClientDelegate::new(ctx.clone());
+        delegate
+            .on_session_start(42, &"127.0.0.1:12345".parse().unwrap(), client_tx)
+            .await
+            .unwrap();
+        delegate
+            .on_recv_frame(inbound_gateway_frame(GATEWAY_PING_REQ_MSG_ID, -2, &[]))
+            .await
+            .unwrap();
+        assert!(matches!(recv_client_message(&mut client_rx),
+            (2, MessageType::GatewayClientGatewayErrorResp(resp)) if resp.code == GATEWAY_ERR_UNAUTHENTICATED));
+        assert!(!ctx.sessions.is_authenticated(42));
+
+        let (mut delegate, mut backend_rx, mut client_rx) = authenticated_delegate(&ctx).await;
+        delegate
+            .on_recv_frame(inbound_client_frame(GATEWAY_PING_REQ_MSG_ID, -3, &[]))
+            .await
+            .unwrap();
+        assert!(matches!(recv_client_message(&mut client_rx),
+            (3, MessageType::GatewayClientGatewayErrorResp(resp)) if resp.code == GATEWAY_ERR_INVALID_CMD));
+        delegate
+            .on_recv_frame(inbound_gateway_frame(GATEWAY_PING_REQ_MSG_ID, 0, &[]))
+            .await
+            .unwrap();
+        assert!(client_rx.try_recv().is_err());
+        delegate
+            .on_recv_frame(inbound_gateway_frame(GATEWAY_PING_REQ_MSG_ID, -4, &[0x80]))
+            .await
+            .unwrap();
+        assert!(matches!(
+            recv_client_message(&mut client_rx),
+            (4, MessageType::GatewayClientGatewayErrorResp(_))
+        ));
+        for serial in [5, 6] {
+            delegate
+                .on_recv_frame(inbound_gateway_frame(GATEWAY_PING_REQ_MSG_ID, -serial, &[]))
+                .await
+                .unwrap();
+            assert!(matches!(recv_client_message(&mut client_rx),
+                (reply, MessageType::GatewayClientGatewayPingResp(_)) if reply == serial));
+        }
+        assert!(backend_rx.try_recv().is_err());
+        assert!(client_rx.try_recv().is_err());
+        assert!(ctx.sessions.is_authenticated(42));
+    }
+
+    #[tokio::test]
+    async fn scene_ping_town_uses_existing_bound_route_and_backend_response_serial() {
+        use crate::internal_listener::InternalDelegate;
+        use ::protocol::gateway_internal::ServerRegReq;
+        let ctx = test_context();
+        let (mut delegate, _game_rx, mut client_rx) = authenticated_delegate(&ctx).await;
+        let (town_tx, mut town_rx) = mpsc::unbounded_channel();
+        let mut town = InternalDelegate::new(ctx.clone());
+        town.on_session_start(101, &"127.0.0.1:12346".parse().unwrap(), town_tx)
+            .await
+            .unwrap();
+        let (id, payload) = encode_message(
+            &ServerRegReq {
+                service_id: 2,
+                instance_id: 7,
+                accepting_bindings: true,
+                auth_token: "test-token".into(),
+                ..Default::default()
+            }
+            .into(),
+        )
+        .unwrap();
+        town.on_recv_frame(
+            encode_backend_frame(
+                crate::frame_cmd::BACKEND_CMD_CONTROL,
+                id as u16,
+                -1,
+                0,
+                &payload,
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+        while town_rx.try_recv().is_ok() {}
+        let request = ::protocol::town::town_ping_req::MsgId::Id as u16;
+        let response = ::protocol::town::town_ping_resp::MsgId::Id as u16;
+        delegate
+            .on_recv_frame(inbound_client_frame(request, -8, &[]))
+            .await
+            .unwrap();
+        assert!(matches!(recv_client_message(&mut client_rx),
+            (8, MessageType::GatewayClientGatewayErrorResp(resp)) if resp.code == GATEWAY_ERR_SERVICE_NOT_BOUND));
+        assert!(town_rx.try_recv().is_err());
+        ctx.router.bind_service(42, 2, 7);
+        delegate
+            .on_recv_frame(inbound_client_frame(request, -9, &[]))
+            .await
+            .unwrap();
+        let WriterMessage::Send(data, _) = town_rx.try_recv().unwrap() else {
+            panic!("expected town request");
+        };
+        let frame = try_extract_backend_frame(&mut data.as_ref().into())
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (frame.cmd, frame.msg_id, frame.serial, frame.session_id),
+            (BACKEND_CMD_BUSINESS, request, -9, 42)
+        );
+        assert!(matches!(
+            decode_message(frame.msg_id.into(), &frame.payload).unwrap(),
+            MessageType::TownTownPingReq(_)
+        ));
+        town.on_recv_frame(
+            encode_backend_frame(BACKEND_CMD_BUSINESS, response, 9, 42, &[]).unwrap(),
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            recv_client_message(&mut client_rx),
+            (9, MessageType::TownTownPingResp(_))
+        ));
+        assert!(client_rx.try_recv().is_err());
+        assert!(town_rx.try_recv().is_err());
     }
 
     #[tokio::test]

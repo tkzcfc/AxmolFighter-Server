@@ -1,7 +1,6 @@
 syntax = "proto3";
 
 // 客户端和网关之间的协议。
-// 客户端用 CMD_BUSINESS 发请求，网关用 CMD_GATEWAY_NOTICE 下发通知。
 // 客户端和网关之间的网关消息统一使用 CMD_GATEWAY_MESSAGE。
 package PB.GatewayClient;
 
@@ -38,4 +37,13 @@ message GatewayErrorResp {
     uint32 code = 1;
     // 错误说明。
     string message = 2;
+}
+
+// 独立低频往返测量；仅接受已验证连接的请求（负 serial），不刷新认证或服务状态。
+message GatewayPingReq {
+    enum MsgId { None = 0; Id = 4; }
+}
+
+message GatewayPingResp {
+    enum MsgId { None = 0; Id = 5; }
 }

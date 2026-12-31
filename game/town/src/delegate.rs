@@ -63,6 +63,9 @@ impl TownSessionDelegate {
 #[async_trait]
 impl SessionDelegate for TownSessionDelegate {
     async fn on_client_request(&self, msg: MessageType) -> anyhow::Result<MessageType> {
+        if let MessageType::TownTownPingReq(_) = msg {
+            return Ok(protocol::town::TownPingResp {}.into());
+        }
         warn!(
             "town has no client request handler for session={}",
             self.session_id
@@ -236,6 +239,36 @@ mod tests {
             SyncConfig::default(),
             Arc::new(TownTables::from_ids([TownMapId(1001), TownMapId(1002)]).unwrap()),
         )
+    }
+
+    #[tokio::test]
+    async fn scene_ping_idle_session_returns_without_changing_presence_or_entry_attempts() {
+        let delegate = test_delegate();
+        let (source, request) = enter_request(1, 10, 100, 1);
+        delegate.on_server_request(source, request).await.unwrap();
+        let before = scene_players(&delegate, 1, 10, 100).await;
+        let client = TownSessionDelegate::new(10, delegate.shared.clone());
+        for _ in 0..3 {
+            assert!(matches!(
+                client
+                    .on_client_request(protocol::town::TownPingReq {}.into())
+                    .await
+                    .unwrap(),
+                MessageType::TownTownPingResp(_)
+            ));
+        }
+        assert_eq!(scene_players(&delegate, 1, 10, 100).await, before);
+        let routed_only = TownSessionDelegate::new(11, delegate.shared.clone());
+        assert!(matches!(
+            routed_only
+                .on_client_request(protocol::town::TownPingReq {}.into())
+                .await
+                .unwrap(),
+            MessageType::TownTownPingResp(_)
+        ));
+        let absent = scene_players(&delegate, 1, 11, 101).await;
+        assert!(absent.scene.is_none());
+        assert_eq!(absent.enter_ids, [0]);
     }
 
     async fn scene_players(

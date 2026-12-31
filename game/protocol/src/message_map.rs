@@ -90,6 +90,8 @@ pub enum MessageType {
     TownScenePlayerAppearancePush(super::town::ScenePlayerAppearancePush),
     TownScenePlayerStatesPush(super::town::ScenePlayerStatesPush),
     TownTownPositionCorrectionPush(super::town::TownPositionCorrectionPush),
+    TownTownPingReq(super::town::TownPingReq),
+    TownTownPingResp(super::town::TownPingResp),
     BattleInternalBattleCreateReq(super::battle_internal::BattleCreateReq),
     BattleInternalBattleCreateResp(super::battle_internal::BattleCreateResp),
     BattleInternalBattleResultReq(super::battle_internal::BattleResultReq),
@@ -111,6 +113,8 @@ pub enum MessageType {
     GatewayClientServerStatusReq(super::gateway_client::ServerStatusReq),
     GatewayClientServerStatusPush(super::gateway_client::ServerStatusPush),
     GatewayClientGatewayErrorResp(super::gateway_client::GatewayErrorResp),
+    GatewayClientGatewayPingReq(super::gateway_client::GatewayPingReq),
+    GatewayClientGatewayPingResp(super::gateway_client::GatewayPingResp),
     GatewayInternalServerRegReq(super::gateway_internal::ServerRegReq),
     GatewayInternalServerRegResp(super::gateway_internal::ServerRegResp),
     GatewayInternalBindServiceReq(super::gateway_internal::BindServiceReq),
@@ -565,6 +569,16 @@ impl From<super::town::TownPositionCorrectionPush> for MessageType {
         MessageType::TownTownPositionCorrectionPush(v)
     }
 }
+impl From<super::town::TownPingReq> for MessageType {
+    fn from(v: super::town::TownPingReq) -> Self {
+        MessageType::TownTownPingReq(v)
+    }
+}
+impl From<super::town::TownPingResp> for MessageType {
+    fn from(v: super::town::TownPingResp) -> Self {
+        MessageType::TownTownPingResp(v)
+    }
+}
 impl From<super::battle_internal::BattleCreateReq> for MessageType {
     fn from(v: super::battle_internal::BattleCreateReq) -> Self {
         MessageType::BattleInternalBattleCreateReq(v)
@@ -668,6 +682,16 @@ impl From<super::gateway_client::ServerStatusPush> for MessageType {
 impl From<super::gateway_client::GatewayErrorResp> for MessageType {
     fn from(v: super::gateway_client::GatewayErrorResp) -> Self {
         MessageType::GatewayClientGatewayErrorResp(v)
+    }
+}
+impl From<super::gateway_client::GatewayPingReq> for MessageType {
+    fn from(v: super::gateway_client::GatewayPingReq) -> Self {
+        MessageType::GatewayClientGatewayPingReq(v)
+    }
+}
+impl From<super::gateway_client::GatewayPingResp> for MessageType {
+    fn from(v: super::gateway_client::GatewayPingResp) -> Self {
+        MessageType::GatewayClientGatewayPingResp(v)
     }
 }
 impl From<super::gateway_internal::ServerRegReq> for MessageType {
@@ -839,6 +863,8 @@ pub fn get_message_id(message: &MessageType) -> Option<u32> {
         MessageType::TownScenePlayerAppearancePush(_) => Some(30003u32),
         MessageType::TownScenePlayerStatesPush(_) => Some(30004u32),
         MessageType::TownTownPositionCorrectionPush(_) => Some(30005u32),
+        MessageType::TownTownPingReq(_) => Some(30006u32),
+        MessageType::TownTownPingResp(_) => Some(30007u32),
         MessageType::BattleInternalBattleCreateReq(_) => Some(60000u32),
         MessageType::BattleInternalBattleCreateResp(_) => Some(60001u32),
         MessageType::BattleInternalBattleResultReq(_) => Some(60002u32),
@@ -860,6 +886,8 @@ pub fn get_message_id(message: &MessageType) -> Option<u32> {
         MessageType::GatewayClientServerStatusReq(_) => Some(1u32),
         MessageType::GatewayClientServerStatusPush(_) => Some(2u32),
         MessageType::GatewayClientGatewayErrorResp(_) => Some(3u32),
+        MessageType::GatewayClientGatewayPingReq(_) => Some(4u32),
+        MessageType::GatewayClientGatewayPingResp(_) => Some(5u32),
         MessageType::GatewayInternalServerRegReq(_) => Some(100u32),
         MessageType::GatewayInternalServerRegResp(_) => Some(101u32),
         MessageType::GatewayInternalBindServiceReq(_) => Some(102u32),
@@ -1226,6 +1254,14 @@ pub fn decode_message(message_id: u32, bytes: &[u8]) -> Result<MessageType, Deco
             Ok(message) => Ok(MessageType::TownTownPositionCorrectionPush(message)),
             Err(err) => Err(err),
         },
+        30006u32 => match super::town::TownPingReq::decode(bytes) {
+            Ok(message) => Ok(MessageType::TownTownPingReq(message)),
+            Err(err) => Err(err),
+        },
+        30007u32 => match super::town::TownPingResp::decode(bytes) {
+            Ok(message) => Ok(MessageType::TownTownPingResp(message)),
+            Err(err) => Err(err),
+        },
         60000u32 => match super::battle_internal::BattleCreateReq::decode(bytes) {
             Ok(message) => Ok(MessageType::BattleInternalBattleCreateReq(message)),
             Err(err) => Err(err),
@@ -1308,6 +1344,14 @@ pub fn decode_message(message_id: u32, bytes: &[u8]) -> Result<MessageType, Deco
         },
         3u32 => match super::gateway_client::GatewayErrorResp::decode(bytes) {
             Ok(message) => Ok(MessageType::GatewayClientGatewayErrorResp(message)),
+            Err(err) => Err(err),
+        },
+        4u32 => match super::gateway_client::GatewayPingReq::decode(bytes) {
+            Ok(message) => Ok(MessageType::GatewayClientGatewayPingReq(message)),
+            Err(err) => Err(err),
+        },
+        5u32 => match super::gateway_client::GatewayPingResp::decode(bytes) {
+            Ok(message) => Ok(MessageType::GatewayClientGatewayPingResp(message)),
             Err(err) => Err(err),
         },
         100u32 => match super::gateway_internal::ServerRegReq::decode(bytes) {
@@ -1466,6 +1510,8 @@ pub fn encode_message(message: &MessageType) -> Option<(u32, Vec<u8>)> {
         MessageType::TownScenePlayerAppearancePush(msg) => Some((30003u32, msg.encode_to_vec())),
         MessageType::TownScenePlayerStatesPush(msg) => Some((30004u32, msg.encode_to_vec())),
         MessageType::TownTownPositionCorrectionPush(msg) => Some((30005u32, msg.encode_to_vec())),
+        MessageType::TownTownPingReq(msg) => Some((30006u32, msg.encode_to_vec())),
+        MessageType::TownTownPingResp(msg) => Some((30007u32, msg.encode_to_vec())),
         MessageType::BattleInternalBattleCreateReq(msg) => Some((60000u32, msg.encode_to_vec())),
         MessageType::BattleInternalBattleCreateResp(msg) => Some((60001u32, msg.encode_to_vec())),
         MessageType::BattleInternalBattleResultReq(msg) => Some((60002u32, msg.encode_to_vec())),
@@ -1487,6 +1533,8 @@ pub fn encode_message(message: &MessageType) -> Option<(u32, Vec<u8>)> {
         MessageType::GatewayClientServerStatusReq(msg) => Some((1u32, msg.encode_to_vec())),
         MessageType::GatewayClientServerStatusPush(msg) => Some((2u32, msg.encode_to_vec())),
         MessageType::GatewayClientGatewayErrorResp(msg) => Some((3u32, msg.encode_to_vec())),
+        MessageType::GatewayClientGatewayPingReq(msg) => Some((4u32, msg.encode_to_vec())),
+        MessageType::GatewayClientGatewayPingResp(msg) => Some((5u32, msg.encode_to_vec())),
         MessageType::GatewayInternalServerRegReq(msg) => Some((100u32, msg.encode_to_vec())),
         MessageType::GatewayInternalServerRegResp(msg) => Some((101u32, msg.encode_to_vec())),
         MessageType::GatewayInternalBindServiceReq(msg) => Some((102u32, msg.encode_to_vec())),
@@ -1595,6 +1643,8 @@ pub fn get_message_size(message: &MessageType) -> usize {
         MessageType::TownScenePlayerAppearancePush(msg) => msg.encoded_len(),
         MessageType::TownScenePlayerStatesPush(msg) => msg.encoded_len(),
         MessageType::TownTownPositionCorrectionPush(msg) => msg.encoded_len(),
+        MessageType::TownTownPingReq(msg) => msg.encoded_len(),
+        MessageType::TownTownPingResp(msg) => msg.encoded_len(),
         MessageType::BattleInternalBattleCreateReq(msg) => msg.encoded_len(),
         MessageType::BattleInternalBattleCreateResp(msg) => msg.encoded_len(),
         MessageType::BattleInternalBattleResultReq(msg) => msg.encoded_len(),
@@ -1616,6 +1666,8 @@ pub fn get_message_size(message: &MessageType) -> usize {
         MessageType::GatewayClientServerStatusReq(msg) => msg.encoded_len(),
         MessageType::GatewayClientServerStatusPush(msg) => msg.encoded_len(),
         MessageType::GatewayClientGatewayErrorResp(msg) => msg.encoded_len(),
+        MessageType::GatewayClientGatewayPingReq(msg) => msg.encoded_len(),
+        MessageType::GatewayClientGatewayPingResp(msg) => msg.encoded_len(),
         MessageType::GatewayInternalServerRegReq(msg) => msg.encoded_len(),
         MessageType::GatewayInternalServerRegResp(msg) => msg.encoded_len(),
         MessageType::GatewayInternalBindServiceReq(msg) => msg.encoded_len(),
@@ -1724,6 +1776,8 @@ pub fn encode_raw_message(message: &MessageType, buf: &mut impl BufMut) {
         MessageType::TownScenePlayerAppearancePush(msg) => msg.encode_raw(buf),
         MessageType::TownScenePlayerStatesPush(msg) => msg.encode_raw(buf),
         MessageType::TownTownPositionCorrectionPush(msg) => msg.encode_raw(buf),
+        MessageType::TownTownPingReq(msg) => msg.encode_raw(buf),
+        MessageType::TownTownPingResp(msg) => msg.encode_raw(buf),
         MessageType::BattleInternalBattleCreateReq(msg) => msg.encode_raw(buf),
         MessageType::BattleInternalBattleCreateResp(msg) => msg.encode_raw(buf),
         MessageType::BattleInternalBattleResultReq(msg) => msg.encode_raw(buf),
@@ -1745,6 +1799,8 @@ pub fn encode_raw_message(message: &MessageType, buf: &mut impl BufMut) {
         MessageType::GatewayClientServerStatusReq(msg) => msg.encode_raw(buf),
         MessageType::GatewayClientServerStatusPush(msg) => msg.encode_raw(buf),
         MessageType::GatewayClientGatewayErrorResp(msg) => msg.encode_raw(buf),
+        MessageType::GatewayClientGatewayPingReq(msg) => msg.encode_raw(buf),
+        MessageType::GatewayClientGatewayPingResp(msg) => msg.encode_raw(buf),
         MessageType::GatewayInternalServerRegReq(msg) => msg.encode_raw(buf),
         MessageType::GatewayInternalServerRegResp(msg) => msg.encode_raw(buf),
         MessageType::GatewayInternalBindServiceReq(msg) => msg.encode_raw(buf),
@@ -1854,6 +1910,8 @@ pub fn serialize_to_json(message: &MessageType) -> serde_json::Result<String> {
         MessageType::TownScenePlayerAppearancePush(msg) => serde_json::to_string(&msg),
         MessageType::TownScenePlayerStatesPush(msg) => serde_json::to_string(&msg),
         MessageType::TownTownPositionCorrectionPush(msg) => serde_json::to_string(&msg),
+        MessageType::TownTownPingReq(msg) => serde_json::to_string(&msg),
+        MessageType::TownTownPingResp(msg) => serde_json::to_string(&msg),
         MessageType::BattleInternalBattleCreateReq(msg) => serde_json::to_string(&msg),
         MessageType::BattleInternalBattleCreateResp(msg) => serde_json::to_string(&msg),
         MessageType::BattleInternalBattleResultReq(msg) => serde_json::to_string(&msg),
@@ -1875,6 +1933,8 @@ pub fn serialize_to_json(message: &MessageType) -> serde_json::Result<String> {
         MessageType::GatewayClientServerStatusReq(msg) => serde_json::to_string(&msg),
         MessageType::GatewayClientServerStatusPush(msg) => serde_json::to_string(&msg),
         MessageType::GatewayClientGatewayErrorResp(msg) => serde_json::to_string(&msg),
+        MessageType::GatewayClientGatewayPingReq(msg) => serde_json::to_string(&msg),
+        MessageType::GatewayClientGatewayPingResp(msg) => serde_json::to_string(&msg),
         MessageType::GatewayInternalServerRegReq(msg) => serde_json::to_string(&msg),
         MessageType::GatewayInternalServerRegResp(msg) => serde_json::to_string(&msg),
         MessageType::GatewayInternalBindServiceReq(msg) => serde_json::to_string(&msg),
